@@ -1,0 +1,32 @@
+name: Release package
+
+# Pushing a tag such as v1.31A builds the distribution package (deploy/build.ps1)
+# and attaches the ZIP and its SHA-256 to the GitHub release of that tag.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build the package (includes the scan)
+        shell: pwsh
+        run: ./deploy/build.ps1
+      - name: Attach to the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = '${{ github.ref_name }}'
+          $files = Get-ChildItem deploy/out -File | Where-Object { $_.Name -like 'StateScope-*-win-x64.zip*' }
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) { gh release create $tag --prerelease --title "StateScope $tag" --notes "Built by GitHub Actions from this tag. Verify the download with the .sha256 file." }
+          gh release upload $tag $files.FullName --clobber

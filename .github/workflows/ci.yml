@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build
+        run: dotnet build StateScope.slnx -c Release --nologo
+      - name: Test
+        run: dotnet test StateScope.slnx -c Release --no-build --nologo
+      - name: Python probe test
+        run: python probes/python/test_statescope_probe.py
+      - name: Scan tracked files
+        run: python -X utf8 deploy/scan.py --tracked .

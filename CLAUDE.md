@@ -1,0 +1,126 @@
+# CLAUDE.md
+
+This file guides Claude Code when working in this repository. It is self-contained: do not rely on the user's home-directory CLAUDE.md.
+
+## Project
+
+StateScope — a toolkit that makes debugging multi-client system software efficient. Agents on each test terminal turn the screen and app state into short text **state symbols** (screen ID + only the element values the model references, sent as diffs), and a debug host on a Windows PC drives scenarios and judges each step against a human-reviewed **expected-state model** — deterministically, without AI at run time. AI (Claude Code) is used only to draft models/scenarios from the real UI and specs, and to triage "needs review" items after a run. Main use: unattended nightly regression runs.
+
+**Status: 1.31A — first version (MVP loop) built and run end-to-end on the sample system, plus a WPF desktop app (setup / run / live / review), a dev loop (`run --attach` / `--watch`), a live selector check (`check`), a defined start for observing manual tests, internal events (log lines / probe events as constraint triggers and targets) and whole-system consistency (data-source `http` terminals, `agreements`), interim findings during runs and tester marks (1.7A), automatic exploration from model actions with replay / shrinking, coverage, fault injection and parallel steps (1.8A; roadmap `docs/proposals/roadmap-2026-12-05.md`), a second open-source evaluation (Uptime Kuma, 1.8B) with fixes and `then.expect` (1.8C, 1.9A), a tailoring guide with a Node.js probe and probe reports from child processes (1.10A, `docs/tailoring.md`), waiting for open constraint deadlines at the end of a scenario (1.11A, G-5), and a self-test where the previous version drives the desktop app and an agent under test (1.12A, `selftest/`), then the bulk of the Uptime Kuma proposals one version each (1.13A– : stdout logs, shared terminal definitions `like:`, list expectations, `${secret:}` inputs, state-scoped forbidden states, last item of a data source, all matching web elements `all: true`, `hold` after an action, …), a timeline diagram and coverage map in report.html (1.21A) internal context for AI triage (1.22A), and `goto` / `reload` / `locale` for web terminals (1.23A; in explore actions and `check --goto` 1.24A), and a web attribute `covered` plus the covering element in click failures (1.25A, G-13), `all: true` for UIA elements (1.26A, the rest of G-1), and a distribution package with user manuals (ja / en) and an English AI setup guide (1.27A, `deploy/`, `docs/guide/`, `docs/ai/`), and `--keep-awake` on the agent (1.28A: OS power requests keep the display on and prevent the idle lock, no synthetic input), and console programs such as `python.exe` no longer show their pseudo console window as a dialog (1.28B, trial proposal T-4), and a reach timeout names the closest point and the conditions that did not hold (1.29A, T-1), and a scenario can override a terminal's launch `args` / `env` (`setup.launchWith`) while init commands record their exit code and output (1.30A, T-3), and scenarios can send command lines to a target's probe over a second pipe (`do: { probe: … }`) with a Python probe added (1.31A, T-2 / T-7); many choices are tentative (`[仮案-NN]`) and await the user's review.** Resume point and next action: `docs/plan.md` — read it first.
+
+## Documents (Japanese)
+
+- `docs/spec/` — chapter-split spec 01..10 (10 = desktop app) (**source of truth for behaviour and the base for implementation**: every design / mechanism decision is written here, and code follows the spec; each chapter ends with its open items / tentative decisions).
+- `docs/concept.md` — concept study: scope, architecture, risks, phases P-0..P-7 (background; spec wins on conflict).
+- `docs/requirements-decisions.md` — every decision with its ID (K-n, 2.x-n, U-n). Wins over concept.md on conflict.
+- `docs/plan.md` — progress checklist, current step, next action, the list of tentative decisions (`[仮案-NN]`: chosen option, alternatives, how it will be confirmed), what is unverified, and work-process gotchas (build, scripts). **No design decisions here** — they go into `docs/spec/`.
+- `docs/Version.md` — version history.
+- `docs/guide/ja.html` + `en.html` (shared `manual.css`, chooser `index.html`) — the user manual in Japanese and English: installation from the package, operational setup (token, agent options, test-PC settings, LAN), definitions, running, desktop app, AI integration, nightly runs, troubleshooting. Screenshots in `docs/guide/img/` are regenerated with `dotnet run scripts/guide_capture.cs -- app`, `-- desktop` (desktop app; uses a temp copy of the sample) and `-- page <report.html> <name>`. **Update both languages** when CLI output, options, definition syntax, screens or setup steps change.
+- `docs/ai/setup-guide.md` — target analysis and setup guide for AI assistants (English, concise; shipped in the package with the skill `deploy/package/ai/statescope-setup/`). Its section 4 syntax reference must stay valid: keep it in step with the schema when definition syntax changes.
+- `docs/README.md` — index of all documents (user vs. developer).
+- `docs/tailoring.md` — tailoring guide: rules and steps for fitting StateScope to a target (adapters, selectors, when and how to add probes, the probe pipe protocol, arrangements that worked). The `statescope-tailor` skill points to it; update it when probes, adapters or definition features change.
+- `docs/publishing.md` — publication policy (private now, public later) and the pre-publication checklist.
+- `prototype/README.md` — P-0 spikes (S-1 done; S-2..S-5 handled as described there). `sample/README.md` — the sample system, its bugs and how to run it.
+
+## Decided design (do not re-litigate; change only via the documents)
+
+- **Stack**: C# / .NET 10 LTS. Host = CLI `statescope` + MCP server (official MCP C# SDK). Agent = Windows tray app started at logon (UI Automation needs an interactive desktop session, so never a Windows service). UIA through our own thin wrapper over the raw UIA3 COM interop (FlaUI was 2x slower in S-1, [仮案-06]); web through Playwright .NET (installed Chrome / Edge, Playwright's Firefox; no Safari).
+- **Judgment is deterministic**: same record + same model = same verdict, so past runs can be re-judged (`rejudge`). Verdicts: pass / fail / needs review / aborted. Final state per step + forbidden states detected mid-way + cross-terminal constraints (order, time in whole seconds, data). Undefined state = record, continue, mark the step "needs review". Abort only on reach timeout (unless the step says continue-on-failure) or a missing / inoperable target element.
+- **State symbols** (U-3): flat `"element.attribute": value` diffs with an envelope (kind, terminal, seq, time); a sequence gap makes the host request a full snapshot. Keys match the model's `expect` keys.
+- **Definition files** are YAML text under Git; the C# types in Core are the single source of the schema (JSON Schema is generated from them); each file carries `schema: 1`.
+- **Probe SDK**: C# via a local named pipe to the agent; JS via a Playwright exposed function (`window.StateProbe`, injected by the agent). It must never throw, block or change the target app; with no agent it does nothing.
+- **Security** (LAN only, no TLS): shared token auth, connections only from the host IP, agents operate only the configured target app windows and allow-listed init commands. Password fields send only "filled / empty".
+- **AI budget**: post-run triage via `claude -p`, at most ~50K tokens per run (tentative), identical undefined states merged first.
+
+## Code layout
+
+- `src/StateScope.Core` (net10.0, pure, OS-independent): `Definitions/` (YAML types = schema, `DefinitionSet` load/validate, `ExpectValue`), `Exploring/` (`Explorer` picks the next action from the live states with a seeded RNG, `Coverage`), `Judging/` (`TermState`, `Evaluator`, `ScreenResolver`, `Masks`, `Judge`), `Records/` (`RunEvent`, events.jsonl), `Protocol/` (WebSocket messages, `TerminalConfig`), `Symbols/` (envelope, diff, sequence tracking), `Verdict`.
+- `src/StateScope.Host` (net10.0, exe `statescope`): `Cli` (entry point tests call), `Runner`, `Shrinker` (run --shrink), `Watch` (run --watch), `Check` (statescope check; analysis is `Core/Judging/LiveCheck`), `AgentClient`, `Reporter`, `Triage`, `Explore`, `McpTools`.
+- `src/StateScope.Agent` (net10.0-windows, tray app or `--no-tray`): Kestrel WebSocket server (`Agent`), `TerminalRuntime` (poll loop), adapters `UiaAdapter` (raw UIA3 COM), `WebAdapter` (Playwright), `LogAdapter`, `HttpAdapter` (data source; value extraction in `Core/Symbols/HttpValues`); `ProcessHost`; `ProbeServer` (named pipe).
+- `src/StateScope.Probe` (netstandard2.0): the C# probe SDK; references nothing else from StateScope.
+- `probes/node/statescope-probe.js`: the Node.js probe (no dependencies; copied into a target). Same pipe protocol and contract as the C# SDK.
+- `probes/python/statescope_probe.py`: the Python probe (standard library only; 1.31A) with its round-trip test `test_statescope_probe.py` (`python probes/python/test_statescope_probe.py`).
+- `src/StateScope.Desktop` (net10.0-windows, WPF, exe `StateScope.Desktop`): the desktop app (spec 10). Pages `SetupPage` / `RunPage` / `LivePage` / `ReviewPage` call the same Host code as the CLI (`Runner`, `Triage.Run`, `Cli.Rejudge`, `LiveSession`) — never add a UI-only execution or judging path. Strings live in `Strings/ja.json` + `en.json` (`{loc:T key}` / `Loc.T`); keep both in sync (a test checks it) and never hard-code text in XAML. Shown paths go through `DisplayPaths.Of` (home folder → `%USERPROFILE%`). Elements have `x:Name` so UIA can drive them.
+- `tests/StateScope.Core.Tests` (xUnit): judge, definitions, CLI, triage — no Windows UI needed.
+- `selftest/` (self-test: StateScope definitions for StateScope itself — the desktop app and an agent under test; see `selftest/README.md` and the Self-test section below), `sample/` (sample system + `statescope/` definitions + `eval.ps1`), `prototype/` (throwaway spikes, not in the solution), `scripts/` (`selftest.ps1`, `third_party_notices.py`, `guide_capture.cs`, `make_icons.py`), `assets/icon/` (app icons generated from the icon sheet by `make_icons.py`; used by the Desktop, Agent and Host exes), `.claude/skills/` (statescope-draft, statescope-tailor, statescope-triage).
+- `deploy/`: `build.ps1` builds the distribution package (Release, framework-dependent win-x64) into `deploy/out/` (not tracked) and runs `scan.py` (personal / environment data in the ZIP, binaries included); `package/` holds files copied into the package root (README, `tools/`, the AI skill, `licenses/MIT.txt`). Layout: spec 02 §2.6.1.
+- Root: `LICENSE` (MIT), `SECURITY.md`, `THIRD-PARTY-NOTICES.md` (generated — do not edit by hand), `Directory.Build.props` (shared build settings incl. path mapping).
+
+## Conventions
+
+- Keep decision logic (diffing, normalisation, judging, sequencing) in Core as pure functions so it is testable without Windows; OS / UIA / browser code stays in the Agent.
+- Validate technical unknowns with throwaway spikes in `prototype/` before writing them into the design; spike results go to `prototype/review/`.
+- Write design and mechanism decisions into `docs/spec/` first (or in the same change as the code); implement from the spec and keep them consistent. A tentative decision (one option picked among alternatives, still being verified) is marked `[仮案-NN]` in the spec and the code and listed in `docs/plan.md` with its alternatives and confirmation condition. When it is confirmed, remove the marks and move its row to "確定・解消した仮案". Grep `仮案-` before changing one; never reuse a number.
+- Identifiers, CLI output, log fields and exception messages are English; documents and code comments may be Japanese.
+- Never commit real run records (`runs/`, evidence images, element trees, logs, tokens): they may contain confidential screen values. Test data must be fictitious.
+- **Do not drive the user's desktop with synthetic input.** Spikes and tests read and operate only windows they launched themselves (the spike's own window or the sample system), through UIA patterns (Invoke / Value), never SendKeys. Never claim a UI behaviour was verified unless it was observed; record what is unverified in `docs/plan.md`.
+- Single-step sessions: one step → build + test → update `docs/plan.md` (check off, 現在のステップ / 次の作業, gotchas) → commit only when the user asks. Conversation history is not the continuity mechanism; `docs/plan.md` is. After a step, suggest `/clear` and resuming from plan.md.
+
+## Commands
+
+```bash
+dotnet build StateScope.slnx
+dotnet test StateScope.slnx
+dotnet run --project src/StateScope.Host -- help
+dotnet run --project src/StateScope.Host -- validate sample/statescope
+# end to end (opens the sample's WPF/WinForms windows top-left without focus; web runs headless):
+dotnet run --project src/StateScope.Host -- token new sample/statescope/secrets/agent.token   # once
+src/StateScope.Agent/bin/Debug/net10.0-windows/StateScope.Agent.exe --token-file sample/statescope/secrets/agent.token --no-tray   # separate terminal
+dotnet run --project src/StateScope.Host -- run sample/statescope [--scenario register]
+dotnet run --project src/StateScope.Host -- run sample/statescope --attach server,display --watch   # dev loop: borrow apps you started (agent needs --allow-attach), re-run on save / Enter
+dotnet run --project src/StateScope.Host -- check sample/statescope --terminal reception [--launch] [--goto /path]  # selectors and model states vs. the screen shown now (--goto: web terminals)
+dotnet run --project src/StateScope.Host -- observe sample/statescope --seconds 120                  # watch a manual test (reset/launch defaults: system.yaml observe:)
+src/StateScope.Desktop/bin/Debug/net10.0-windows/StateScope.Desktop.exe --defs sample/statescope [--page run] [--lang en] [--settings <file>] [--no-splash]   # desktop app
+powershell -File sample/eval.ps1      # detection per planted bug (~10 min)
+powershell -ExecutionPolicy Bypass -File scripts/selftest.ps1 [-Scenario a,b] [-NoBuild] [-Refresh]   # self-test (~1 min): the tester build drives this build
+powershell -ExecutionPolicy Bypass -File deploy/build.ps1 [-NoZip] [-NoScan]   # distribution package -> deploy/out/ (stop the agent first)
+python -X utf8 deploy/scan.py --tracked .                                      # personal / environment data in tracked files
+```
+
+Rebuilding while the agent or a run is using the binaries fails or breaks the run: stop them first.
+
+## Self-test (StateScope tests StateScope)
+
+Unit tests cover Core; the **self-test** covers what they cannot see: the desktop app, the agent, and the run flow end to end. The **tester** is the previous version (the last commit, built into `.selftest/tester/` by `scripts/selftest.ps1`); the **system under test** is this working tree's Debug build. Keeping the tester one version behind avoids the same bug on both sides.
+
+**Quality gate for every version** (before committing it): `dotnet test` → `scripts/selftest.ps1` (all pass) → `run sample/statescope` (all pass); add `sample/eval.ps1` when judging, adapters or the sample change. After committing a version, run `scripts/selftest.ps1 -Refresh` so the next version is tested by this one. Report every gate result honestly in `docs/plan.md`.
+
+**When you change one of these, review the self-test items listed with it** (definitions under `selftest/statescope/`):
+
+| Change | Review in the self-test |
+|---|---|
+| Desktop XAML: `x:Name` / AutomationId, page layout, which page opens first, list virtualization | `screens/desktop.yaml` (page = a button only that page has), `model/desktop.yaml` states, scenario steps. Keep `x:Name` unique across pages (the agent reads by ID) |
+| Desktop text in `Strings/en.json` that scenarios compare (`STATUS // …`, `RESULT // …`, `Verdict … //`, `N of M scenarios passed`) | `model/desktop.yaml` and scenario `expect` values |
+| Desktop startup arguments, settings file, live view / run flow / review flow | `system.yaml` (`desktop` launch args) and the scenario for that page (`desktop-run`, `desktop-stop`, `live`, `review`) |
+| Agent options, log line format or messages (`listening`, `host connected`), probe pipe | `system.yaml` (`sut-agent` args and log `pattern`), `model/desktop.yaml` (`sut-agent` events), `model/constraints.yaml` |
+| Host CLI / Runner / Triage / rejudge output that the desktop shows (`rejudged with model`, scenario result lines) | `review` and `desktop-run` `contains` checks |
+| The sample system (scenario IDs such as `name-hash`, number of terminals, system name) | `nav`, `desktop-run`, `model/desktop.yaml` (`Setup` expects the sample's name) |
+| Definition schema or syntax (new / renamed keys) | The self-test definitions must stay readable by the **tester** version. Use a new feature in `selftest/` only after refreshing the tester to a version that has it |
+| UIA adapter behaviour (element resolution, timing, screen rules) | Workarounds for the tester's old behaviour (`selftest/README.md` "テスター版の制約"). Remove them once the tester is refreshed past the fix, and re-run |
+| Version bump / tester refresh | Run `selftest.ps1 -Refresh`, then the full self-test; remove workarounds that the new tester no longer needs; update `selftest/README.md` |
+
+A self-test failure is either a product bug (fix it, note it in `selftest/README.md` "見つけたこと") or a stale self-test item (fix the definition per the table). Never weaken an expectation just to make it pass without saying why in the definition's comment.
+
+## Publication readiness (private now, public later)
+
+The development history lives in a private GitHub repository (`wizardvyrn-sketch/StateScope-dev`); the public repository is `wizardvyrn-sketch/StateScope` (a fresh single-commit history, MIT). Write everything as if it were already public. Policy and the pre-publication checklist: `docs/publishing.md`.
+
+- **No personal or environment data in tracked files**: no real names, Windows user names, home-directory paths (`C:` + `\Users\<name>`), machine names, e-mail addresses, tokens, internal host names, or names of customers / real systems under test. Use relative paths and placeholders (`<user>`, `example.com`, `pc1`). Check `git diff --cached` for these before every commit.
+- **Test data, sample data and screenshots are fictitious.** Real run records (`runs/`, evidence, element trees, logs, `*.jsonl`, `*.db`) and secrets (`secrets/`, `*.token`) never go into Git; the `.gitignore` covers them — do not weaken it.
+- **History stays private.** Never change the repo-local git identity, and never switch this repository to public: publication happens from a fresh single-commit repository under a public identity (`docs/publishing.md` §3).
+- **Licensing**: StateScope is MIT. Add only dependencies with permissive, MIT-compatible licenses (MIT, Apache-2.0, BSD); ask the user before adding anything else (GPL/LGPL, unclear or commercial). After adding or upgrading a package run `dotnet restore StateScope.slnx` then `python -X utf8 scripts/third_party_notices.py`, and commit the regenerated `THIRD-PARTY-NOTICES.md`. Do not copy code from elsewhere unless its license allows it and it is credited.
+- **Public-facing text**: CLI output, log fields, exception messages and identifiers are English. `README.md` and `SECURITY.md` are English + Japanese — keep both halves in sync. Specs under `docs/` may stay Japanese.
+- **Be honest in public documents**: keep the status line and *Known limitations* in `README.md` current (untested environments, tentative decisions, AI-written code). Never claim support, security guarantees or verification that did not happen.
+- **Security-relevant changes** (transport, auth, what the agent may operate, what the host executes, what goes into records or AI prompts) update `SECURITY.md` and `docs/spec/09-debug-and-logs.md` in the same change.
+- **Release builds must not embed local paths**: keep `Deterministic`, `PathMap` and Release `DebugType=none` in `Directory.Build.props`. Any binary distribution is built from a clean checkout of the public commit and the artifact itself is scanned before upload.
+- **No mentions of the user's other projects or personal workflow** in tracked files.
+
+## Version management
+
+- `docs/Version.md` is the source of truth (history table); keep `AppInfo.Version` in `src/StateScope.Core/AppInfo.cs` in sync.
+- Feature/improvement: bump the number (`0.1A` → `0.2A`); bug fix: bump the letter (`0.1A` → `0.1B`).
+
+## Git
+
+- Remote `origin` = `https://github.com/wizardvyrn-sketch/StateScope-dev` (**private**, development history), default branch `main`. The public repository `wizardvyrn-sketch/StateScope` is published from a single-commit branch (docs/publishing.md section 3); never push development history to it. The repo-local git identity is set; do not change it.
+- Push only when the user asks. Never change the repository's visibility, add collaborators, create releases or enable integrations unless the user explicitly asks (publication follows `docs/publishing.md`).

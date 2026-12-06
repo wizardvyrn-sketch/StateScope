@@ -1,0 +1,268 @@
+<UserControl x:Class="StateScope.Desktop.Pages.SetupPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="clr-namespace:StateScope.Desktop">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="Vis"/>
+        <Style x:Key="FieldLabel" TargetType="TextBlock" BasedOn="{StaticResource Label}">
+            <Setter Property="Margin" Value="0,10,0,4"/>
+            <Setter Property="VerticalAlignment" Value="Top"/>
+        </Style>
+    </UserControl.Resources>
+    <DockPanel>
+        <!-- 見出し -->
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,16">
+            <TextBlock Text="01 // SETUP // SYSTEM.YAML" Style="{StaticResource Label}"/>
+            <TextBlock Text="{loc:T setup.heading}" Style="{StaticResource Heading}" Margin="0,4,0,4"/>
+            <TextBlock Text="{loc:T setup.lead}" Style="{StaticResource Caption}" MaxWidth="900" HorizontalAlignment="Left"/>
+        </StackPanel>
+
+        <!-- 操作の帯 -->
+        <Border DockPanel.Dock="Bottom" Style="{StaticResource PanelBox}" Padding="16,10" Margin="0,12,0,0">
+            <DockPanel>
+                <CheckBox x:Name="AdvancedBox" DockPanel.Dock="Left" Content="{loc:T setup.advanced}" Checked="OnAdvanced" Unchecked="OnAdvanced" VerticalAlignment="Center"/>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button Content="{loc:T setup.validate}" Click="OnValidate"/>
+                    <Button x:Name="SaveButton" Content="{loc:T setup.save}" Style="{StaticResource PrimaryButton}" Margin="0" Click="OnSave"/>
+                </StackPanel>
+                <TextBlock x:Name="ResultText" Style="{StaticResource Body}" Margin="20,0,16,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+            </DockPanel>
+        </Border>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <!-- 定義フォルダ -->
+                <Border Style="{StaticResource PanelBox}" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock Text="DEFINITIONS" Style="{StaticResource Label}"/>
+                        <TextBlock Text="{loc:T setup.defs}" Style="{StaticResource Subheading}" Margin="0,4,0,8"/>
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="8,0,0,0">
+                                <Button Content="{loc:T setup.browse}" Click="OnBrowseDefs"/>
+                                <Button Content="{loc:T setup.reload}" Margin="0" Click="OnReload"/>
+                            </StackPanel>
+                            <TextBox x:Name="DefsBox" Style="{StaticResource MonoBox}" IsReadOnly="True"/>
+                        </DockPanel>
+                        <TextBlock x:Name="LoadErrorText" Style="{StaticResource Body}" Foreground="{StaticResource CorpRedText}" Margin="0,8,0,0" Visibility="Collapsed"/>
+                    </StackPanel>
+                </Border>
+
+                <Grid x:Name="Editor">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="12"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- システム -->
+                    <Border Grid.Column="0" Style="{StaticResource PanelBox}" Margin="0,0,0,12">
+                        <StackPanel>
+                            <TextBlock Text="SYSTEM" Style="{StaticResource Label}"/>
+                            <TextBlock Text="{loc:T setup.system}" Style="{StaticResource FieldLabel}"/>
+                            <TextBox x:Name="NameBox"/>
+                            <TextBlock Text="{loc:T setup.token}" Style="{StaticResource FieldLabel}"/>
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="{loc:T setup.tokenNew}" Margin="8,0,0,0" Click="OnNewToken"/>
+                                <TextBox x:Name="TokenBox" Style="{StaticResource MonoBox}"/>
+                            </DockPanel>
+                            <TextBlock x:Name="TokenState" Style="{StaticResource Label}" Margin="0,6,0,0"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- エージェント(接続先) -->
+                    <Border Grid.Column="2" Style="{StaticResource PanelBox}" Margin="0,0,0,12">
+                        <StackPanel>
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="{loc:T setup.add}" Margin="0" Click="OnAddAgent"/>
+                                <TextBlock Text="AGENTS // CONNECTION" Style="{StaticResource Label}"/>
+                            </DockPanel>
+                            <TextBlock Text="{loc:T setup.agentsHelp}" Style="{StaticResource Caption}" Margin="0,6,0,8"/>
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="140"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{loc:T setup.agentName}" Style="{StaticResource Label}"/>
+                                <TextBlock Grid.Column="1" Text="{loc:T setup.address}" Style="{StaticResource Label}" Margin="8,0,0,0"/>
+                            </Grid>
+                            <ItemsControl x:Name="AgentList">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,0,0,6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="140"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource MonoBox}"/>
+                                            <TextBox Grid.Column="1" Text="{Binding Address, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource MonoBox}" Margin="8,0,0,0"/>
+                                            <Button Grid.Column="2" Content="&#xE711;" FontFamily="Segoe MDL2 Assets" Style="{StaticResource QuietButton}" Margin="6,0,0,0"
+                                                    Click="OnRemoveAgent" Tag="{Binding}" ToolTip="{loc:T setup.remove}"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 端末(対象アプリ) -->
+                    <Border Grid.Row="1" Grid.ColumnSpan="3" Style="{StaticResource PanelBox}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="240"/>
+                                <ColumnDefinition Width="16"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Top" Text="TERMINALS // TARGET APPS" Style="{StaticResource Label}" Margin="0,0,0,8"/>
+                                <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,8,0,0">
+                                    <Button Content="{loc:T setup.add}" Click="OnAddTerminal"/>
+                                    <Button Content="{loc:T setup.remove}" Click="OnRemoveTerminal"/>
+                                </StackPanel>
+                                <Border BorderBrush="{StaticResource Hairline}" BorderThickness="1" Background="{StaticResource Void}" MinHeight="200">
+                                    <ListBox x:Name="TerminalList" VirtualizingPanel.IsVirtualizing="False" SelectionChanged="OnTerminalSelected">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding Name}" Style="{StaticResource Readout}"/>
+                                                    <TextBlock Text="{Binding Summary}" Style="{StaticResource Label}" FontSize="11" Margin="0,2,0,0"/>
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                </Border>
+                            </DockPanel>
+
+                            <!-- 選んだ端末の内容 -->
+                            <StackPanel x:Name="Detail" Grid.Column="2">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="12"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="12"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Text="{loc:T setup.termName}" Style="{StaticResource FieldLabel}"/>
+                                        <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource MonoBox}"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="{loc:T setup.agent}" Style="{StaticResource FieldLabel}"/>
+                                        <ComboBox x:Name="AgentCombo" SelectedItem="{Binding Agent}"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="4">
+                                        <TextBlock Text="{loc:T setup.adapter}" Style="{StaticResource FieldLabel}"/>
+                                        <ComboBox x:Name="AdapterCombo" SelectedItem="{Binding Adapter}"/>
+                                    </StackPanel>
+                                </Grid>
+                                <TextBlock Text="{loc:T setup.adapterHelp}" Style="{StaticResource Caption}" Margin="0,6,0,0"/>
+                                <TextBlock Text="{loc:T setup.role}" Style="{StaticResource FieldLabel}"/>
+                                <TextBox Text="{Binding Role, UpdateSourceTrigger=PropertyChanged}"/>
+
+                                <!-- 実行ファイル(uia / log) -->
+                                <StackPanel Visibility="{Binding IsExe, Converter={StaticResource Vis}}">
+                                    <TextBlock Text="{loc:T setup.path}" Style="{StaticResource FieldLabel}"/>
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Content="{loc:T setup.browse}" Margin="8,0,0,0" Click="OnBrowseExe"/>
+                                        <TextBox Text="{Binding Path, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource MonoBox}"/>
+                                    </DockPanel>
+                                    <TextBlock Text="{loc:T setup.pathHelp}" Style="{StaticResource Caption}" Margin="0,4,0,0"/>
+                                    <TextBlock Text="{loc:T setup.args}" Style="{StaticResource FieldLabel}"/>
+                                    <TextBox Text="{Binding Args, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource MonoBox}"/>
+                                </StackPanel>
+
+                                <!-- Web -->
+                                <StackPanel Visibility="{Binding IsWeb, Converter={StaticResource Vis}}">
+                                    <TextBlock Text="{loc:T setup.url}" Style="{StaticResource FieldLabel}"/>
+                                    <TextBox Text="{Binding Url, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource MonoBox}"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="200"/>
+                                            <ColumnDefinition Width="16"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <TextBlock Text="{loc:T setup.browser}" Style="{StaticResource FieldLabel}"/>
+                                            <ComboBox x:Name="BrowserCombo" SelectedItem="{Binding Browser}"/>
+                                        </StackPanel>
+                                        <CheckBox Grid.Column="2" Content="{loc:T setup.headless}" IsChecked="{Binding Headless}" VerticalAlignment="Bottom" Margin="0,0,0,6"/>
+                                    </Grid>
+                                </StackPanel>
+
+                                <!-- ログ(log) -->
+                                <StackPanel Visibility="{Binding IsLog, Converter={StaticResource Vis}}">
+                                    <TextBlock Text="{loc:T setup.logPath}" Style="{StaticResource FieldLabel}"/>
+                                    <TextBox Text="{Binding LogPath, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource MonoBox}"/>
+                                    <TextBlock Text="{loc:T setup.logFormat}" Style="{StaticResource FieldLabel}"/>
+                                    <ComboBox x:Name="FormatCombo" SelectedItem="{Binding LogFormat}" Width="200" HorizontalAlignment="Left"/>
+                                    <TextBlock Text="{loc:T setup.readyUrl}" Style="{StaticResource FieldLabel}"/>
+                                    <TextBox Text="{Binding Url, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource MonoBox}"/>
+                                </StackPanel>
+
+                                <!-- 上級者モード -->
+                                <Border Visibility="{Binding Advanced, Converter={StaticResource Vis}}" BorderBrush="{StaticResource Hairline}" BorderThickness="0,1,0,0" Margin="0,16,0,0" Padding="0,8,0,0">
+                                    <StackPanel>
+                                        <TextBlock Text="ADVANCED // POLLING AND TIMEOUTS" Style="{StaticResource Label}" Foreground="{StaticResource Amber}"/>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="12"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Text="{loc:T setup.poll}" Style="{StaticResource FieldLabel}"/>
+                                                <TextBox Text="{Binding Poll, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource MonoBox}"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2">
+                                                <TextBlock Text="{loc:T setup.ready}" Style="{StaticResource FieldLabel}"/>
+                                                <TextBox Text="{Binding Ready, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource MonoBox}"/>
+                                            </StackPanel>
+                                        </Grid>
+                                        <TextBlock Text="{loc:T setup.pollHelp}" Style="{StaticResource Caption}" Margin="0,4,0,0"/>
+                                        <StackPanel Visibility="{Binding IsExe, Converter={StaticResource Vis}}">
+                                            <TextBlock Text="{loc:T setup.workdir}" Style="{StaticResource FieldLabel}"/>
+                                            <TextBox Text="{Binding WorkDir, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource MonoBox}"/>
+                                        </StackPanel>
+                                        <TextBlock Text="{loc:T setup.env}" Style="{StaticResource FieldLabel}"/>
+                                        <TextBox Text="{Binding EnvText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource MonoBox}" AcceptsReturn="True" MinHeight="54" VerticalContentAlignment="Top"/>
+                                        <StackPanel Visibility="{Binding IsLog, Converter={StaticResource Vis}}">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="12"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="12"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel>
+                                                    <TextBlock Text="{loc:T setup.timeField}" Style="{StaticResource FieldLabel}"/>
+                                                    <TextBox Text="{Binding TimeField, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource MonoBox}"/>
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="2">
+                                                    <TextBlock Text="{loc:T setup.levelField}" Style="{StaticResource FieldLabel}"/>
+                                                    <TextBox Text="{Binding LevelField, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource MonoBox}"/>
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="4">
+                                                    <TextBlock Text="{loc:T setup.messageField}" Style="{StaticResource FieldLabel}"/>
+                                                    <TextBox Text="{Binding MessageField, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource MonoBox}"/>
+                                                </StackPanel>
+                                            </Grid>
+                                            <TextBlock Text="{loc:T setup.pattern}" Style="{StaticResource FieldLabel}"/>
+                                            <TextBox Text="{Binding Pattern, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource MonoBox}"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</UserControl>

@@ -1,0 +1,20 @@
+schema: 1
+scenario: register
+title: 受付から呼出表示まで
+setup:
+  reset: [reset-db]
+  launch: [server, db, display, admin, reception]
+  launchWith:            # 1.30A: このシナリオだけの起動の上書き(端末ごと。args は置き換え、env は system.yaml に重ねる)
+    display: { args: "--server http://localhost:5080" }   # 例: 表示端末の接続先を引数で渡す(値はアプリの既定と同じ)
+steps:
+  - { on: reception, reach: { state: Home, within: 10s } }
+  - { on: display, reach: { state: Empty, within: 10s } }
+  - { on: reception, do: { click: btnNew }, reach: { state: Editing, within: 3s } }
+  - { on: reception, do: { type: { txtName: "テスト 太郎" } } }
+  - on: reception
+    do: { click: btnSubmit }
+    reach: { state: Sent, within: 5s }
+    capture: { num: lblNumber.value }
+  - note: 表示端末に1件だけ出る
+    reach: { terminal: display, state: Listing, within: 3s, expect: { lstWaiting.count: 1 } }
+  - { wait: 2s, note: 端末間の制約の期限まで待つ }

@@ -1,0 +1,12 @@
+# サーバー(ログ転送だけの端末): 状態は持たず、出来事と禁止状態だけ
+schema: 1
+terminals:
+  server:
+    # 出来事(1.5A): ログの行をパターンで「起きたこと」にする。名前付きグループ(num)が出来事の値
+    events:
+      registered: { log: { pattern: '^registered (?<num>A[0-9]{4})$' } }
+      called:     { log: { pattern: '^called (?<num>A[0-9]{4})$' } }
+      canceled:   { log: { pattern: '^canceled (?<num>A[0-9]{4})$' } }
+    forbidden:
+      - { log: { level: Error }, name: error log }
+      - { process: crashed, name: crash }

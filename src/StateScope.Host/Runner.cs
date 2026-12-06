@@ -1,0 +1,1048 @@
+using System.Diagnostics;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using StateScope.Core;
+using StateScope.Core.Definitions;
+using StateScope.Core.Exploring;
+using StateScope.Core.Judging;
+using StateScope.Core.Protocol;
+using StateScope.Core.Records;
+using StateScope.Core.Symbols;
+
+namespace StateScope.Host;
+
+public sealed record RunOptions
+{
+    public required DefinitionSet Defs { get; init; }
+
+    /// <summary>実行の記録を置くフォルダ(この下に実行 ID のフォルダを作る)。</summary>
+    public required string OutRoot { get; init; }
+
+    /// <summary>選んだシナリオ ID(空なら skip でないもの全部)。</summary>
+    public IReadOnlyList<string> Only { get; init; } = [];
+
+    /// <summary>観測モード(K-4 ③): シナリオを流さず、指定の時間だけ記録する。</summary>
+    public TimeSpan? Observe { get; init; }
+
+    /// <summary>観測モードで起動する端末。</summary>
+    public IReadOnlyList<string> ObserveLaunch { get; init; } = [];
+
+    /// <summary>観測の前に行う初期化(commands の名前、1.4A)。</summary>
+    public IReadOnlyList<string> ObserveReset { get; init; } = [];
+
+    /// <summary>起動してから観測の開始の印を書くまでの待ち(1.4A)。</summary>
+    public TimeSpan ObserveSettle { get; init; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// 起動せずに借りる端末(1.4A、run --attach): 開発者が IDE などで起動したアプリを使い、起動も終了もしない。
+    /// 初期化のコマンドは、その端末用の代わり(commands.*.attached)があればそれを使う。
+    /// </summary>
+    public IReadOnlyList<string> Attach { get; init; } = [];
+
+    /// <summary>途中の判定の間隔(1.7A、機能案 P-3)。null で途中の判定をしない。</summary>
+    public TimeSpan? InterimEvery { get; init; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>観測の間、試験者の印を読む入力(1行 = 1つの印。1.7A、機能案 P-7)。CLI はコンソールの入力を渡す。</summary>
+    public TextReader? MarkInput { get; init; }
+
+    /// <summary>観測を始めたときにベルを鳴らす(コンソールのとき)。</summary>
+    public bool Bell { get; init; }
+
+    /// <summary>探索の乱数の種(1.8A)。シナリオの explore.seed より優先。null で、どちらも無ければ実行のたびに決める。</summary>
+    public int? Seed { get; init; }
+
+    /// <summary>探索のシナリオを、種を 1 ずつ変えて何回流すか(1.8A)。</summary>
+    public int Episodes { get; init; } = 1;
+
+    /// <summary>定義のシナリオの代わりに流すシナリオ(1.8A: 再現の手順を縮めるとき)。</summary>
+    public IReadOnlyList<ScenarioDef>? Scenarios { get; init; }
+}
+
+/// <summary>探索のシナリオ1回分の結果(1.8A): 流した手順をそのまま書いた再現用のシナリオと、その判定。</summary>
+/// <param name="PrefixCount">再現用のシナリオの手順のうち、シナリオに書いてあった手順(探索の前)の数。最後の1つは期限までの待ち。</param>
+public sealed record ExploreOutcome(ScenarioDef Repro, string ReproFile, ScenarioVerdict? Verdict, int Seed, int PrefixCount);
+
+/// <summary>
+/// シナリオ実行(concept §5.2, §7.2)。端末を操作し、状態記号を受け取って記録し、到達を待つ。
+/// 判定そのものは実行後に記録から行う(<see cref="Judge"/>)。実行中の判断(到達待ちの打ち切り、証拠の取得)には
+/// 同じ <see cref="Evaluator"/> を使う。
+/// </summary>
+public sealed partial class Runner : IAsyncDisposable
+{
+    private readonly RunOptions _o;
+    private readonly DefinitionSet _defs;
+    private readonly TextWriter _out;
+    private readonly Dictionary<string, AgentClient> _agents = new(StringComparer.Ordinal);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, double> _skewMs = new(StringComparer.Ordinal); // エージェントの時計のずれ(1.6A)
+    private readonly Dictionary<string, TermState> _live = new(StringComparer.Ordinal);
+    private readonly SequenceTracker _seq = new();
+    private readonly object _lock = new();
+    private readonly List<Task> _evidenceTasks = new();
+    private readonly HashSet<string> _evidenceTaken = new();
+    private TaskCompletionSource _changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private RecordWriter? _rec;
+    private string _token = "";
+    private string? _scenario;
+    private Dictionary<string, LaunchOverrideDef>? _launchWith; // 1.30A: 今のシナリオの起動の上書き(故障の注入の起動し直しにも使う)
+    private int? _step;
+    private int _evidenceCount;
+    private readonly Dictionary<string, DateTimeOffset> _undefinedSince = new();
+    private readonly Dictionary<string, string> _lastState = new(StringComparer.Ordinal); // 状態ごとの禁止の証拠(1.17A)
+    private readonly HashSet<string> _configured = new(StringComparer.Ordinal);
+    private readonly object _outLock = new();
+    private bool _interimPrinted;
+    private DateTimeOffset _lastSymbolAt = DateTimeOffset.MinValue;
+
+    /// <summary>探索のシナリオの結果(流した順)。</summary>
+    public List<ExploreOutcome> Explored { get; } = new();
+
+    public string RunDir { get; private set; } = "";
+
+    /// <summary>この実行の記録(書いた順)。</summary>
+    public IReadOnlyList<RunEvent> Events => _rec?.Snapshot() ?? [];
+
+    public Runner(RunOptions options, TextWriter output)
+    {
+        _o = options;
+        _defs = options.Defs;
+        _out = output;
+    }
+
+    [GeneratedRegex(@"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")]
+    private static partial Regex VarPattern();
+
+    public async Task<RunJudgement> RunAsync(CancellationToken ct)
+    {
+        string runId = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+        RunDir = Path.Combine(Path.GetFullPath(_o.OutRoot), runId);
+        Directory.CreateDirectory(RunDir);
+        CopyDefinitions(Path.Combine(RunDir, "defs"));
+        _rec = new RecordWriter(Path.Combine(RunDir, "events.jsonl"));
+
+        var scenarios = _o.Observe is not null
+            ? [new ScenarioDef { Schema = 1, Scenario = "observe", Title = "observation (no scenario)", Setup = new SetupDef { Reset = _o.ObserveReset.ToList(), Launch = _o.ObserveLaunch.ToList() } }]
+            : _o.Scenarios is { } given ? given.ToList()
+            : ExpandExplore(_defs.Scenarios.Where(s => _o.Only.Count == 0 ? !s.Skip : _o.Only.Contains(s.Scenario))).ToList();
+        foreach (var missing in _o.Only.Where(id => _defs.Scenarios.All(s => s.Scenario != id)))
+            throw new DefinitionException($"unknown scenario '{missing}'");
+        foreach (var cmd in _o.ObserveReset.Where(c => !_defs.System.Commands.ContainsKey(c)))
+            throw new DefinitionException($"--reset: '{cmd}' is not an allowed command in system.yaml");
+        foreach (var term in _o.ObserveLaunch.Where(t => !_defs.System.Terminals.ContainsKey(t)))
+            throw new DefinitionException($"--launch: unknown terminal '{term}'");
+        foreach (var term in _o.Attach)
+        {
+            if (!_defs.System.Terminals.TryGetValue(term, out var td)) throw new DefinitionException($"--attach: unknown terminal '{term}'");
+            if (td.Adapter == "web") throw new DefinitionException($"--attach: '{term}' is a web terminal (the browser is always started by the agent)");
+            if (td.Log?.Stdout == true) throw new DefinitionException($"--attach: '{term}' reads the output of the process the agent starts (log.stdout); a borrowed process's output cannot be read");
+        }
+        // 1.30A: 借りた端末は起動しないので、シナリオの起動の上書きは効かない
+        foreach (var term in scenarios.SelectMany(x => x.Setup.LaunchWith?.Keys ?? Enumerable.Empty<string>()).Where(_o.Attach.Contains).Distinct())
+            lock (_outLock) _out.WriteLine($"warning: launchWith for {term} is ignored (attached)");
+
+        Write("run.start", data: new JsonObject
+        {
+            ["runId"] = runId,
+            ["system"] = _defs.System.Name,
+            ["version"] = AppInfo.Version,
+            ["modelHash"] = _defs.ModelHash,
+            ["defsRoot"] = _defs.Root,
+            ["labels"] = RecordJson.ToObject(_defs.System.Labels),
+            ["scenarios"] = new JsonArray(scenarios.Select(s => (JsonNode)s.Scenario).ToArray()),
+            ["attach"] = new JsonArray(_o.Attach.Select(t => (JsonNode)t).ToArray()),
+        });
+        _out.WriteLine($"run {runId}: {scenarios.Count} scenario(s) -> {RunDir}");
+
+        if (_o.Observe is not null && _o.MarkInput is { } input)
+        {
+            // 試験者の印: 観測の間に1行打つと、その言葉を印として記録する(1.7A)。読む側は背景のスレッド(入力を待ったままでもよい)
+            var reader = new Thread(() =>
+            {
+                try { while (input.ReadLine() is { } line) if (line.Trim().Length > 0) Mark(line.Trim()); }
+                catch (Exception e) when (e is IOException or ObjectDisposedException) { }
+            }) { IsBackground = true, Name = "marks" };
+            reader.Start();
+        }
+
+        _token = File.ReadAllText(_defs.Resolve(_defs.System.TokenFile)).Trim();
+        bool ready = await ConnectAllAsync(ct, first: true);
+        if (!ready)
+        {
+            _out.WriteLine("preflight failed: not running any scenario (see events.jsonl)");
+        }
+        else
+        {
+            foreach (var s in scenarios)
+            {
+                if (ct.IsCancellationRequested) break;
+                if (!await EnsureConnectedAsync(ct))
+                {
+                    _out.WriteLine($"  {s.Scenario}: skipped (agents not reachable)");
+                    Write("scenario.start", data: new JsonObject { ["def"] = RecordJson.ToObject(s) }, scenario: s.Scenario);
+                    Write("agent.lost", error: "agents not reachable before the scenario", scenario: s.Scenario);
+                    Write("scenario.end", data: new JsonObject { ["aborted"] = true }, scenario: s.Scenario);
+                    continue;
+                }
+                await RunScenarioAsync(s, ct);
+            }
+        }
+
+        Write("run.end");
+        foreach (var a in _agents.Values) await a.DisposeAsync();
+        _agents.Clear();
+
+        var judgement = Judge.Run(_rec.Snapshot(), _defs.Model, _defs.ModelHash);
+        Artifacts.WriteJudgement(RunDir, judgement);
+        Reporter.Write(RunDir, _rec.Snapshot(), judgement, _defs.System.Name, _defs.Model);
+        if (_o.Observe is null)
+        {
+            // 網羅(1.8A、ロードマップ C-2): 通った状態・遷移、制約のきっかけ、探索の操作
+            var cov = Coverage.Compute(_rec.Snapshot(), _defs.Model, judgement);
+            File.WriteAllText(Path.Combine(RunDir, "coverage.json"), JsonSerializer.Serialize(cov, Artifacts.Pretty));
+            var missing = cov.NotVisited.ToList();
+            _out.WriteLine($"coverage: {cov.Summary()}{(missing.Count > 0 ? $"; not visited: {string.Join(", ", missing.Take(8))}{(missing.Count > 8 ? ", ..." : "")}" : "")}");
+        }
+        if (judgement.Note is not null) _out.WriteLine($"note: {judgement.Note}");
+        _out.WriteLine($"result: {judgement.Verdict.ToString().ToLowerInvariant()}  (report: {Path.Combine(RunDir, "report.html")})");
+        return judgement;
+    }
+
+    // ---------------------------------------------------------------- 接続
+
+    private IEnumerable<string> UsedAgents() => _defs.System.Terminals.Values.Select(t => t.Agent).Distinct();
+
+    private async Task<bool> ConnectAllAsync(CancellationToken ct, bool first)
+    {
+        bool ok = true;
+        foreach (var name in UsedAgents())
+        {
+            var def = _defs.System.Agents[name];
+            if (!_agents.TryGetValue(name, out var client))
+            {
+                client = new AgentClient(name, def.Address);
+                client.Pushed += OnPushed;
+                client.Lost += (c, why) => { Write("agent.lost", error: $"{c.Name}: {why}"); Pulse(); };
+                _agents[name] = client;
+            }
+            try
+            {
+                await client.ConnectAsync(_token, ct);
+                var status = await client.RequestAsync(Ops.Status, ct: ct);
+                bool interactive = status?["interactive"]?.GetValue<bool>() == true;
+                Write("preflight", term: null, data: new JsonObject { ["agent"] = name, ["status"] = status?.DeepClone() }, ok: interactive,
+                    error: interactive ? null : "desktop is locked or not interactive (R-8)");
+                if (!interactive) { ok = false; _out.WriteLine($"  agent {name}: desktop is not interactive (locked?)"); }
+                if (status?["screensaver"]?.GetValue<bool>() == true)
+                    _out.WriteLine($"  agent {name}: warning: the screen saver is running; UI operations take about 2 s each, so timing-sensitive checks may miss bugs");
+                await MeasureClockAsync(client, ct);
+                await ConfigureAsync(client, ct);
+            }
+            catch (Exception e) when (e is AgentException or IOException or System.Net.WebSockets.WebSocketException or OperationCanceledException)
+            {
+                ok = false;
+                Write("preflight", data: new JsonObject { ["agent"] = name }, ok: false, error: e.Message);
+                _out.WriteLine($"  agent {name} ({def.Address}): {e.Message}");
+            }
+        }
+        return ok;
+    }
+
+    /// <summary>落ちたエージェントにつなぎ直す(夜間の連続実行、2.10-4)。最大 30 秒試す。</summary>
+    private async Task<bool> EnsureConnectedAsync(CancellationToken ct)
+    {
+        var sw = Stopwatch.StartNew();
+        while (true)
+        {
+            var lost = _agents.Values.Where(a => !a.Connected).ToList();
+            if (lost.Count == 0) return true;
+            if (sw.Elapsed > TimeSpan.FromSeconds(30) || ct.IsCancellationRequested) return false;
+            foreach (var a in lost)
+            {
+                try
+                {
+                    await a.ConnectAsync(_token, ct);
+                    await MeasureClockAsync(a, ct);
+                    await ConfigureAsync(a, ct);
+                    Write("agent.reconnected", data: new JsonObject { ["agent"] = a.Name });
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    await Task.Delay(2000, ct);
+                }
+            }
+        }
+    }
+
+    /// <summary>往復時間と時計のずれを測って記録する。補正はしない(2.4-4)。</summary>
+    private async Task MeasureClockAsync(AgentClient a, CancellationToken ct)
+    {
+        (double Rtt, double Skew) best = (double.MaxValue, 0);
+        for (int i = 0; i < 5; i++)
+        {
+            var t0 = DateTimeOffset.Now;
+            var r = await a.RequestAsync(Ops.Ping, ct: ct);
+            var t1 = DateTimeOffset.Now;
+            var agentTime = r?["time"]?.GetValue<DateTimeOffset>() ?? t1;
+            double rtt = (t1 - t0).TotalMilliseconds;
+            double skew = (agentTime - (t0 + (t1 - t0) / 2)).TotalMilliseconds;
+            if (rtt < best.Rtt) best = (rtt, skew);
+        }
+        _skewMs[a.Name] = best.Skew;
+        Write("clock", data: new JsonObject { ["agent"] = a.Name, ["rttMs"] = Math.Round(best.Rtt, 2), ["skewMs"] = Math.Round(best.Skew, 2) });
+    }
+
+    private async Task ConfigureAsync(AgentClient a, CancellationToken ct)
+    {
+        var configs = _defs.System.Terminals.Where(t => t.Value.Agent == a.Name).Select(t => TerminalConfigFor(t.Key, t.Value)).ToList();
+        lock (_lock) foreach (var c in configs) _configured.Remove(c.Name);
+        await a.RequestAsync(Ops.Configure, new JsonObject { ["terminals"] = JsonSerializer.SerializeToNode(configs, WireJson.Options) }, ct: ct);
+        lock (_lock) foreach (var c in configs) { _live[c.Name] = new TermState(); _configured.Add(c.Name); }
+    }
+
+    public TerminalConfig TerminalConfigFor(string name, TerminalDef t) => TerminalConfigs.For(_defs, name, t);
+
+    private AgentClient AgentOf(string terminal) =>
+        _agents[_defs.System.Terminals.TryGetValue(terminal, out var t) ? t.Agent : throw new DefinitionException($"unknown terminal '{terminal}'")];
+}
+
+/// <summary>定義から、エージェントに送る論理端末の設定を作る(実行・観測・ライブ表示で共通)。</summary>
+public static class TerminalConfigs
+{
+    public static TerminalConfig For(DefinitionSet defs, string name, TerminalDef t)
+    {
+        var _defs = defs;
+        LaunchDef? launch = null;
+        if (t.Launch is not null)
+        {
+            launch = new LaunchDef
+            {
+                Path = t.Launch.Path is null ? null : _defs.Resolve(t.Launch.Path),
+                Args = t.Launch.Args,
+                WorkDir = t.Launch.WorkDir is null ? null : _defs.Resolve(t.Launch.WorkDir),
+                Env = t.Launch.Env,
+                Url = t.Launch.Url,
+                Browser = t.Launch.Browser,
+                Headless = t.Launch.Headless,
+                Ready = t.Launch.Ready,
+                Locale = t.Launch.Locale,       // 1.23A: 写し忘れると黙って効かない(Uptime Kuma で確かめて気づいた)
+                Timezone = t.Launch.Timezone,
+            };
+        }
+        LogSourceDef? log = t.Log is null ? null : new LogSourceDef
+        {
+            Path = t.Log.Stdout ? "" : _defs.Resolve(t.Log.Path),
+            Stdout = t.Log.Stdout,
+            Format = t.Log.Format,
+            TimeField = t.Log.TimeField,
+            LevelField = t.Log.LevelField,
+            MessageField = t.Log.MessageField,
+            Pattern = t.Log.Pattern,
+        };
+        return new TerminalConfig
+        {
+            Name = name,
+            Adapter = t.Adapter,
+            Launch = launch,
+            Log = log,
+            Http = t.Http,
+            Screens = _defs.ScreensFor(name),
+            Watch = _defs.WatchKeys(name).ToList(),
+            ProbeEvents = _defs.ProbeEvents(name).ToList(),
+            Faults = t.Faults.ToList(),
+            PollMs = (int)Duration.Parse(t.Poll, TimeSpan.FromMilliseconds(100)).TotalMilliseconds,
+        };
+    }
+}
+
+public sealed partial class Runner
+{
+    // ---------------------------------------------------------------- 受信
+
+    private void OnPushed(AgentClient agent, WireMessage m)
+    {
+        switch (m.Type)
+        {
+            case "symbol" when m.Symbol is { } s:
+                // 設定し直す前の端末(前の実行の残り)からの記号は捨てる
+                lock (_lock) if (!_configured.Contains(s.Terminal)) return;
+                var check = _seq.Accept(s.Terminal, s.Seq, s.Kind);
+                if (check == SequenceCheck.Duplicate) return;
+                if (check == SequenceCheck.NeedFull)
+                {
+                    Write("gap", term: s.Terminal, data: new JsonObject { ["seq"] = s.Seq });
+                    _ = agent.RequestAsync(Ops.Full, new JsonObject { ["term"] = s.Terminal }).ContinueWith(_ => { });
+                    return;
+                }
+                TermState snapshot;
+                lock (_lock)
+                {
+                    if (!_live.TryGetValue(s.Terminal, out var st)) _live[s.Terminal] = st = new TermState();
+                    st.Apply(s);
+                    snapshot = st.Clone();
+                    _lastSymbolAt = DateTimeOffset.Now;
+                    Write("symbol", symbol: s, term: s.Terminal);
+                }
+                WatchForEvidence(s.Terminal, snapshot);
+                Pulse();
+                break;
+            case "log" when m.Log is { } l:
+                Write("log", term: l.Terminal, level: l.Level, message: l.Message, data: new JsonObject { ["t"] = l.Time, ["at"] = HostTime(agent, l.Time) });
+                break;
+            case "event" when m.Event is { } pe:
+                lock (_lock) if (!_configured.Contains(pe.Terminal)) return;
+                Write("probe.event", term: pe.Terminal, message: pe.Name, data: new JsonObject { ["t"] = pe.Time, ["at"] = HostTime(agent, pe.Time), ["data"] = pe.Data?.DeepClone() });
+                break;
+            case "cpu":
+                Write("cpu", data: m.Data?.AsObject().DeepClone().AsObject());
+                break;
+        }
+    }
+
+    /// <summary>端末の時刻を、測ったずれでホストの時刻に直す(出来事が実際に起きた時刻の見込み。判定は届いた時刻との間に収めて使う、[仮案-36])。</summary>
+    private DateTimeOffset HostTime(AgentClient agent, DateTimeOffset t) =>
+        _skewMs.TryGetValue(agent.Name, out var skew) ? t.AddMilliseconds(-skew) : t;
+
+    private void Pulse()
+    {
+        var old = Interlocked.Exchange(ref _changed, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        old.TrySetResult();
+    }
+
+    // ---------------------------------------------------------------- シナリオ
+
+    private async Task RunScenarioAsync(ScenarioDef s, CancellationToken ct)
+    {
+        _scenario = s.Scenario;
+        _launchWith = s.Setup.LaunchWith;
+        _step = null;
+        _evidenceCount = 0;
+        lock (_lock) { _evidenceTaken.Clear(); _undefinedSince.Clear(); _lastState.Clear(); }
+        var vars = new Dictionary<string, string>(StringComparer.Ordinal);
+        var sw = Stopwatch.StartNew();
+        Write("scenario.start", data: new JsonObject { ["def"] = RecordJson.ToObject(s) });
+        lock (_outLock) { _out.Write($"  {s.Scenario} ..."); _interimPrinted = false; }
+        bool aborted = false;
+        var launched = new List<string>();
+        var generated = new List<StepDef>();
+        using var interimCts = new CancellationTokenSource();
+        var interim = _o.InterimEvery is { } every ? MonitorAsync(s.Scenario, every, interimCts.Token) : Task.CompletedTask;
+
+        try
+        {
+            foreach (var cmd in s.Setup.Reset)
+            {
+                var (ok, err, output) = await RunCommandAsync(cmd, ct);
+                output["name"] = cmd;
+                Write("command", data: output, ok: ok, error: err);
+                if (!ok) { aborted = true; break; }
+            }
+            if (!aborted)
+            {
+                foreach (var term in s.Setup.Launch)
+                {
+                    try
+                    {
+                        bool attach = _o.Attach.Contains(term);
+                        var r = await AgentOf(term).RequestAsync(attach ? Ops.Attach : Ops.Launch, attach ? new JsonObject { ["term"] = term } : LaunchArgs(term), TimeSpan.FromSeconds(90), ct);
+                        if (!attach) launched.Add(term); // 借りた端末は閉じない
+                        var data = r?.AsObject().DeepClone().AsObject() ?? new JsonObject();
+                        if (attach) data["attached"] = true;
+                        else if (_launchWith?.GetValueOrDefault(term) is { } ov) data["launchWith"] = LaunchOverrides.ForRecord(ov);
+                        Write("launch", term: term, ok: true, data: data);
+                        await WaitForAsync(() => Live(term)?.Process == "running" || _defs.System.Terminals[term].Adapter == "log", TimeSpan.FromSeconds(5), ct);
+                    }
+                    catch (Exception e) when (e is AgentException or DefinitionException)
+                    {
+                        Write("launch", term: term, ok: false, error: e.Message);
+                        aborted = true;
+                        break;
+                    }
+                }
+            }
+
+            if (_o.Observe is { } observe && !aborted)
+            {
+                // 画面が落ち着くのを待ってから、観測の開始の印を書く。印より前に見つかったことは、判定で「開始の時点で既にあった」にする(P-2)
+                try { await Task.Delay(_o.ObserveSettle, ct); } catch (OperationCanceledException) { }
+                Write("observe.start", data: new JsonObject
+                {
+                    ["states"] = new JsonObject(_defs.Model.Terminals.Keys.Select(t => KeyValuePair.Create(t, (JsonNode?)(Live(t) is { } st ? Evaluator.MatchState(_defs.Model.Terminals[t], st) : null)))),
+                });
+                lock (_outLock) _out.Write($"{(_o.Bell ? "\a" : "")} observing for {observe.TotalSeconds:0}s from now (start testing; type a line + Enter to mark a test step; Ctrl+C to stop)...");
+                try { await Task.Delay(observe, ct); } catch (OperationCanceledException) { }
+            }
+
+            for (int i = 0; i < s.Steps.Count && !aborted && !ct.IsCancellationRequested; i++)
+            {
+                _step = i + 1;
+                var step = s.Steps[i];
+                Write("step.start", data: new JsonObject { ["def"] = RecordJson.ToObject(step) });
+                string outcome = await RunStepAsync(step, vars, ct);
+                Write("step.end", data: new JsonObject { ["outcome"] = outcome });
+                if (outcome is "action-failed" or "agent-lost" || (outcome == "timeout" && !step.ContinueOnFailure)) aborted = true;
+            }
+            if (s.Explore is not null && !aborted && !ct.IsCancellationRequested)
+                aborted = await ExploreAsync(s, generated, vars, ct);
+            _step = null;
+            if (!aborted && !ct.IsCancellationRequested) await WaitForDeadlinesAsync(s.Scenario, ct);
+            await Task.Delay(300, CancellationToken.None); // 最後の変化を受け取る
+        }
+        finally
+        {
+            Task[] pending;
+            lock (_lock) pending = _evidenceTasks.ToArray();
+            await Task.WhenAll(pending);
+            lock (_lock) _evidenceTasks.Clear();
+            launched.Reverse();
+            foreach (var term in launched)
+            {
+                try { await AgentOf(term).RequestAsync(Ops.Close, new JsonObject { ["term"] = term }, TimeSpan.FromSeconds(15)); Write("close", term: term, ok: true); }
+                catch (Exception e) when (e is AgentException) { Write("close", term: term, ok: false, error: e.Message); }
+            }
+            await Task.Delay(200, CancellationToken.None);
+            interimCts.Cancel();
+            await interim;
+            Write("scenario.end", data: new JsonObject { ["aborted"] = aborted || ct.IsCancellationRequested, ["seconds"] = Math.Round(sw.Elapsed.TotalSeconds, 2) });
+            var j = Judge.Run(_rec!.Snapshot(), _defs.Model, _defs.ModelHash).Scenarios.LastOrDefault();
+            string? reproNote = null;
+            if (s.Explore is not null)
+            {
+                // 流した手順をそのまま普通のシナリオとして書く(再現用。種ではなく手順を残すので、画面の時間がずれても同じ操作を流せる)
+                var repro = new ScenarioDef
+                {
+                    Schema = 1,
+                    Scenario = s.Scenario + "-repro",
+                    Title = $"replay of {s.Scenario} (seed {s.Explore.Seed})",
+                    Setup = s.Setup,
+                    Steps = s.Steps.Concat(generated).Append(new StepDef { Wait = SettleWait().TotalSeconds.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + "s", Note = "wait for the constraint deadlines" }).ToList(),
+                };
+                var dir = Path.Combine(RunDir, "repro");
+                Directory.CreateDirectory(dir);
+                var file = Path.Combine(dir, $"{s.Scenario}.yaml");
+                File.WriteAllText(file, $"# {AppInfo.Version}: steps chosen by explore (seed {s.Explore.Seed}). Copy into scenarios/ to replay.\n" + Yaml.Serialize(repro));
+                Explored.Add(new ExploreOutcome(repro, file, j, s.Explore.Seed ?? 0, s.Steps.Count));
+                if (j?.Verdict is Verdict.Fail or Verdict.NeedsReview or Verdict.Aborted) reproNote = $"      replay: {file}";
+            }
+            lock (_outLock)
+            {
+                // 途中の指摘を出したときは、結果を新しい行に出す
+                _out.WriteLine($"{(_interimPrinted ? $"\n  {s.Scenario}:" : "")} {j?.Verdict.ToString().ToLowerInvariant()} ({sw.Elapsed.TotalSeconds:0.0}s){(j?.Completed == false ? " [aborted]" : "")}");
+                foreach (var f in j?.Steps.SelectMany(x => x.Findings) ?? []) _out.WriteLine($"      - [{f.Kind}] +{f.Offset:0.0}s {f.Message}{MarkText(f)}");
+                if (reproNote is not null) _out.WriteLine(reproNote);
+            }
+            _scenario = null;
+            _launchWith = null;
+        }
+    }
+
+    /// <summary>
+    /// 探索のシナリオを、種を決めて回数分に広げる(1.8A)。種は --seed、explore.seed、どちらも無ければ実行のたびに決めて ID と記録に残す。
+    /// 広げたシナリオの ID は「元の ID-s種」。
+    /// </summary>
+    private IEnumerable<ScenarioDef> ExpandExplore(IEnumerable<ScenarioDef> scenarios)
+    {
+        foreach (var s in scenarios)
+        {
+            if (s.Explore is null) { yield return s; continue; }
+            int seed0 = _o.Seed ?? s.Explore.Seed ?? Random.Shared.Next(1, 100000);
+            for (int i = 0; i < Math.Max(1, _o.Episodes); i++)
+            {
+                int seed = seed0 + i;
+                var ex = RecordJson.FromNode<ExploreDef>(RecordJson.ToObject(s.Explore))!;
+                ex.Seed = seed;
+                yield return new ScenarioDef { Schema = s.Schema, Scenario = $"{s.Scenario}-s{seed}", Title = s.Title, Setup = s.Setup, Steps = s.Steps, Explore = ex };
+            }
+        }
+    }
+
+    /// <summary>制約・一致の規則の期限が来るまでの待ち(探索の終わりに。期限の前に終わると「期限の前に終わった」違反になるため)。</summary>
+    private TimeSpan SettleWait()
+    {
+        var waits = _defs.Model.Constraints.Select(c => Duration.Parse(c.Then.Within, TimeSpan.Zero))
+            .Concat(_defs.Model.Agreements.Select(a => Duration.Parse(a.Settle, TimeSpan.FromSeconds(2))))
+            .DefaultIfEmpty(TimeSpan.Zero).Max();
+        return waits + Duration.Parse(_defs.Model.Settings?.EventLag, Judge.DefaultEventLag);
+    }
+
+    /// <summary>
+    /// 自動の探索(1.8A、ロードマップ C-1): 今の端末の状態から <see cref="Explorer"/> が選んだ操作を、普通のステップとして記録して流す。
+    /// 行き止まり(選べる操作が無い)、操作の失敗、不合格の指摘の確定(stopOnFailure)で止める。戻り値: 中断したか。
+    /// </summary>
+    private async Task<bool> ExploreAsync(ScenarioDef s, List<StepDef> generated, Dictionary<string, string> vars, CancellationToken ct)
+    {
+        var ex = s.Explore!;
+        var explorer = new Explorer(_defs.Model, ex, ex.Seed ?? 0);
+        Write("explore.start", data: new JsonObject { ["seed"] = ex.Seed, ["steps"] = ex.Steps });
+        string reason = "steps";
+        bool aborted = false;
+        for (int k = 0; k < ex.Steps && !ct.IsCancellationRequested; k++)
+        {
+            Dictionary<string, TermState> live;
+            lock (_lock) live = _live.ToDictionary(p => p.Key, p => p.Value.Clone(), StringComparer.Ordinal);
+            var choice = explorer.Next(live);
+            if (choice is null) { reason = "stuck"; break; }
+            _step = s.Steps.Count + k + 1;
+            Write("explore.choice", data: new JsonObject { ["keys"] = new JsonArray(choice.Keys.Select(x => (JsonNode)x).ToArray()) });
+            Write("step.start", data: new JsonObject { ["def"] = RecordJson.ToObject(choice.Step) });
+            generated.Add(choice.Step);
+            string outcome = await RunStepAsync(choice.Step, vars, ct);
+            Write("step.end", data: new JsonObject { ["outcome"] = outcome });
+            if (outcome is "action-failed" or "agent-lost") { reason = outcome; aborted = true; break; }
+            if (ex.StopOnFailure && Judge.Interim(_rec!.Snapshot(), _defs.Model, _defs.ModelHash, DateTimeOffset.Now).Scenarios.LastOrDefault() is { Verdict: Verdict.Fail } sv && sv.Id == s.Scenario)
+            { reason = "failure"; break; }
+        }
+        if (!aborted && !ct.IsCancellationRequested)
+        {
+            // 最後の操作のきっかけの期限まで待つ(再現用のシナリオの最後の wait と同じ)
+            try { await Task.Delay(SettleWait(), ct); } catch (OperationCanceledException) { }
+        }
+        Write("explore.end", data: new JsonObject { ["reason"] = reason, ["steps"] = generated.Count });
+        return aborted;
+    }
+
+    /// <summary>
+    /// 期限の残る制約を待つ(1.11A、G-5、[仮案-48]): 最後のステップの後、きっかけが起きてまだ満たされていない制約の期限が来るまで、
+    /// 上限 settings.deadlineWait(既定 30s)まで待つ。満たされたら早く終わる。遅い相手(15 秒ごとに更新する画面など)を待たずに
+    /// シナリオが終わり、「期限の前に終わった」違反になるのを避ける。上限で打ち切った制約は判定で要確認(constraint-open)になる。
+    /// 残りは <see cref="Judge.Interim"/> で調べる(判定と同じ処理。待つか決めるのに別の判定を作らない)。
+    /// </summary>
+    private async Task WaitForDeadlinesAsync(string scenario, CancellationToken ct)
+    {
+        var cap = Duration.Parse(_defs.Model.Settings?.DeadlineWait, Judge.DefaultDeadlineWait);
+        if (cap <= TimeSpan.Zero || _defs.Model.Constraints.Count == 0) return;
+        // 一覧の増減・値の変化のきっかけは transientSettle 続いてから数える。空になってもその間は見続け、落ち着き中のきっかけを取りこぼさない
+        var quiet = Duration.Parse(_defs.Model.Settings?.TransientSettle, Judge.DefaultTransient) + TimeSpan.FromMilliseconds(100);
+        var sw = Stopwatch.StartNew();
+        List<OpenDeadline> open;
+        int first = 0;
+        TimeSpan? emptySince = null;
+        while (true)
+        {
+            var now = DateTimeOffset.Now;
+            open = Judge.Interim(_rec!.Snapshot(), _defs.Model, _defs.ModelHash, now).Scenarios.LastOrDefault() is { } sv && sv.Id == scenario ? sv.Open ?? [] : [];
+            if (sw.Elapsed >= cap) break;
+            if (open.Count == 0)
+            {
+                emptySince ??= sw.Elapsed;
+                if (sw.Elapsed - emptySince >= quiet) break;
+            }
+            else emptySince = null;
+            if (first == 0 && open.Count > 0)
+            {
+                first = open.Count;
+                var longest = open.Max(o => o.Until) - now;
+                lock (_outLock) _out.Write($" waiting for {open.Count} constraint deadline(s) ({Math.Min(longest.TotalSeconds, cap.TotalSeconds):0.0}s at most)...");
+            }
+            var left = cap - sw.Elapsed;
+            var step = TimeSpan.FromMilliseconds(250);
+            try { await Task.Delay(left < step ? left : step, ct); } catch (OperationCanceledException) { break; }
+        }
+        if (first > 0)
+            Write("deadlines.wait", data: new JsonObject
+            {
+                ["seconds"] = Math.Round(sw.Elapsed.TotalSeconds, 2),
+                ["waitedFor"] = first,
+                ["capped"] = open.Count > 0,
+                ["open"] = new JsonArray(open.Select(o => o.Constraint).Distinct().Select(n => (JsonNode?)n).ToArray()),
+            });
+    }
+
+    /// <summary>
+    /// 途中の判定(1.7A、機能案 P-3、方式 a): every ごとに、その時点までの記録を <see cref="Judge.Interim"/> で判定し、
+    /// 新しく確定した指摘をすぐ出す。期限前の制約・到達は保留なので、出した指摘は終わってからの判定にも出る。
+    /// 観測では開始の印の後から出す(印の前の指摘は「開始の時点で既にあった」になるため)。回数と最長の時間を記録に残す。
+    /// </summary>
+    private async Task MonitorAsync(string scenario, TimeSpan every, CancellationToken ct)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        int checks = 0;
+        double maxMs = 0;
+        while (true)
+        {
+            try { await Task.Delay(every, ct); } catch (OperationCanceledException) { break; }
+            var events = _rec!.Snapshot();
+            if (_o.Observe is not null && !events.Any(e => e.Ev == "observe.start" && e.Scenario == scenario)) continue;
+            var sw = Stopwatch.StartNew();
+            var j = Judge.Interim(events, _defs.Model, _defs.ModelHash, DateTimeOffset.Now);
+            sw.Stop();
+            checks++;
+            maxMs = Math.Max(maxMs, sw.Elapsed.TotalMilliseconds);
+            if (j.Scenarios.LastOrDefault() is not { } sv || sv.Id != scenario) continue;
+            foreach (var f in sv.Steps.SelectMany(x => x.Findings))
+            {
+                if (!seen.Add(Judge.FindingKey(f))) continue;
+                lock (_outLock)
+                {
+                    _out.WriteLine();
+                    _out.Write($"    ! +{f.Offset:0.0}s [{f.Kind}] {f.Message}{MarkText(f)}");
+                    _interimPrinted = true;
+                }
+                try { InterimFinding?.Invoke(scenario, f); } catch { } // 画面側の失敗で実行を止めない
+            }
+        }
+        Write("interim", data: new JsonObject { ["checks"] = checks, ["maxMs"] = Math.Round(maxMs, 1), ["findings"] = seen.Count });
+    }
+
+    private static string MarkText(Finding f) => f.Detail?["mark"]?.GetValue<string>() is { } m ? $"  (after mark \"{m}\")" : "";
+
+    /// <summary>途中の判定で新しく確定した指摘(シナリオ ID と指摘。別のスレッドから呼ばれる)。</summary>
+    public event Action<string, Finding>? InterimFinding;
+
+    /// <summary>試験者の印を記録する(1.7A、機能案 P-7)。シナリオ(観測)の実行中だけ。</summary>
+    public void Mark(string text)
+    {
+        if (_scenario is null || _rec is null) return;
+        Write("mark", message: text);
+        lock (_outLock)
+        {
+            _out.WriteLine();
+            _out.Write($"    mark: {text}");
+            _interimPrinted = true;
+        }
+    }
+
+    private async Task<string> RunStepAsync(StepDef step, Dictionary<string, string> vars, CancellationToken ct)
+    {
+        if (step.Wait is not null) await Task.Delay(Duration.Parse(step.Wait, TimeSpan.Zero), ct);
+
+        if (step.OnlyIn is not null && step.On is not null)
+        {
+            // 1.8A: on の端末がこの状態でなければ飛ばす(縮めた再現の手順で、前提の崩れた操作を中断にしない)
+            var now = Live(step.On) is { } ls && _defs.Model.Terminals.TryGetValue(step.On, out var otm) ? Evaluator.MatchState(otm, ls) : null;
+            if (now != step.OnlyIn)
+            {
+                Write("skip", term: step.On, data: new JsonObject { ["onlyIn"] = step.OnlyIn, ["state"] = now });
+                return "skipped";
+            }
+        }
+
+        if (step.Do is { IsFault: true } fault)
+        {
+            var r = await InjectFaultAsync(fault, ct);
+            if (r is not null) return r;
+        }
+        else if (step.Do is not null && step.On is not null)
+        {
+            // type / select は書いた順にすべての要素へ(1.2B: 以前は最初の1つだけで、残りを黙って捨てていた)。1.8A: type → select → click の順に、書いたものすべて
+            var actions = new List<(string, string, string?)>();
+            if (step.Do.Type is { } t) actions.AddRange(t.Select(p => ("type", p.Key, (string?)p.Value)));
+            if (step.Do.Select is { } se) actions.AddRange(se.Select(p => ("select", p.Key, (string?)p.Value)));
+            if (step.Do.Click is { } c) actions.Add(("click", c, null));
+            if (step.Do.Goto is { } g) actions.Add(("goto", "", g));        // 1.23A(P-6): key は空、text が行き先
+            if (step.Do.Reload) actions.Add(("reload", "", null));
+            if (step.Do.Probe is { } pr) actions.Add(("probe", "", pr));      // 1.31A(T-2): key は空、text が命令の1行
+            foreach (var (action, key, raw) in actions)
+            {
+                // 記録には ${secret:名前} のまま残し、対象に送るものだけ置き換える(1.16A、G-11)
+                var text = raw is null ? null : VarPattern().Replace(raw, m => vars.TryGetValue(m.Groups[1].Value, out var v) ? v : m.Value);
+                string? sent;
+                try { sent = text is null ? null : Secrets.Expand(text, name => Secrets.ReadFrom(_defs.Root, name)); }
+                catch (DefinitionException e)
+                {
+                    Write("action", term: step.On, op: action, ok: false, error: e.Message, data: new JsonObject { ["key"] = key, ["text"] = text });
+                    return "action-failed";
+                }
+                try
+                {
+                    await AgentOf(step.On).RequestAsync(Ops.Act, new JsonObject { ["term"] = step.On, ["action"] = action, ["key"] = key, ["text"] = sent }, TimeSpan.FromSeconds(15), ct);
+                    Write("action", term: step.On, op: action, ok: true, data: new JsonObject { ["key"] = key, ["text"] = text });
+                }
+                catch (AgentException e)
+                {
+                    Write("action", term: step.On, op: action, ok: false, error: e.Message, data: new JsonObject { ["key"] = key, ["text"] = text });
+                    Evidence(step.On, "action-failed");
+                    return AgentOf(step.On).Connected ? "action-failed" : "agent-lost";
+                }
+            }
+        }
+
+        if (step.Parallel is { } par)
+        {
+            // 同時の操作(1.8A、ロードマップ C-4): 中のステップを待たずに一度に出し、すべて終わってから先へ
+            var results = await Task.WhenAll(par.Select(sub => RunStepAsync(sub, vars, ct)));
+            if (results.FirstOrDefault(x => x is "action-failed" or "agent-lost") is { } bad) return bad;
+        }
+
+        if (step.Quiet is not null)
+        {
+            // 落ち着く待ち(1.8A): 状態記号が quiet の間来なくなるまで(最大 5 秒)。到達の状態が決まっていない操作の後に使う
+            var quiet = Duration.Parse(step.Quiet, TimeSpan.FromMilliseconds(500));
+            var start = DateTimeOffset.Now;
+            while (DateTimeOffset.Now - start < TimeSpan.FromSeconds(5))
+            {
+                var last = _lastSymbolAt > start ? _lastSymbolAt : start;
+                var left = quiet - (DateTimeOffset.Now - last);
+                if (left <= TimeSpan.Zero) break;
+                await Task.Delay(left < TimeSpan.FromMilliseconds(100) ? left : TimeSpan.FromMilliseconds(100), ct);
+            }
+        }
+
+        string outcome = "done";
+        if (step.Reach is not null)
+        {
+            var term = step.Reach.Terminal ?? step.On!;
+            var def = _defs.Model.Terminals[term].States[step.Reach.State];
+            var within = Duration.Parse(step.Reach.Within, TimeSpan.FromSeconds(5));
+            bool reached = await WaitForAsync(() => Live(term) is { } s && Evaluator.Matches(def, s, step.Reach.Expect), within, ct);
+            outcome = reached ? "reached" : "timeout";
+            if (!reached) Evidence(term, $"unreached-{step.Reach.State}");
+        }
+
+        if (step.Capture is not null)
+        {
+            var term = step.Reach?.Terminal ?? step.On!;
+            var captured = new JsonObject();
+            foreach (var (name, key) in step.Capture)
+            {
+                var v = ExpectValue.Text(Live(term)?.Get(key)) ?? "";
+                vars[name] = v;
+                captured[name] = v;
+            }
+            Write("capture", term: term, data: captured);
+        }
+
+        // 1.20A(G-12): 保持。到達しなかったステップ(中断する)では待たない
+        if (step.Hold is not null && outcome != "timeout")
+            await Task.Delay(Duration.Parse(step.Hold, TimeSpan.Zero), ct);
+        return outcome;
+    }
+
+    /// <summary>
+    /// 故障の注入(1.8A、ロードマップ C-3): restart は閉じてから、kill は強制終了してから起動し直す。system.yaml の faults で
+    /// 許可した端末だけ(定義の検査で確かめ、kill はエージェントも確かめる)。借りた端末には行わない。失敗したら結果("action-failed" など)、成功なら null。
+    /// </summary>
+    private async Task<string?> InjectFaultAsync(ActionDef f, CancellationToken ct)
+    {
+        var (kind, term) = f.Restart is not null ? ("restart", f.Restart) : ("kill", f.Kill!);
+        if (_o.Attach.Contains(term))
+        {
+            Write("fault", term: term, op: kind, ok: false, error: "faults are not injected into attached terminals");
+            return "action-failed";
+        }
+        try
+        {
+            Write("fault", term: term, op: kind, ok: true);
+            await AgentOf(term).RequestAsync(kind == "kill" ? Ops.Kill : Ops.Close, new JsonObject { ["term"] = term }, TimeSpan.FromSeconds(15), ct);
+            var r = await AgentOf(term).RequestAsync(Ops.Launch, LaunchArgs(term), TimeSpan.FromSeconds(90), ct);
+            var data = r?.AsObject().DeepClone().AsObject() ?? new JsonObject();
+            if (_launchWith?.GetValueOrDefault(term) is { } ov) data["launchWith"] = LaunchOverrides.ForRecord(ov);
+            Write("launch", term: term, ok: true, data: data);
+            await WaitForAsync(() => Live(term)?.Process == "running" || _defs.System.Terminals[term].Adapter is "log" or "http", TimeSpan.FromSeconds(5), ct);
+            return null;
+        }
+        catch (AgentException e)
+        {
+            Write("fault", term: term, op: kind, ok: false, error: e.Message);
+            return AgentOf(term).Connected ? "action-failed" : "agent-lost";
+        }
+    }
+
+    private TermState? Live(string term)
+    {
+        lock (_lock) return _live.TryGetValue(term, out var s) ? s.Clone() : null;
+    }
+
+    private async Task<bool> WaitForAsync(Func<bool> condition, TimeSpan limit, CancellationToken ct)
+    {
+        var sw = Stopwatch.StartNew();
+        while (true)
+        {
+            var changed = _changed.Task;
+            if (condition()) return true;
+            var left = limit - sw.Elapsed;
+            if (left <= TimeSpan.Zero) return false;
+            await Task.WhenAny(changed, Task.Delay(left < TimeSpan.FromMilliseconds(100) ? left : TimeSpan.FromMilliseconds(100), ct));
+        }
+    }
+
+    /// <summary>
+    /// 起動の要求の引数(1.30A): シナリオの launchWith があれば、system.yaml と重ねて置き換えた args / env を付ける(この起動だけ)。
+    /// </summary>
+    private JsonObject LaunchArgs(string term)
+    {
+        var o = new JsonObject { ["term"] = term };
+        if (_launchWith?.GetValueOrDefault(term) is { } ov && _defs.System.Terminals[term].Launch is { } baseLaunch)
+        {
+            var (args, env) = LaunchOverrides.Apply(baseLaunch, ov, _defs.ExpandPlaceholders);
+            o["args"] = args;
+            o["env"] = new JsonObject(env.Select(p => KeyValuePair.Create(p.Key, (JsonNode?)p.Value)));
+        }
+        return o;
+    }
+
+    /// <summary>出力の最後の部分(1.30A: 記録に残す長さの上限)。</summary>
+    private static string Tail(string text, int max = 2000) => text.Length <= max ? text : "…" + text[^max..];
+
+    /// <summary>
+    /// 許可した初期化コマンド(system.yaml の commands)だけを実行する(2.7-5)。
+    /// 1.30A(T-3): 終了コード(HTTP なら status)・標準出力・標準エラー(最後の 2,000 文字)を記録の data に返す(黙って失敗したことに気付くため)。
+    /// </summary>
+    private async Task<(bool Ok, string? Error, JsonObject Output)> RunCommandAsync(string name, CancellationToken ct)
+    {
+        var output = new JsonObject();
+        var c = _defs.System.Commands[name];
+        var timeout = Duration.Parse(c.Timeout, TimeSpan.FromSeconds(30));
+        string? run = c.Run, httpLine = c.Http;
+        if (c.Attached is { } alt && _o.Attach.Contains(alt.Terminal)) (run, httpLine) = (alt.Run, alt.Http); // 借りた端末が動いたままでもできる初期化
+        try
+        {
+            if (httpLine is not null)
+            {
+                var parts = httpLine.Split(' ', 2, StringSplitOptions.TrimEntries);
+                using var http = new HttpClient { Timeout = timeout };
+                var res = await http.SendAsync(new HttpRequestMessage(new HttpMethod(parts[0]), parts[1]), ct);
+                output["status"] = (int)res.StatusCode;
+                return res.IsSuccessStatusCode ? (true, null, output) : (false, $"HTTP {(int)res.StatusCode}", output);
+            }
+            var psi = new ProcessStartInfo("cmd.exe", $"/d /s /c \"{run}\"") { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = _defs.Root, RedirectStandardOutput = true, RedirectStandardError = true };
+            using var p = Process.Start(psi)!;
+            var stdout = p.StandardOutput.ReadToEndAsync(ct);
+            var stderr = p.StandardError.ReadToEndAsync(ct);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(timeout);
+            await p.WaitForExitAsync(cts.Token);
+            string outText = (await stdout).TrimEnd(), errText = (await stderr).TrimEnd();
+            output["exitCode"] = p.ExitCode;
+            if (outText.Length > 0) output["stdout"] = Tail(outText);
+            if (errText.Length > 0) output["stderr"] = Tail(errText);
+            return p.ExitCode == 0 ? (true, null, output) : (false, $"exit code {p.ExitCode}: {errText.Trim()}", output);
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or OperationCanceledException or System.ComponentModel.Win32Exception)
+        {
+            return (false, e.Message, output);
+        }
+    }
+
+    // ---------------------------------------------------------------- 証拠
+
+    /// <summary>禁止状態と、落ち着いた未定義の状態の証拠を取る(2.3-3)。端末と理由ごとに1回、シナリオごとに最大 6 件。</summary>
+    private void WatchForEvidence(string term, TermState s)
+    {
+        if (_scenario is null || !_defs.Model.Terminals.TryGetValue(term, out var tm)) return;
+        var nowState = Evaluator.MatchState(tm, s);
+        lock (_lock) { if (nowState is not null) _lastState[term] = nowState; else nowState = _lastState.GetValueOrDefault(term); }
+        foreach (var hit in Evaluator.Forbidden(tm, s, nowState)) Evidence(term, $"forbidden-{hit}");
+        bool undefined = tm.States.Count > 0 && Evaluator.MatchState(tm, s) is null && !Evaluator.IsInactive(s) && s.Values.Count > 0;
+        var settle = Duration.Parse(_defs.Model.Settings?.UndefinedSettle, Judge.DefaultSettle);
+        lock (_lock)
+        {
+            if (!undefined) { _undefinedSince.Remove(term); return; }
+            if (!_undefinedSince.TryGetValue(term, out var since)) { _undefinedSince[term] = DateTimeOffset.Now; since = DateTimeOffset.Now; }
+            var key = $"undefined-{s.Screen}-{s.Dialog}";
+            var delay = settle - (DateTimeOffset.Now - since);
+            var t = Task.Run(async () =>
+            {
+                if (delay > TimeSpan.Zero) await Task.Delay(delay);
+                bool still;
+                lock (_lock) still = _undefinedSince.TryGetValue(term, out var since2) && since2 == since;
+                if (still) Evidence(term, key);
+            });
+            _evidenceTasks.Add(t);
+        }
+    }
+
+    private void Evidence(string term, string reason)
+    {
+        if (_scenario is null) return;
+        var adapter = _defs.System.Terminals.GetValueOrDefault(term)?.Adapter;
+        if (adapter is not ("uia" or "web")) return;
+        string scenario = _scenario;
+        int? step = _step;
+        lock (_lock)
+        {
+            if (!_evidenceTaken.Add($"{term}|{reason}") || _evidenceCount >= 6) return;
+            _evidenceCount++;
+            var n = _evidenceCount;
+            _evidenceTasks.Add(Task.Run(async () =>
+            {
+                var dir = Path.Combine(RunDir, "evidence");
+                Directory.CreateDirectory(dir);
+                string stem = $"{scenario}-{n:D2}-{term}-{Safe(reason)}";
+                var files = new JsonArray();
+                try
+                {
+                    var shot = await AgentOf(term).RequestAsync(Ops.Screenshot, new JsonObject { ["term"] = term }, TimeSpan.FromSeconds(10));
+                    int i = 0;
+                    foreach (var img in shot?["images"]?.AsArray() ?? [])
+                    {
+                        var file = $"{stem}-{i++}.png";
+                        await File.WriteAllBytesAsync(Path.Combine(dir, file), Convert.FromBase64String(img!["png"]!.GetValue<string>()));
+                        files.Add("evidence/" + file);
+                    }
+                    var sw = Stopwatch.StartNew();
+                    var tree = await AgentOf(term).RequestAsync(Ops.Tree, new JsonObject { ["term"] = term }, TimeSpan.FromSeconds(20));
+                    var treeFile = $"{stem}-tree.json";
+                    await File.WriteAllTextAsync(Path.Combine(dir, treeFile), tree?.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }) ?? "{}");
+                    files.Add("evidence/" + treeFile);
+                    Write("evidence", term: term, scenario: scenario, step: step, data: new JsonObject { ["reason"] = reason, ["files"] = files, ["treeMs"] = sw.ElapsedMilliseconds });
+                }
+                catch (Exception e) when (e is AgentException or IOException or FormatException)
+                {
+                    Write("evidence", term: term, scenario: scenario, step: step, ok: false, error: e.Message, data: new JsonObject { ["reason"] = reason });
+                }
+            }));
+        }
+    }
+
+    private static string Safe(string s) => Regex.Replace(s, @"[^A-Za-z0-9_.-]+", "_").Trim('_');
+
+    // ---------------------------------------------------------------- 記録
+
+    private void Write(string ev, string? term = null, StateSymbol? symbol = null, string? op = null, bool? ok = null, string? error = null,
+        string? level = null, string? message = null, JsonObject? data = null, string? scenario = null, int? step = null)
+    {
+        var e = new RunEvent
+        {
+            Ev = ev,
+            Rt = DateTimeOffset.Now,
+            Scenario = scenario ?? _scenario,
+            Step = step ?? (ev is "scenario.start" or "scenario.end" ? null : _step),
+            Terminal = term,
+            Symbol = symbol,
+            Op = op,
+            Ok = ok,
+            Error = error,
+            Level = level,
+            Message = message,
+            Data = data,
+        };
+        _rec?.Write(e);
+        try { EventWritten?.Invoke(e); } catch { } // 画面側の失敗で実行を止めない
+    }
+
+    /// <summary>記録に書いた出来事(進捗の表示用。受け取る側は別のスレッドから呼ばれる前提で扱う)。</summary>
+    public event Action<RunEvent>? EventWritten;
+
+    private void CopyDefinitions(string to)
+    {
+        foreach (var sub in new[] { "", "screens", "model", "scenarios" })
+        {
+            var from = Path.Combine(_defs.Root, sub);
+            if (!Directory.Exists(from)) continue;
+            Directory.CreateDirectory(Path.Combine(to, sub));
+            foreach (var f in Directory.EnumerateFiles(from, "*.y*ml"))
+                File.Copy(f, Path.Combine(to, sub, Path.GetFileName(f)), overwrite: true);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        foreach (var a in _agents.Values) await a.DisposeAsync();
+        _rec?.Dispose();
+    }
+}
+
+/// <summary>判定結果のファイル。</summary>
+public static class Artifacts
+{
+    public static readonly JsonSerializerOptions Pretty = new(RecordJson.Options) { WriteIndented = true };
+
+    public static void WriteJudgement(string runDir, RunJudgement j, string file = "verdicts.json") =>
+        File.WriteAllText(Path.Combine(runDir, file), JsonSerializer.Serialize(j, Pretty));
+
+    public static RunJudgement? ReadJudgement(string runDir, string file = "verdicts.json")
+    {
+        var path = Path.Combine(runDir, file);
+        return File.Exists(path) ? JsonSerializer.Deserialize<RunJudgement>(File.ReadAllText(path), Pretty) : null;
+    }
+}

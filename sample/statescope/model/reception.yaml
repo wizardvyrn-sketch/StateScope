@@ -1,0 +1,32 @@
+# 受付端末(WPF)のあるべき状態
+schema: 1
+terminals:
+  reception:
+    states:
+      Home:
+        screen: Home
+        expect: { btnNew.enabled: true }
+        actions:                         # 自動の探索(1.8A)がこの状態で選べる操作。判定には使わない
+          - { name: new, click: btnNew }
+      Sending: { screen: Edit, expect: { btnBack.enabled: false } }     # 送信中は戻れない
+      # 注: プローブの app.sending で書くと、プローブの値が UIA の値より最大 0.5 秒ほど遅れて届き、
+      #     その間どの状態にも当てはまらなくなった(第一版の観察)。同じ瞬間を表す値は同じ経路から読む
+      Editing:
+        screen: Edit
+        expect: { btnBack.enabled: true }
+        actions:
+          - name: submit
+            type: { txtName: { values: ["山田 太郎", "佐藤 花子", "鈴木!一郎", "田中#次郎"] } }
+            click: btnSubmit
+            weight: 3
+          - { name: back, click: btnBack }
+      Sent:
+        screen: Done
+        expect: { lblNumber.value: { pattern: "^A[0-9]{4}$" } }
+        actions:
+          - { name: home, click: btnHome }
+    events:
+      issued: { probe: ticket.issued }     # プローブの出来事(1.5A): StateProbe.Event("ticket.issued", ("number", ...))
+    forbidden:
+      - { dialog: ErrorDialog, name: error dialog }
+      - { process: crashed, name: crash }

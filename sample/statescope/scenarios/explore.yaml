@@ -1,0 +1,18 @@
+schema: 1
+scenario: explore
+title: モデルの操作から自動で探索する(1.8A)
+# 夜間の一括実行には入れない。流し方: run sample/statescope --scenario explore [--seed 7] [--episodes 3] [--shrink]
+skip: true
+setup:
+  reset: [reset-db]
+  launch: [server, db, display, admin, reception, reception2]
+steps:
+  - { on: reception, reach: { state: Home, within: 10s } }
+  - { on: reception2, reach: { state: Home, within: 10s } }
+  - { on: admin, reach: { state: Ready, within: 10s } }
+explore:
+  steps: 30                 # 選ぶ操作の数(不合格が確定したらそこで止める)
+  seed: 1                   # --seed が優先。--episodes で 1 ずつ変えて流す
+  parallel: 0.2             # 2つの端末の操作を同時に出す割合(競合のバグを狙う)
+  faults: [{ restart: server }, { kill: display }]
+  faultRate: 0.05

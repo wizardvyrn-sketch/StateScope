@@ -1,0 +1,17 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/StateScope.Agent/StateScope.Agent.csproj" />
+    <Project Path="src/StateScope.Core/StateScope.Core.csproj" />
+    <Project Path="src/StateScope.Desktop/StateScope.Desktop.csproj" />
+    <Project Path="src/StateScope.Host/StateScope.Host.csproj" />
+    <Project Path="src/StateScope.Probe/StateScope.Probe.csproj" />
+  </Folder>
+  <Folder Name="/sample/">
+    <Project Path="sample/Server/Sample.Server.csproj" />
+    <Project Path="sample/Reception/Sample.Reception.csproj" />
+    <Project Path="sample/Display/Sample.Display.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/StateScope.Core.Tests/StateScope.Core.Tests.csproj" />
+  </Folder>
+</Solution>

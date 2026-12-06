@@ -1,0 +1,15 @@
+schema: 1
+scenario: review
+title: 仕分けの画面に実行の記録が並び、判定し直せる
+setup:
+  reset: [clean]
+  launch: [desktop]
+steps:
+  - { on: desktop, reach: { state: RunIdle, within: 20s } }
+  - on: desktop
+    do: { click: NavReview }
+    reach:
+      state: Review
+      within: 10s
+      expect: { RunList.count: { min: 1 }, RunLabel.text: { pattern: "^RUN // [0-9]{8}-[0-9]{6}$" }, RunSummary.text: { pattern: "^Verdict (PASS|FAIL|REVIEW|ABORTED) //" } }
+  - { on: desktop, do: { click: RejudgeButton }, reach: { state: Review, within: 15s, expect: { ReviewConsole.value: { contains: "rejudged with model" } } } }

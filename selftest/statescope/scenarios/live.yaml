@@ -1,0 +1,11 @@
+schema: 1
+scenario: live
+title: 端末の今の画面で、試験対象のエージェントにつなぎ、切れる
+setup:
+  reset: [clean]
+  launch: [sut-agent, desktop]
+steps:
+  - { on: desktop, reach: { state: RunIdle, within: 20s } }
+  - { on: desktop, do: { click: NavLive }, reach: { state: LiveIdle, within: 5s } }
+  - { on: desktop, do: { click: ConnectButton }, reach: { state: LiveConnected, within: 15s, expect: { StatusText.text: "STATUS // LIVE VIEW" } } }
+  - { on: desktop, do: { click: DisconnectButton }, reach: { state: LiveIdle, within: 10s, expect: { StatusText.text: "STATUS // IDLE" } } }

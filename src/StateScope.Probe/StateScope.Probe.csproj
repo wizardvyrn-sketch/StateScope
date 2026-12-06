@@ -1,0 +1,16 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- プローブ SDK(C# 版)。対象アプリ(WPF / WinForms)に組み込み、外から読めない画面 ID や内部状態を
+       同じマシンのエージェントへ名前付きパイプで申告する(concept §5.4, U-4)。
+       [仮案-01] .NET Framework の対象アプリにも入れられるよう netstandard2.0 にする。
+       StateScope の他のプロジェクトは参照しない(対象アプリへの依存を最小にする) -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 1.31A: 命令の行の読み取り(CommandText)を単体テストで確かめる -->
+    <InternalsVisibleTo Include="StateScope.Core.Tests" />
+  </ItemGroup>
+
+</Project>

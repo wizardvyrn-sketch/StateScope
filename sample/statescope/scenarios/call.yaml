@@ -1,0 +1,17 @@
+schema: 1
+scenario: call
+title: 受付した番号を呼び出す
+setup:
+  reset: [reset-db]
+  launch: [server, db, display, admin, reception]
+steps:
+  - { on: reception, reach: { state: Home, within: 10s } }
+  - { on: admin, reach: { state: Ready, within: 10s } }
+  - { on: reception, do: { click: btnNew }, reach: { state: Editing, within: 3s } }
+  - { on: reception, do: { type: { txtName: "呼出 花子" } } }
+  - { on: reception, do: { click: btnSubmit }, reach: { state: Sent, within: 5s } }
+  - { on: display, reach: { state: Listing, within: 3s } }
+  - { note: 管理画面の一覧に出るのを待つ(0.5 秒ごとに更新される), on: admin, reach: { state: Ready, within: 3s, expect: { lstWaiting.count: 1 } } }
+  - { on: admin, do: { click: btnCallNext }, reach: { state: Called, within: 3s } }
+  - { note: 待ちが空になる, on: display, reach: { state: Empty, within: 3s } }
+  - { wait: 2s, note: 端末間の制約の期限まで待つ }

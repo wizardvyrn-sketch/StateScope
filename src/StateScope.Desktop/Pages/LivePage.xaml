@@ -1,0 +1,82 @@
+<UserControl x:Class="StateScope.Desktop.Pages.LivePage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="clr-namespace:StateScope.Desktop">
+    <DockPanel>
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,16">
+            <TextBlock Text="03 // LIVE // TERMINALS" Style="{StaticResource Label}"/>
+            <TextBlock Text="{loc:T live.heading}" Style="{StaticResource Heading}" Margin="0,4,0,4"/>
+            <TextBlock Text="{loc:T live.lead}" Style="{StaticResource Caption}" MaxWidth="900" HorizontalAlignment="Left"/>
+        </StackPanel>
+
+        <Border DockPanel.Dock="Top" Style="{StaticResource PanelBox}" Margin="0,0,0,12" Padding="16,10">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button x:Name="ConnectButton" Content="{loc:T live.connect}" Style="{StaticResource PrimaryButton}" Click="OnConnect"/>
+                    <Button x:Name="DisconnectButton" Content="{loc:T live.disconnect}" IsEnabled="False" Click="OnDisconnect"/>
+                    <Button x:Name="ConfigureButton" Content="{loc:T live.configure}" IsEnabled="False" Margin="0" Click="OnConfigure"/>
+                </StackPanel>
+                <StackPanel>
+                    <TextBlock Text="AGENTS // LINK" Style="{StaticResource Label}"/>
+                    <TextBlock x:Name="AgentText" Style="{StaticResource Readout}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <TextBlock x:Name="EmptyText" DockPanel.Dock="Top" Text="{loc:T live.empty}" Style="{StaticResource Caption}" Margin="0,0,0,8"/>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <ItemsControl x:Name="Cards">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <WrapPanel/>
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Width="420" Margin="0,0,12,12" Background="{StaticResource Panel}" BorderBrush="{Binding Edge}" BorderThickness="1">
+                            <DockPanel>
+                                <Border DockPanel.Dock="Top" Background="{StaticResource PanelRaised}" Padding="12,8" BorderBrush="{StaticResource Hairline}" BorderThickness="0,0,0,1">
+                                    <DockPanel>
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                            <Button Content="{loc:T live.launch}" Style="{StaticResource QuietButton}" Margin="0" Tag="{Binding}" Click="OnLaunch" IsEnabled="{Binding CanOperate}"/>
+                                            <Button Content="{loc:T live.close}" Style="{StaticResource QuietButton}" Margin="0" Tag="{Binding}" Click="OnClose" IsEnabled="{Binding CanOperate}"/>
+                                            <Button x:Name="CheckButton" Content="{loc:T live.check}" ToolTip="{loc:T live.checkHelp}" Style="{StaticResource QuietButton}" Margin="0" Tag="{Binding}" Click="OnCheck" IsEnabled="{Binding CanOperate}"/>
+                                        </StackPanel>
+                                        <Ellipse Width="8" Height="8" Fill="{Binding Lamp}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Name}" Style="{StaticResource Subheading}"/>
+                                            <TextBlock Text="{Binding Summary}" Style="{StaticResource Label}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <StackPanel Margin="12,10,12,12">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="96"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/>
+                                        </Grid.RowDefinitions>
+                                        <TextBlock Text="PROCESS" Style="{StaticResource Label}" Margin="0,2"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding Process}" Style="{StaticResource Readout}" Foreground="{Binding Lamp}" Margin="0,2"/>
+                                        <TextBlock Grid.Row="1" Text="SCREEN" Style="{StaticResource Label}" Margin="0,2"/>
+                                        <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Screen}" Style="{StaticResource Readout}" Margin="0,2"/>
+                                        <TextBlock Grid.Row="2" Text="DIALOG" Style="{StaticResource Label}" Margin="0,2"/>
+                                        <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding Dialog}" Style="{StaticResource Readout}" Foreground="{StaticResource Amber}" Margin="0,2"/>
+                                        <TextBlock Grid.Row="3" Text="STATE" Style="{StaticResource Label}" Margin="0,2"/>
+                                        <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding Matched}" Style="{StaticResource Readout}" Foreground="{Binding MatchedBrush}" Margin="0,2"/>
+                                    </Grid>
+                                    <Border BorderBrush="{StaticResource Hairline}" BorderThickness="0,1,0,0" Margin="0,8,0,0" Padding="0,8,0,0">
+                                        <TextBlock Text="{Binding ValuesText}" Style="{StaticResource Readout}" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap" MaxHeight="220"/>
+                                    </Border>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+    </DockPanel>
+</UserControl>

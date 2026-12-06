@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 呼出表示端末(WinForms)。SignalR で通知を受け、待ちの番号と呼出中の番号を表示する -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>Sample.Display</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\Bugs.cs" Link="Bugs.cs" />
+    <ProjectReference Include="..\..\src\StateScope.Probe\StateScope.Probe.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="11.0.0" />
+  </ItemGroup>
+
+</Project>

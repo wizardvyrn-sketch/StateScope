@@ -1,0 +1,4 @@
+schema: 1
+terminal: display
+screens:                      # 表示端末はプローブで "Board" を申告する(こちらより優先)
+  - { id: Board, title: "^呼出表示$" }

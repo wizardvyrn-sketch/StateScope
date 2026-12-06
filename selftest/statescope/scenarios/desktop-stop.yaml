@@ -1,0 +1,12 @@
+schema: 1
+scenario: desktop-stop
+title: 画面からの実行を途中で止めると、後始末して中断の結果が出る
+setup:
+  reset: [clean]
+  launch: [sut-agent, desktop]
+steps:
+  - { on: desktop, reach: { state: RunIdle, within: 20s } }
+  - { on: desktop, do: { click: AllButton }, reach: { state: RunIdle, within: 3s, expect: { pickNameHash.checked: true } } }
+  - { on: desktop, do: { click: RunButton }, reach: { state: Running, within: 5s } }
+  - { wait: 3s, note: 1つ目のシナリオの途中まで進める }
+  - { on: desktop, do: { click: StopButton }, reach: { state: RunDone, within: 60s, expect: { StatusText.text: "STATUS // IDLE" } } }

@@ -1,0 +1,26 @@
+# デスクトップ画面のあるべき状態(英語で起動する)
+schema: 1
+terminals:
+  desktop:
+    states:
+      Setup:     { screen: Setup, expect: { NameBox.value: sample-reception-system } }
+      # 実行の画面: 実行中 → 止めている途中 → 結果 → 何もしていない、の順に調べる
+      Running:   { screen: Run, expect: { StopButton.enabled: true, RunButton.enabled: false } }
+      Stopping:  { screen: Run, expect: { StopButton.enabled: false, RunButton.enabled: false } }
+      RunDone:   { screen: Run, expect: { RunButton.enabled: true, BannerLabel.text: { pattern: "^RESULT // (PASS|FAIL|REVIEW|ABORTED)$" } } }
+      RunIdle:   { screen: Run, expect: { RunButton.enabled: true, BannerLabel.text: "RESULT // ---" } }
+      LiveConnected: { screen: Live, expect: { DisconnectButton.enabled: true } }
+      LiveIdle:  { screen: Live, expect: { ConnectButton.enabled: true, DisconnectButton.enabled: false } }
+      LiveBusy:  { screen: Live, expect: { ConnectButton.enabled: false, DisconnectButton.enabled: false } }
+      Review:    { screen: Review }
+    forbidden:
+      - { dialog: ErrorDialog, name: error dialog }
+      - { process: crashed, name: crash }
+
+  sut-agent:
+    events:
+      hostConnected: { log: { level: Information, pattern: '^host connected' } }
+    forbidden:
+      - { log: { level: Error }, name: agent error }
+      - { process: crashed, name: agent crash }
+

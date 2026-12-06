@@ -1,0 +1,55 @@
+# .NET
+bin/
+obj/
+*.user
+*.suo
+.vs/
+TestResults/
+*.binlog
+publish/
+
+# 実行の記録(対象アプリの画面の値、証拠画像、要素ツリーは機密を含みうるため、決してコミットしない)
+# 証拠画像と要素ツリーは runs/<実行ID>/evidence/ に入る。テスト用の架空の記録だけは tests/ の下に置いてよい
+runs/
+!tests/**/runs/
+logs/
+*.jsonl
+!tests/**/*.jsonl
+*.db
+*.db-shm
+*.db-wal
+
+# 設定画面が保存の前に残す元の system.yaml
+*.bak
+
+# 共有トークン(system.yaml からは参照先だけを書く)
+*.token
+secrets/
+
+# Playwright
+.playwright/
+playwright-report/
+
+# OS / エディタ
+Thumbs.db
+.DS_Store
+.idea/
+.vscode/
+
+# Claude Code ローカル設定
+.claude/settings.local.json
+
+# Claude Code の作業ツリー
+.claude/worktrees/
+
+# Python
+__pycache__/
+
+# OSS を題材にしたサンプル(本体・データ・定義・記録。Git に入れない、公開しない)
+oss-samples/
+
+# 自己試験のテスター版(直前のコミットのビルド。scripts/selftest.ps1 が作る)
+.selftest/
+
+# 配布物の出力(deploy/build.ps1 が作る。検査の前のものを Git に入れない)
+deploy/out/

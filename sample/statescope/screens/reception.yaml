@@ -1,0 +1,8 @@
+schema: 1
+terminal: reception
+screens:                      # ウィンドウのタイトルで画面を決める
+  - { id: Home, title: "^受付 - ホーム$" }
+  - { id: Edit, title: "^受付 - 入力$" }
+  - { id: Done, title: "^受付 - 完了$" }
+dialogs:
+  - { id: ErrorDialog, title: "^エラー$" }

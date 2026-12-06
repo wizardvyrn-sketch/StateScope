@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 受付端末(WPF)。受付を登録し、受付番号を発行する。プローブ SDK(C#)で内部状態を申告する -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>Sample.Reception</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\Bugs.cs" Link="Bugs.cs" />
+    <ProjectReference Include="..\..\src\StateScope.Probe\StateScope.Probe.csproj" />
+  </ItemGroup>
+
+</Project>

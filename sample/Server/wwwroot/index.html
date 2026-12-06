@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>管理 - 受付一覧</title>
+<style>
+  body { font-family: "Segoe UI", "Yu Gothic UI", sans-serif; margin: 24px; }
+  h1 { font-size: 20px; }
+  section { margin: 16px 0; }
+  ul { padding-left: 20px; }
+  .muted { color: #666; }
+</style>
+</head>
+<body>
+<h1>管理画面</h1>
+
+<section>
+  呼出中: <strong data-testid="lblCalling"></strong>
+  <button data-testid="btnCallNext">次を呼ぶ</button>
+</section>
+
+<section>
+  待ち: <span data-testid="lblWaitingCount">0</span> 件
+  <ul data-testid="lstWaiting"></ul>
+</section>
+
+<section>
+  <label>取消する番号 <input data-testid="txtCancelNumber" autocomplete="off"></label>
+  <button data-testid="btnCancel">取消</button>
+</section>
+
+<section class="muted">
+  最後の操作: <span data-testid="lblLastAction"></span>
+  (<span data-testid="lblLastNumber"></span>)
+</section>
+
+<script>
+  // StateScope のプローブ(JS 版)。エージェントがいなければ何もしない(window.StateProbe が無い)
+  window.StateProbe?.screen("Admin");
+
+  const $ = id => document.querySelector(`[data-testid="${id}"]`);
+
+  function done(action, number) {
+    $("lblLastAction").textContent = action;
+    $("lblLastNumber").textContent = number;
+  }
+
+  async function refresh() {
+    try {
+      const res = await fetch("/api/tickets");
+      const tickets = await res.json();
+      const waiting = tickets.filter(t => t.status === "waiting").map(t => t.number);
+      const calling = tickets.find(t => t.status === "called");
+      const list = $("lstWaiting");
+      const now = Array.from(list.children).map(li => li.textContent).join(",");
+      if (now !== waiting.join(",")) {
+        list.replaceChildren(...waiting.map(n => { const li = document.createElement("li"); li.textContent = n; return li; }));
+      }
+      $("lblWaitingCount").textContent = String(waiting.length);
+      $("lblCalling").textContent = calling ? calling.number : "";
+      window.StateProbe?.report("admin.waiting", waiting.length);
+    } catch (e) {
+      // サーバーが止まっている間は前の表示のまま
+    }
+  }
+
+  $("btnCallNext").addEventListener("click", async () => {
+    const res = await fetch("/api/call-next", { method: "POST" });
+    if (res.ok) { const t = await res.json(); done("呼び出しました", t.number); }
+    else { done("呼び出す受付がありません", ""); }
+    refresh();
+  });
+
+  $("btnCancel").addEventListener("click", async () => {
+    const number = $("txtCancelNumber").value.trim();
+    if (!number) return;
+    const res = await fetch(`/api/tickets/${encodeURIComponent(number)}/cancel`, { method: "POST" });
+    if (res.ok) { done("取り消しました", number); $("txtCancelNumber").value = ""; }
+    else { alert(`エラー: ${number} は取り消せません`); }
+    refresh();
+  });
+
+  refresh();
+  setInterval(refresh, 500);
+</script>
+</body>
+</html>

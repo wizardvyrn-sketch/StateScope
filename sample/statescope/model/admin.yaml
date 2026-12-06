@@ -1,0 +1,19 @@
+# 管理画面(Web)のあるべき状態
+schema: 1
+terminals:
+  admin:
+    # 自動の探索(1.8A)の操作は4つの状態で同じなので、YAML のアンカー(&)で1回だけ書く
+    states:
+      Ready:
+        screen: Admin
+        expect: { lblLastAction.text: { empty: true } }
+        actions: &adminActions
+          - { name: call next, click: btnCallNext }
+          - name: cancel
+            type: { txtCancelNumber: { from: admin.lstWaiting.items } }   # 今、待っている番号の1つ
+            click: btnCancel
+      Called:        { screen: Admin, expect: { lblLastAction.text: 呼び出しました }, actions: *adminActions }
+      Canceled:      { screen: Admin, expect: { lblLastAction.text: 取り消しました }, actions: *adminActions }
+      NothingToCall: { screen: Admin, expect: { lblLastAction.text: 呼び出す受付がありません }, actions: *adminActions }
+    forbidden:
+      - { dialog: ErrorAlert, name: error alert }

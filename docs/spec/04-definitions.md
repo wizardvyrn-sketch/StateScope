@@ -1,0 +1,227 @@
+# 04 定義ファイル（スキーマ）
+
+C# の型（`src/StateScope.Core/Definitions/`）が唯一の正。`statescope schema <dir>` で JSON Schema（draft 2020-12）を作る（U-2）。YAML の項目名は camelCase。**知らない項目はエラー**（`ファイル:行:列: 内容`）。各ファイルに `schema: 1`。
+
+定義フォルダの構成: `system.yaml`、`screens/*.yaml`、`model/*.yaml`（複数に分けてよい。同じ端末を2つのファイルに書くとエラー）、`scenarios/*.yaml`、`runs/`（記録。Git の対象外）、`secrets/`（トークン。Git の対象外）。
+
+## 4.1 system.yaml（`SystemDef`）
+
+```yaml
+schema: 1
+name: sample-reception-system
+tokenFile: secrets/agent.token
+agents:
+  local: { address: "127.0.0.1:7700" }
+labels: { bugs: "${env:SAMPLE_BUGS}" }    # 記録に残すだけ
+terminals:
+  reception:
+    agent: local
+    adapter: uia                          # uia / web / log / http(1.6A)
+    role: 受付端末(WPF)
+    poll: 100ms
+    faults: [restart, kill]               # 1.8A: 許可する故障の注入(書かなければ注入できない)
+    launch: { path: ../Reception/bin/Debug/net10.0-windows/Sample.Reception.exe, args: "", env: {}, ready: 30s }
+  reception2:                             # 1.14A(G-2): 同じ種類の端末。画面の見分け方とモデルは reception と同じ
+    agent: local
+    adapter: uia                          # like の元と同じアダプタ
+    like: reception                       # 自分の screens/ model のファイルがあればそちら。launch・制約は写さない。like の元は like を持てない
+    launch: { path: ../Reception/bin/Debug/net10.0-windows/Sample.Reception.exe }
+  admin:
+    agent: local
+    adapter: web
+    launch: { url: "http://localhost:5080/", browser: msedge, headless: true }
+    # 1.23A(P-6): locale: en-US / timezone: Asia/Tokyo でブラウザーの言語と時間帯を固定する(画面の文字が OS の言語で変わらないように)
+  server:
+    agent: local
+    adapter: log
+    launch: { path: …, args: …, url: http://localhost:5080/api/tickets }   # url は起動完了の確認
+    log: { path: runs/server.jsonl, format: json, timeField: time, levelField: level, messageField: msg }   # text なら pattern(名前付きグループ time/level/msg)
+    # 1.13A(G-7): path の代わりに stdout: true で、起動したプロセスの標準出力と標準エラーを読む(launch.path が要る。借りたプロセスは読めない)
+  db:                                     # 1.6A: データ源(API を読むだけ)
+    agent: local
+    adapter: http
+    http:
+      url: http://localhost:5080/api/tickets
+      every: 300ms                        # 既定 500ms
+      values:                             # 「要素.属性」→ 取り出し方
+        waiting.items: { where: { status: waiting }, select: number }        # 配列を絞って各項目の値のリスト
+        calling.text:  { where: { status: called }, select: number, first: true }
+        # 1.18A(G-8): last: true で最後の1つ(古い順の履歴の最新)。path の添字は負でもよい(heartbeatList.1.-1 = 最後)。count / first / last はどれか1つ
+        # last.status: { path: heartbeatList.1, select: status, last: true }
+        # ほかに path: data.items(たどる)、count: true(件数)
+commands:
+  reset-db:
+    run: 'if exist runs\sample.db del /q runs\sample.db'    # または http: "POST http://…"
+    timeout: 10s
+    attached: { terminal: server, http: "POST http://localhost:5080/api/reset" }   # 1.4A: その端末を借りたとき(run --attach)の代わり
+observe:                                   # 1.4A: 観測(statescope observe)の既定。コマンド行が優先
+  reset: [reset-db]
+  launch: [server, display, admin, reception]
+  settle: 2s                               # 起動してから観測の開始の印までの待ち
+```
+
+- 文字列の `${env:NAME}` はホストの環境変数、`${defs}` は定義フォルダの絶対パスに置き換える。置き換えは YAML を読んだ後の値に行う（1.8C。以前は読む前の文に行い、二重引用符の中に入った Windows のパスの `\` がエスケープと読まれて読めなかった）。辞書のキーは置き換えない。
+- 相対パスは定義フォルダから。
+- `commands` の `run` はホストで `cmd /c` として、定義フォルダを作業フォルダにして実行する。シナリオはここに書いた名前しか使えない（2.7-5）。
+- `adapter: log` のログはファイルから読む（起動した時点の末尾から追う。ファイルが作り直されたら先頭から）。標準出力にログを出すアプリは、`launch` を `cmd /c <起動> >> <ファイル> 2>&1` で包む（強制終了はプロセスの木ごとなので、包んでも閉じられる。Uptime Kuma のサンプル、案 G-7）。
+- `faults`（1.8A）: シナリオ・探索から注入してよい故障。`restart`（閉じてから起動し直す）、`kill`（強制終了してから起動し直す）。`launch` のある端末だけ。エージェントも `kill` をこの設定で確かめる（09）。
+- `commands.*.attached`（1.4A）: `terminal` の端末を借りている（`run --attach`、06 §6.1.1）ときに代わりに行う初期化（`run` か `http` のどちらか1つ）。アプリが動いたままでもできる方法を書く。
+- `observe`（1.4A）: 観測の始め方の既定（06 §6.1）。`reset` は `commands` の名前、`launch` は端末の名前。
+- `adapter: http`（1.6A）: 対象システムの内部のデータを読むだけの論理端末。起動（`launch` / `attach`）してから閉じるまで、エージェントが `every` ごとに `url` を GET し、JSON の応答から `values` の取り出し方で値を作って状態記号にする（画面の値と同じ形なので、モデル・制約・一致の規則でそのまま使える）。取り出し方: `path`（"." 区切りでたどる。省略時は応答全体）→ 配列なら `where`（項目の値が文字列としてすべて等しいもの）で絞り、`count`（件数）/ `select`（各項目からたどった値のリスト）/ `first`（最初の1つ、無ければ null）。配列でなければ `select` でたどる。`process.state` は、応答があれば `running`、得られない間は `starting`（未定義の状態や一致の規則の対象にしない）、閉じた後は `closed`。GET だけで、操作はできない。シナリオの `setup.launch` に入れる（サーバーの後）。
+
+- Web の端末の `launch.locale`（例 `en-US`、ブラウザーの言語。`navigator.language` と `Accept-Language`）と `launch.timezone`（IANA の名前、例 `Asia/Tokyo`）（1.23A、P-6）。書かなければブラウザーの既定（OS に従う）。ヘッドレスの Edge が日本語の画面になり、英語の文字で書いた条件が外れたこと（Gitea の評価）への対策。Web 以外の端末に書くと検証の誤り。
+
+## 4.2 screens/&lt;端末&gt;.yaml（`ScreensDef`）
+
+```yaml
+schema: 1
+terminal: reception
+screens:                                   # 上から順に、最初に当てはまったもの
+  - { id: Home, title: "^受付 - ホーム$" }
+  - { id: Admin, url: "/$", exists: [btnCallNext] }
+dialogs:
+  - { id: ErrorDialog, title: "^エラー$" }  # Web では alert などの表示文
+elements:                                  # 書かない要素は、キーをそのまま ID として探す
+  lblNumber: { id: lblNumber, mask: [digits] }
+  btnOk: { name: "OK" }
+  txtMemo: { id: txtMemo, path: [pnlEdit, grpMemo] }   # 経路を Children でたどる(仮案-05)
+  lstWaiting: { css: "ul.waiting" }                     # web
+  # 1.19A(G-1): all: true で当たったすべての要素。items = 各要素の文字、count = 要素の数、exists = どれかが見える
+  # downNames: { css: ".list a.item:has(.badge.bg-danger) .name", all: true }   # 条件で絞った一覧(赤い札の行の名前)
+  # 1.26A: UIA では id / name に当たるすべての子孫。path を書くと経路の最後の要素(入れ物)の下だけ(all では経路の各段も子孫。仮案-52)
+  # rowStatus: { id: ProgressRowStatus, path: [ProgressList], all: true }
+masks: [datetime, guid]                    # 既定。[] で無効
+```
+
+## 4.3 model/*.yaml（`ModelDef`）
+
+```yaml
+schema: 1
+settings: { undefinedSettle: 500ms, eventLag: 500ms, transientSettle: 300ms, deadlineWait: 30s }   # 仮案-09、仮案-36（1.5A）、仮案-38（1.6A）、仮案-48（1.11A: シナリオの終わりに期限の残る制約を待つ上限。0s で待たない）
+terminals:
+  reception:
+    states:                                # 上から順に、最初に当てはまったもの
+      Home:
+        screen: Home
+        expect: { btnNew.enabled: true }
+        actions:                           # 1.8A: 自動の探索がこの状態で選べる操作(判定には使わない)
+          - { name: new, click: btnNew }
+          - name: submit
+            type: { txtName: { values: ["山田 太郎", "鈴木!一郎"] } }   # 値の候補から選ぶ
+            click: btnSubmit                # type → select → click の順に行う
+          # 1.20A(G-12): hold: 3s で、この操作の後 3 秒は次の操作をしない(対象が変化を検出する間隔より短く状態を戻さないため)
+            weight: 3                       # 選ばれやすさ(既定 1)
+      Sending: { screen: Edit, expect: { app.sending: true } }        # プローブの値も使える
+      Sent:    { screen: Done, expect: { lblNumber.value: { pattern: "^A[0-9]{4}$" } } }
+    forbidden:                             # 1件に1種類
+      - { dialog: ErrorDialog, name: error dialog }
+      - { process: crashed }               # crashed / exited
+      - { screen: Fatal }
+      - { expect: { lstWaiting.items: { duplicates: true } } }
+      - { log: { level: Error, pattern: "timeout" } }
+      - { event: retried }                 # 出来事(1.5A)
+      - { expect: { toast.text: { contains: error } }, in: [Editing] }   # 1.17A(G-10): この状態のときだけ禁止(dialog / screen / expect / process に書ける)
+    events:                                # 出来事(1.5A)。log か probe のどちらか1つ
+      issued:  { probe: ticket.issued }    # StateProbe.Event("ticket.issued", ("number", n)) の値が出来事の値
+      retried: { probe: send.retry }
+  server:                                  # adapter: log の端末
+    events:
+      canceled: { log: { level: Information, pattern: '^canceled (?<num>A[0-9]{4})$' } }   # 名前付きグループが出来事の値
+constraints:
+  - name: 受付した番号が2秒以内に表示に出る
+    when: { terminal: reception, enters: Sent }
+    then: { terminal: display, reaches: Listing, within: 2s }       # reaches は省略可。expect: { 要素.属性: 期待値 } で画面に依らない条件(1.9A)
+    data: { value: reception.lblNumber.value, in: display.lstWaiting.items }   # in / notIn / equalTo / contains
+  - name: 取り消した番号が2秒以内に表示から消える(どこから取り消しても)
+    when: { terminal: server, event: canceled }                     # きっかけ: enters / changes / event のどれか1つ
+    then: { terminal: display, within: 2s }
+    data: { value: event.num, notIn: display.lstWaiting.items }     # 出来事の側は event.<値の名前>
+  - name: 表示の呼出番号は、サーバーが呼び出した番号である
+    when: { terminal: display, changes: lblCalling.text }           # 値が変わるたび(同じ状態のままでも)
+    then: { terminal: server, event: called, within: 2s }           # then の側も出来事にできる(前後 within、仮案-35)
+    data: { value: display.lblCalling.text, equalTo: event.num }
+  - name: 表示の待ちに増えた番号は、サーバーで登録された番号である
+    when: { terminal: display, adds: lstWaiting.items }             # 1.6A: 増えた項目ごと(removes は減った項目ごと)
+    then: { terminal: server, event: registered, within: 2s }
+    data: { value: display.lstWaiting.items, equalTo: event.num }   # 同じキーは増えた項目を指す
+agreements:                                # 1.6A: 一致の規則
+  - name: 表示端末の待ちの番号は、サーバーの待ちの番号と一致する
+    a: display.lstWaiting.items
+    b: db.waiting.items
+    settle: 2s                             # 食い違いを許す時間(既定 2s)
+    ignoreOrder: false                     # true でリストの並びを問わない
+```
+
+- **出来事**（1.5A）: 端末で「起きたこと」に名前と値を付けたもの。ログの出来事は、記録のログの行にモデルのパターン（と重さ）を判定のときに当てて作る（モデルを直せば過去の記録も再判定で直る）。プローブの出来事は、アプリが `StateProbe.Event(名前, (キー, 値)...)`（JS は `window.StateProbe?.event(名前, { キー: 値 })`）で申告し、モデルの `events` に `probe:` で書いた名前だけをエージェントが記録に送る（値の申告と同じく、書いていないものは送らない）。プローブの出来事は、エージェントがいない間のものは残らない（つながったときに送り直さない）。
+- **きっかけ** `when`: `enters`（状態に入った）、`changes: 要素.属性`（値が変わった。新しい値が空でなく、変わる前と後の両方でプロセスが動いているとき。起動・終了による値の出入りは数えない。1.8A: 起動の後に最初に `transientSettle` 以上続いた値までは基準にするだけ。1.8C: それより後も、`transientSettle` より短い間に別の値に置き換わった値と空の値は数えず、落ち着いた空でない値どうしで比べる）、`event`（出来事が起きた）、`adds` / `removes: 要素.属性`（1.6A、リストに項目が増えた・減った。項目ごとにきっかけになり、`data.value` に同じキーを書くとその項目を指す。`transientSettle` 以上続いた値どうしで比べ、起動の後に最初に落ち着いた値は基準にするだけ）のどれか1つ。
+- **一致の規則** `agreements`（1.6A）: `a` と `b`（`端末.要素.属性`）を、両方の端末が動いている間（`starting` などは除く）比べ、食い違ったまま `settle` を超えたら違反（05 §5.3.1）。空（null、空文字、空リスト）どうしは一致とみなす。操作の順序を書かずに、画面どうし・画面と内部のデータの整合を見張る。
+- **探索の操作** `actions`（1.8A）: 状態ごとに、その状態でできる操作を書く。自動の探索（06 §6.1.3）が、今の状態に当てはまる状態の操作から選ぶ。`name`（省略時は操作から作る。同じ状態で重ならないこと）、`type` / `select`（要素 → 値の候補）、`click`、`weight`、`hold`（1.20A: この操作の後に保つ時間。探索が作るステップの `hold` になる。同時の操作では長い方）。1.24A（P-6 の残り）: Web の端末では `goto: <URL かパス>` / `reload: true` も書ける（シナリオの `do` と同じく単独で、同じオリジンだけ [仮案-50]、`${secret:}` は不可）。名前を省くと `goto <行き先>` / `reload`。値の候補は `values`（決まった値）か `from`（今の値 `端末.要素.属性`。一覧なら項目の1つ。値が無い・空なら、その操作は今は選べない）。`from` の値はエージェントに読ませる。同じ操作を複数の状態に書くときは YAML のアンカー（`&名前` / `*名前`）が使える。判定には使わない。
+- **相手** `then`: `reaches`（状態）、`event`（出来事）、`expect`（1.9A、then の端末の値の条件。書き方は状態の `expect` と同じ。状態・画面に依らないので、相手がどの画面を開いていても見られる値（サイドバーの一覧など）に使う。Uptime Kuma の評価の案 G-3）、どれも書かなければ `data` だけ。`reaches` と `event` は一緒に書けない。`expect` と `event` も一緒に書けない。`reaches`・`expect`・`data` を一緒に書けば、同じ時点ですべてを満たすこと。
+- **データ** `data`: `value` はきっかけの側の値（端末なら `端末.要素.属性`、出来事なら `event.値の名前`）。比べ方は `in / notIn / equalTo / contains`（`contains` は相手の文字が value を含む）。比べる先も同じ書き方で then の側を指す。
+
+- 状態の `dialog`: 書かなければ「ダイアログが無い」こと、`"*"` で問わない、ID を書けばそのダイアログ。
+- 期待値（`ExpectValue`）: スカラーは完全一致（文字列として比べる。真偽は `true`/`false`）。対応では `equal, isNull, pattern, min, max, ignore, contains, notContains, duplicates, empty, list`。リストの `min`/`max` は件数。1.15A（G-9）: リストを書く（`lstWaiting.items: [A0001, A0002]`）と、項目と順序の完全一致（`[]` は空。null も空とみなす）。ほかの条件と一緒に書くなら対応の `list:`。対応の項目にリストを書くと「1 つの値にする」というメッセージを出す（以前は YAML の読み手の `Expected 'MappingStart', got 'SequenceStart'`）。
+
+- **読み込み**（`DefinitionSet.Load`）: `model/*.yaml` をファイル名の順に読んで1つにまとめる。`terminals` は端末ごと（同じ端末を2つのファイルに書くと誤り）、`constraints` / `agreements` はつなげる、`settings` は後のファイルのもの。`like:`（1.14A）の端末には、自分のファイルが無ければ元の端末のモデルを写す。モデルのハッシュは、ファイルの相対パスと中身（改行は LF にそろえる）と `like` の対応から作る。モデルに新しい一覧を足すときは、このまとめる処理と、エージェントに読ませるキー（`DefinitionSet.WatchKeys`、03 §3.3）にも足す。
+
+## 4.4 scenarios/*.yaml（`ScenarioDef`）
+
+```yaml
+schema: 1
+scenario: cancel             # 省略時はファイル名
+title: 受付を取り消す
+skip: false                  # true で一括実行から外す
+setup:
+  reset: [reset-db]          # 先に実行
+  launch: [server, display, admin, reception]   # 順に起動。終わりに逆順に閉じる
+  launchWith:                # 1.30A(T-3): このシナリオだけの起動の上書き(端末ごと。uia / log の端末)
+    reception:
+      args: "--server http://localhost:5080"   # system.yaml の args を置き換える
+      env: { SAMPLE_SEED: "3" }                # system.yaml の env に重ねる(同じ名前はこちら)
+steps:
+  - { on: reception, do: { click: btnNew }, reach: { state: Editing, within: 3s } }
+  - { on: reception, do: { type: { txtName: "取消 次郎" } } }
+  - on: reception
+    do: { click: btnSubmit }
+    reach: { state: Sent, within: 5s }
+    capture: { num: lblNumber.value }        # 以後 ${num}
+  - { on: admin, do: { type: { txtCancelNumber: "${num}" } } }
+  - { on: ops1, do: { type: { userName: admin, password: "${secret:kuma-admin}" } } }   # 1.16A(G-11): secrets/kuma-admin の中身を送る。記録には ${secret:…} のまま残る
+  - { note: 表示から消える, reach: { terminal: display, state: Empty, within: 3s, expect: { lstWaiting.count: 0 } } }
+  - { wait: 2s, continueOnFailure: false }
+  - { on: reception, onlyIn: Editing, do: { click: btnBack } }   # 1.8A: on の端末がこの状態のときだけ行う(違えば飛ばす)
+  - { on: admin, do: { goto: /dashboard/1 } }                 # 1.23A(P-6): Web の端末で決まった URL へ行く(パスなら今のページから解決)
+  - { on: admin, do: { reload: true } }                       # 1.23A: ページを読み直す
+  - { on: game, do: { probe: "key return" }, reach: { state: Playing, within: 3s } }   # 1.31A(T-2): 対象のプローブへ命令を 1 行(uia / log の端末)
+  - { on: reception, do: { click: btnNew }, hold: 3s }        # 1.20A: この後 3 秒は次のステップに進まない(その間も記録と判定は続く)
+  - { do: { restart: server }, quiet: 1s }                   # 1.8A: 故障の注入(restart / kill。system.yaml の faults で許可したもの)
+  - parallel:                                                # 1.8A: 同時に出す(中は on / do / wait / note だけ)
+      - { on: reception, do: { click: btnSubmit } }
+      - { on: reception2, do: { click: btnSubmit } }
+    reach: { terminal: display, state: Listing, within: 3s }
+explore:                     # 1.8A: steps の後に自動の探索を流す(06 §6.1.3)
+  steps: 30                  # 選ぶ操作の数の上限
+  seed: 1                    # --seed が優先
+  terminals: [reception, admin]   # 省略時は actions を書いたすべての端末
+  faults: [{ restart: server }, { kill: display }]
+  faultRate: 0.05            # 既定 0.1
+  parallel: 0.2              # 2つの端末の操作を同時に出す割合(既定 0)
+  quiet: 500ms               # 各操作の後の落ち着く待ち
+  stopOnFailure: true        # 不合格が確定したらやめる
+```
+
+起動の上書き `setup.launchWith`（1.30A、運用試行の改善案 T-3）: 端末の名前 → `args`（文字列）/ `env`（名前 → 値）。`args` は system.yaml の `args` を**置き換え**（足すと引数の順序・重なりの意味が対象ごとに違うため）、`env` は system.yaml の `env` に**重ねる**（同じ名前はシナリオが勝つ）。`${defs}` と `${env:NAME}` は system.yaml と同じく置き換えるが、置き換えは**起動するとき**にホストで行う（記録の `scenario.start` の定義には書いたままの形が残り、ホストの環境変数の値は入らない）。実行ファイル（`path`）・作業フォルダ・Web の `url` は変えられない（エージェントが起動するものを system.yaml に限るため）。効くのは、シナリオの準備の起動、故障の注入の起動し直し（`restart` / `kill` の後）、探索の再現・縮めのシナリオ（`setup` を写すので）。借りた端末（`--attach`）には効かない（起動しないため。実行の初めに `warning: launchWith for <端末> is ignored (attached)` を出す）。`check`・ライブ表示・観測はシナリオが無いので効かない。上書きの計算は `Core/Definitions/LaunchOverrides`（純粋関数）。
+
+ステップの中の順序: `wait` → `onlyIn`（1.8A、`on` の端末がこの状態でなければ、このステップを飛ばす。記録の `skip`）→ `do` → `parallel` → `quiet` → `reach` → `capture` → `hold`（1.20A、G-12。このステップを終えた後、その時間は次のステップに進まない。到達しなかったステップでは待たない。`parallel` の中には書けない）。`do` は `type` → `select` → `click` の順に、書いたものすべてを行う（1.8A。以前は1つだけ）。1.23A（機能案 P-6）: `goto`（URL、または今のページからの相対のパス。`${変数}` は使えるが `${secret:}` は使えない（履歴やサーバーのログに残るため））と `reload: true` は、Web の端末だけ・`do` に単独で書く。行き先は `launch.url` と同じオリジン（スキーム・ホスト・ポート）だけ [仮案-50]。ページの読み込み（`load`）まで待ち、10 秒で失敗（操作の失敗 → 中断）。記録の `action` は `op: goto`（`data.text` = 書いたままの行き先）/ `op: reload`。1.31A（運用試行の改善案 T-2）: `probe: <1 行>` は、対象のプローブの命令の受け口へその文を送る（`uia` / `log` の端末だけ、`do` に単独で書く）。押せる要素の無い対象（Canvas に描くゲームなど）を動かすため。`${変数}` と `${secret:}` は `type` と同じく置き換える（記録の `action` は `op: probe`、`data.text` は置き換える前の形）。対象がどう受け取ったかは、続く `reach` で確かめる（エージェントは書けたら成功とする [仮案-58]）。プローブが受け口を登録していなければ操作の失敗（中断）。故障の注入（`restart` / `kill`）は単独で書き、`on` は要らない。`quiet`（1.8A）は、状態記号が来なくなってからその時間待つ（最大 5 秒。行き先の状態が決まっていない操作の後に使う）。
+
+## 4.5 検証（`statescope validate`）
+
+1.31A: `do.probe` が単独であること（click / type / select / goto / reload と混ぜない）、空でないこと、`on` の端末が `uia` か `log` であること。1.30A: `setup.launchWith` の端末が同じシナリオの `setup.launch` にあること、端末が `uia` か `log` で `launch.path` を持つこと、`args` か `env` のどちらかがあること。
+
+スキーマ（読み込み時）に加えて、端末・エージェント・状態・コマンドの参照、正規表現、時間の書き方、`do` と `forbidden` の「1つだけ」、制約の `data` の参照先の端末、シナリオ ID の重複を調べる。1.8A から: 故障が system.yaml の `faults` で許可されていること、`parallel` の中身（2つ以上、`on` / `do` / `wait` / `note` だけ）、探索の設定（手数が正、割合が 0〜1、端末に `actions` があること）、探索の操作（`click` / `type` / `select` のどれか、または単独の `goto` / `reload`（1.24A、Web の端末だけ）、値の候補は `values` か `from` のどちらか1つ、`from` の参照先の端末、同じ状態で名前が重ならないこと）。1.25A から: `covered` 属性（03 §3.1.2）を UIA の端末の `expect`（状態・禁止状態・制約の `then.expect`・`reach.expect`）に書いていないこと。1.5A から: 出来事の `log` / `probe` の「1つだけ」、ログの出来事はログの端末だけ、制約のきっかけの「1つだけ」、参照する出来事が `events` にあること、出来事の側の `data` が `event.<名前>` でログのパターンにそのグループがあること。
+
+## 4.6 未決事項・仮案
+
+- 第一版では、期待値に変数（`${num}`）は使えない（`do` の文字列だけ）。
+- [仮案-09] 未定義の状態の落ち着き時間 500ms。
+- [仮案-50] `goto` の行き先は `launch.url` と同じオリジンだけ（代案: どこへでも / system.yaml に許すオリジンの一覧）。

@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- デスクトップの操作画面(1.1A、spec 10)。ホストの機能(設定・実行・ライブ表示・要確認の仕分け)を同じプロセスで呼ぶ -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>StateScope.Desktop</AssemblyName>
+    <RootNamespace>StateScope.Desktop</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- アイコン(assets/icon、scripts/make_icons.py で作る) -->
+    <ApplicationIcon>../../assets/icon/StateScope.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 書体: Oxanium(見出し)・Share Tech Mono(ラベル・数値)。SIL Open Font License 1.1。ライセンス文を出力の Fonts\ に置く -->
+    <Resource Include="Fonts\*.ttf" />
+    <None Include="Fonts\*-OFL.txt" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 画面の文言(日本語・英語)。キーは両方に必ず置く(テストで確かめる) -->
+    <!-- ウィンドウのアイコン(タスクバー)、ヘッダーと起動画面のアイコン -->
+    <Resource Include="../../assets/icon/StateScope.ico" Link="Assets\StateScope.ico" />
+    <Resource Include="../../assets/icon/icon-48.png;../../assets/icon/icon-128.png" Link="Assets\%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Strings\*.json" LogicalName="StateScope.Desktop.Strings.%(Filename).json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\StateScope.Core\StateScope.Core.csproj" />
+    <ProjectReference Include="..\StateScope.Host\StateScope.Host.csproj" />
+  </ItemGroup>
+
+</Project>

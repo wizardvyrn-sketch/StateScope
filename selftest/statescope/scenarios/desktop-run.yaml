@@ -1,0 +1,19 @@
+schema: 1
+scenario: desktop-run
+title: 画面からサンプルのシナリオを1つ流し、合格が出る(試験対象のエージェントを使う)
+setup:
+  reset: [clean]
+  launch: [sut-agent, desktop]
+steps:
+  - { on: desktop, reach: { state: RunIdle, within: 20s } }
+  - { on: desktop, do: { click: NoneButton }, reach: { state: RunIdle, within: 3s, expect: { pickNameHash.checked: false } } }
+  - { on: desktop, do: { click: pickNameHash }, reach: { state: RunIdle, within: 3s, expect: { pickNameHash.checked: true, rowIds.count: 0 } } }
+  - { on: desktop, do: { click: RunButton }, reach: { state: Running, within: 5s, expect: { StatusText.text: "STATUS // RUNNING" } } }
+  - on: desktop
+    reach:
+      state: RunDone
+      within: 90s
+      expect: { BannerLabel.text: "RESULT // PASS", BannerText.text: { pattern: "^1 of 1 scenarios passed" }, StatusText.text: "STATUS // IDLE" }
+  - { on: desktop, reach: { state: RunDone, within: 3s, expect: { ConsoleBox.value: { contains: "name-hash" } } } }
+  # 実行の一覧: 流したシナリオ 1 行で、状態が PASS(実行中の WAITING / RUNNING は短く、待つと揺れるので見ない)
+  - { on: desktop, reach: { state: RunDone, within: 3s, expect: { rowIds.items: [name-hash], rowStatus.items: [PASS] } } }

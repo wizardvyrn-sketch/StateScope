@@ -1,0 +1,488 @@
+using System.Collections.Concurrent;
+using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using StateScope.Core.Definitions;
+using StateScope.Core.Judging;
+using StateScope.Core.Protocol;
+using StateScope.Core.Symbols;
+
+namespace StateScope.Agent;
+
+/// <summary>アダプタが読んだ、ある時点の端末の様子。</summary>
+sealed record Observation(string? Screen, string? Dialog, Dictionary<string, JsonNode?> Values);
+
+/// <summary>プラットフォームアダプタ(2.9-2)。UIA / Web / ログ転送 / データ源(http、1.6A)。</summary>
+interface IAdapter : IDisposable
+{
+    /// <summary>起動中のプロセス(プローブの申告を端末に結びつける)。</summary>
+    int? ProcessId { get; }
+
+    /// <param name="launch">この起動だけの設定(1.30A、シナリオの launchWith。null なら端末の設定どおり)。</param>
+    Task<JsonNode?> LaunchAsync(LaunchDef? launch = null);
+
+    /// <summary>起動済みの同じ実行ファイルのプロセスを借りる(1.4A、run --attach)。閉じるときは手放すだけ。</summary>
+    Task<JsonNode?> AttachAsync();
+
+    Task CloseAsync();
+
+    /// <summary>故障の注入(1.8A): 強制終了する。プロセスを持たないアダプタは閉じるだけ。</summary>
+    Task KillAsync() => CloseAsync();
+
+    /// <summary>渡した定義で要素を探し、当たった数と値を返す(1.4A、statescope check)。</summary>
+    Task<InspectResult> InspectAsync(InspectRequest request, ProbeState probe);
+    Observation Observe(ProbeState probe);
+    Task ActAsync(string action, string key, string? text);
+    Task<JsonNode?> ScreenshotAsync();
+    Task<JsonNode?> TreeAsync();
+
+    /// <summary>変化のきざし(イベント)。届いたらすぐに読み直す。</summary>
+    event Action? Changed;
+
+    /// <summary>ポーリングの間に開いて閉じたダイアログ(イベントで捕まえたもの、S-2)。</summary>
+    List<string> DrainTransientDialogs();
+
+    /// <summary>ログ転送の新しい行(ログの端末だけ)。</summary>
+    List<LogLine> DrainLogs();
+
+    /// <summary>アダプタが自分で受けたプローブの出来事(JS 版のプローブ。1.5A)。C# 版は TerminalRuntime が受ける。</summary>
+    List<(DateTimeOffset Time, string Name, JsonObject? Data)> DrainProbeEvents() => [];
+}
+
+/// <summary>プローブから申告された画面と値、出来事(1.5A)。</summary>
+sealed class ProbeState
+{
+    private const int MaxEvents = 1000;
+    private readonly object _lock = new();
+    private string? _screen;
+    private readonly Dictionary<string, JsonNode?> _values = new(StringComparer.Ordinal);
+    private readonly Queue<(DateTimeOffset, string, JsonObject?)> _events = new();
+
+    public void Apply(JsonObject msg)
+    {
+        lock (_lock)
+        {
+            if (msg.ContainsKey("screen")) _screen = msg["screen"]?.GetValue<string>();
+            if (msg["key"]?.GetValue<string>() is { } key) _values[key] = msg["value"]?.DeepClone();
+            if (msg["event"]?.GetValue<string>() is { Length: > 0 } name)
+            {
+                if (_events.Count >= MaxEvents) _events.Dequeue(); // 送られないまま溜まったら古いものから捨てる
+                _events.Enqueue((DateTimeOffset.Now, name, msg["data"] as JsonObject is { } d ? d.DeepClone().AsObject() : null));
+            }
+        }
+    }
+
+    public List<(DateTimeOffset Time, string Name, JsonObject? Data)> DrainEvents()
+    {
+        lock (_lock)
+        {
+            var list = _events.ToList();
+            _events.Clear();
+            return list;
+        }
+    }
+
+    public void Clear()
+    {
+        lock (_lock) { _screen = null; _values.Clear(); _events.Clear(); }
+    }
+
+    public (string? Screen, Dictionary<string, JsonNode?> Values) Snapshot()
+    {
+        lock (_lock) return (_screen, _values.ToDictionary(p => p.Key, p => p.Value?.DeepClone(), StringComparer.Ordinal));
+    }
+}
+
+/// <summary>
+/// 論理端末1つ: アダプタを持ち、参照要素をポーリングして、変化があれば差分の状態記号を送る(2.3-4)。
+/// 周期の既定は 100ms([仮案-04])。イベントが来たら周期を待たずに読む。
+/// </summary>
+sealed class TerminalRuntime : IDisposable
+{
+    private readonly TerminalConfig _config;
+    private readonly IAdapter _adapter;
+    private readonly ProbeState _probe = new();
+    private readonly AutoResetEvent _wake = new(false);
+    private readonly CancellationTokenSource _stop = new();
+    private Thread? _thread;
+    private long _seq;
+    private string? _lastScreen, _lastDialog;
+    private Dictionary<string, JsonNode?> _last = new(StringComparer.Ordinal);
+    private volatile bool _fullRequested = true;
+
+    public Action<WireMessage>? Sender { get; set; }
+
+    public int? ProcessId => _adapter.ProcessId;
+    public string Name => _config.Name;
+
+    public TerminalRuntime(TerminalConfig config)
+    {
+        _config = config;
+        _adapter = config.Adapter switch
+        {
+            "uia" => new UiaAdapter(config),
+            "web" => new WebAdapter(config),
+            "log" => new LogAdapter(config),
+            "http" => new HttpAdapter(config),
+            _ => throw new ArgumentException($"unknown adapter '{config.Adapter}'"),
+        };
+        _adapter.Changed += () => _wake.Set();
+    }
+
+    public void Start()
+    {
+        _thread = new Thread(Loop) { IsBackground = true, Name = $"term:{_config.Name}" };
+        _thread.SetApartmentState(ApartmentState.MTA);
+        _thread.Start();
+    }
+
+    public void ApplyProbe(JsonObject msg)
+    {
+        _probe.Apply(msg);
+        _wake.Set();
+    }
+
+    /// <summary>
+    /// 起動する。1.30A(T-3): ホストが args / env を送ってきたら、この起動だけ端末の設定の args / env の代わりに使う
+    /// (設定は変えない)。実行ファイル・作業フォルダ・URL は変えさせない。uia / log 以外の端末では断る。
+    /// </summary>
+    public async Task<JsonNode?> LaunchAsync(string? args = null, Dictionary<string, string>? env = null, bool overridden = false)
+    {
+        LaunchDef? launch = null;
+        if (overridden)
+        {
+            if (_config.Adapter is not ("uia" or "log") || _config.Launch?.Path is null)
+                throw new InvalidOperationException($"terminal '{_config.Name}': launch overrides are only for uia / log terminals with launch.path");
+            launch = _config.Launch.With(args, env ?? new());
+            AgentLog.Info($"{_config.Name}: launching with the scenario's args / env ({launch.Env.Count} variable(s))");
+        }
+        _probe.Clear();
+        var r = await _adapter.LaunchAsync(launch);
+        _wake.Set();
+        return r;
+    }
+
+    public async Task<JsonNode?> AttachAsync()
+    {
+        _probe.Clear();
+        var r = await _adapter.AttachAsync();
+        _wake.Set();
+        return r;
+    }
+
+    public Task<InspectResult> InspectAsync(InspectRequest request) => _adapter.InspectAsync(request, _probe);
+
+    public async Task<JsonNode?> CloseAsync()
+    {
+        await _adapter.CloseAsync();
+        _wake.Set();
+        return null;
+    }
+
+    /// <summary>故障の注入(1.8A)。設定の faults に kill が無ければ断る。</summary>
+    public async Task<JsonNode?> KillAsync()
+    {
+        if (!_config.Faults.Contains("kill")) throw new InvalidOperationException($"kill is not allowed for terminal '{_config.Name}' (system.yaml faults)");
+        await _adapter.KillAsync();
+        _wake.Set();
+        return null;
+    }
+
+    /// <summary>プローブへ命令を送る口(1.31A、Agent が ProbeServer につなぐ)。送れた接続の数を返す。</summary>
+    public Func<TerminalRuntime, string, Task<int>>? ProbeCommands { get; set; }
+
+    private int _commandId;
+
+    public async Task<JsonNode?> ActAsync(string action, string key, string? text)
+    {
+        if (action == "probe")
+        {
+            await SendProbeCommandAsync(text ?? "");
+            _wake.Set();
+            return null;
+        }
+        await _adapter.ActAsync(action, key, text);
+        _wake.Set();
+        return null;
+    }
+
+    /// <summary>
+    /// 1.31A(運用試行の改善案 T-2): 命令用のパイプでこの端末のプローブへ1行送る。アダプタに依らない(uia / log の端末)。
+    /// 接続が無ければ、起動の直後のことがあるので 3 秒まで待つ。書けたら成功(対象がどう扱ったかはシナリオの reach で確かめる、[仮案-58])。
+    /// </summary>
+    private async Task SendProbeCommandAsync(string text)
+    {
+        if (_config.Adapter is not ("uia" or "log"))
+            throw new InvalidOperationException($"probe commands work only on uia / log terminals ('{_config.Name}' is {_config.Adapter})");
+        if (ProbeCommands is null) throw new InvalidOperationException("probe commands are not available");
+        var line = new JsonObject { ["cmd"] = text, ["id"] = Interlocked.Increment(ref _commandId) }.ToJsonString();
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            int sent = await ProbeCommands(this, line);
+            if (sent > 0)
+            {
+                AgentLog.Info($"{_config.Name}: probe command sent to {sent} connection(s)");
+                return;
+            }
+            if (sw.Elapsed > TimeSpan.FromSeconds(3))
+                throw new InvalidOperationException($"no probe accepts commands on terminal '{_config.Name}' (the probe must register a command handler)");
+            await Task.Delay(100);
+        }
+    }
+
+    public JsonNode? RequestFull()
+    {
+        _fullRequested = true;
+        _wake.Set();
+        return null;
+    }
+
+    public Task<JsonNode?> ScreenshotAsync() => _adapter.ScreenshotAsync();
+    public Task<JsonNode?> TreeAsync() => _adapter.TreeAsync();
+
+    private void Loop()
+    {
+        while (!_stop.IsCancellationRequested)
+        {
+            _wake.WaitOne(_config.PollMs);
+            if (_stop.IsCancellationRequested) break;
+            try
+            {
+                foreach (var line in _adapter.DrainLogs())
+                    Sender?.Invoke(new WireMessage { Type = "log", Log = line });
+
+                // プローブの出来事: モデルに書いた名前だけ送る(1.5A)。ホストがいない間のものは捨てる
+                foreach (var (time, name, data) in _probe.DrainEvents().Concat(_adapter.DrainProbeEvents()))
+                    if (_config.ProbeEvents.Contains(name))
+                        Sender?.Invoke(new WireMessage { Type = "event", Event = new ProbeEventLine { Terminal = _config.Name, Time = time, Name = name, Data = data } });
+
+                foreach (var d in _adapter.DrainTransientDialogs())
+                    Emit(new Observation(_lastScreen, d, new Dictionary<string, JsonNode?>(_last, StringComparer.Ordinal)), forceFull: false);
+
+                var obs = _adapter.Observe(_probe);
+                Emit(obs, _fullRequested);
+            }
+            catch (Exception e)
+            {
+                AgentLog.Warn($"{_config.Name}: observe failed: {e.Message}");
+            }
+        }
+    }
+
+    private void Emit(Observation obs, bool forceFull)
+    {
+        var sender = Sender;
+        if (sender is null) { _fullRequested = true; return; } // ホストがいない間は送らない。つながったら全体を送る
+        var diff = SymbolDiff.Compute(_last, obs.Values);
+        bool changed = forceFull || diff.Count > 0 || obs.Screen != _lastScreen || obs.Dialog != _lastDialog;
+        if (!changed) return;
+        var symbol = new StateSymbol
+        {
+            Kind = forceFull ? SymbolKind.Full : SymbolKind.Diff,
+            Time = DateTimeOffset.Now,
+            Terminal = _config.Name,
+            Seq = Interlocked.Increment(ref _seq),
+            Screen = obs.Screen,
+            Dialog = obs.Dialog,
+            Values = forceFull ? obs.Values : diff,
+        };
+        _last = obs.Values;
+        _lastScreen = obs.Screen;
+        _lastDialog = obs.Dialog;
+        if (forceFull) _fullRequested = false;
+        sender(new WireMessage { Type = "symbol", Symbol = symbol });
+    }
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        _wake.Set();
+        _thread?.Join(2000);
+        try { _adapter.CloseAsync().Wait(5000); } catch { }
+        _adapter.Dispose();
+    }
+
+    /// <summary>値の後処理: マスク(2.3-5)。</summary>
+    public static JsonNode? Mask(JsonNode? v, IReadOnlyList<string> masks)
+    {
+        if (masks.Count == 0 || v is null) return v;
+        if (v is JsonArray a) return new JsonArray(a.Select(x => Mask(x, masks)).ToArray());
+        if (v is JsonValue jv && jv.TryGetValue<string>(out var s)) return JsonValue.Create(Masks.Apply(s, masks));
+        return v;
+    }
+}
+
+/// <summary>
+/// プローブ SDK(C#)の受け口(U-4): 名前付きパイプ <c>statescope-probe</c>。
+/// つないできたプロセスの ID で、どの論理端末の申告かを決める(起動したプロセスか、その子孫。1.10A)。
+/// 知らないプロセスからの申告は捨てる。どの端末に決めたか・捨てたかは、変わったときにエージェントのログに出す。
+/// 線の形は1行1件の JSON(C# の SDK と同じ)なので、ほかの言語でも書ける(probes/node など)。
+/// </summary>
+sealed class ProbeServer(Func<int, IReadOnlyList<int>, TerminalRuntime?> findByPid) : IDisposable
+{
+    public const string DefaultPipeName = "statescope-probe";
+
+    /// <summary>環境変数の名前。エージェントが起動するプロセスにパイプの名前を渡す(1.12A)。プローブ SDK はこれを読む。</summary>
+    public const string PipeEnv = "STATESCOPE_PROBE_PIPE";
+
+    /// <summary>
+    /// このエージェントのパイプの名前(--probe-pipe、既定 statescope-probe。1.12A)。同じ PC で 2 つのエージェントを動かすと
+    /// (StateScope 自身の試験で、テスター版と試験対象の版)、同じ名前のパイプを取り合い、申告が別のエージェントに届いて捨てられる。
+    /// </summary>
+    public static string PipeName { get; set; } = DefaultPipeName;
+
+    private readonly CancellationTokenSource _stop = new();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetNamedPipeClientProcessId(IntPtr pipe, out uint clientProcessId);
+
+    public void Start()
+    {
+        _ = Task.Run(AcceptLoop);
+        _ = Task.Run(CommandAcceptLoop);
+    }
+
+    /// <summary>命令用のパイプ(1.31A)の名前: 申告用の名前に ".cmd"。</summary>
+    public static string CommandPipeName => PipeName + ".cmd";
+
+    /// <summary>命令用のパイプの接続1つ。端末は送るときに、申告と同じ規則(起動したプロセスかその子孫)で決める。</summary>
+    private sealed class CommandSink(NamedPipeServerStream pipe, int pid, IReadOnlyList<int> ancestors)
+    {
+        public NamedPipeServerStream Pipe { get; } = pipe;
+        public int Pid { get; } = pid;
+        public IReadOnlyList<int> Ancestors { get; } = ancestors;
+        public SemaphoreSlim Gate { get; } = new(1, 1);
+    }
+
+    private readonly List<CommandSink> _sinks = new();
+
+    /// <summary>
+    /// 1.31A(運用試行の改善案 T-2): 命令用のパイプ(エージェントは書くだけ)で待ち受ける。命令の受け口を登録したプローブだけがつなぐ。
+    /// 申告用と分けるのは、同期の入出力のプローブ(Python の標準の open())で、読み込みの待ちが申告の書き込みを止めるため(試作 S-7)。
+    /// </summary>
+    private async Task CommandAcceptLoop()
+    {
+        while (!_stop.IsCancellationRequested)
+        {
+            var server = new NamedPipeServerStream(CommandPipeName, PipeDirection.Out, NamedPipeServerStream.MaxAllowedServerInstances, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+            try
+            {
+                await server.WaitForConnectionAsync(_stop.Token);
+            }
+            catch
+            {
+                server.Dispose();
+                if (_stop.IsCancellationRequested) return;
+                await Task.Delay(500);
+                continue;
+            }
+            GetNamedPipeClientProcessId(server.SafePipeHandle.DangerousGetHandle(), out uint pid);
+            var sink = new CommandSink(server, (int)pid, ProcessHost.Ancestors((int)pid));
+            lock (_sinks)
+            {
+                // 終わったプロセスの接続を捨てる(書くだけのパイプでは、相手が閉じたことは書くまで分からない)
+                foreach (var dead in _sinks.Where(s => !ProcessAlive(s.Pid)).ToList()) Drop(dead);
+                _sinks.Add(sink);
+            }
+            AgentLog.Info($"probe command channel connected: pid={pid}");
+        }
+    }
+
+    /// <summary>この端末に対応付く命令用の接続すべてに1行書く。書けた接続の数。書けなかった接続は捨てる。</summary>
+    public async Task<int> SendCommandAsync(TerminalRuntime term, string line)
+    {
+        List<CommandSink> targets;
+        lock (_sinks) targets = _sinks.Where(s => findByPid(s.Pid, s.Ancestors) == term).ToList();
+        var bytes = Encoding.UTF8.GetBytes(line + "\n");
+        int sent = 0;
+        foreach (var s in targets)
+        {
+            await s.Gate.WaitAsync();
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2)); // 相手が読まずにバッファが満ちたら諦める
+                await s.Pipe.WriteAsync(bytes, cts.Token);
+                await s.Pipe.FlushAsync(cts.Token);
+                sent++;
+            }
+            catch (Exception e)
+            {
+                AgentLog.Info($"probe command channel pid={s.Pid}: dropped ({e.GetType().Name})");
+                lock (_sinks) Drop(s);
+            }
+            finally { s.Gate.Release(); }
+        }
+        return sent;
+    }
+
+    private void Drop(CommandSink s)
+    {
+        _sinks.Remove(s);
+        try { s.Pipe.Dispose(); } catch { }
+    }
+
+    private static bool ProcessAlive(int pid)
+    {
+        try { using var p = System.Diagnostics.Process.GetProcessById(pid); return !p.HasExited; }
+        catch { return false; }
+    }
+
+    private async Task AcceptLoop()
+    {
+        while (!_stop.IsCancellationRequested)
+        {
+            var server = new NamedPipeServerStream(PipeName, PipeDirection.In, NamedPipeServerStream.MaxAllowedServerInstances, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+            try
+            {
+                await server.WaitForConnectionAsync(_stop.Token);
+            }
+            catch
+            {
+                server.Dispose();
+                if (_stop.IsCancellationRequested) return;
+                await Task.Delay(500);
+                continue;
+            }
+            _ = Task.Run(() => Serve(server));
+        }
+    }
+
+    private async Task Serve(NamedPipeServerStream pipe)
+    {
+        using (pipe)
+        {
+            GetNamedPipeClientProcessId(pipe.SafePipeHandle.DangerousGetHandle(), out uint pid);
+            var ancestors = ProcessHost.Ancestors((int)pid);
+            AgentLog.Info($"probe connected: pid={pid} (ancestors {string.Join(",", ancestors)})");
+            string? lastTarget = "";
+            using var reader = new StreamReader(pipe, Encoding.UTF8);
+            while (!_stop.IsCancellationRequested)
+            {
+                string? line;
+                try { line = await reader.ReadLineAsync(_stop.Token); } catch { return; }
+                if (line is null) { AgentLog.Info($"probe disconnected: pid={pid}"); return; }
+                var term = findByPid((int)pid, ancestors);
+                if (term?.Name != lastTarget)
+                {
+                    lastTarget = term?.Name;
+                    AgentLog.Info(term is null
+                        ? $"probe pid={pid}: no terminal runs this process or its ancestors; lines are dropped"
+                        : $"probe pid={pid} -> terminal {term.Name}");
+                }
+                if (term is null) continue;
+                try
+                {
+                    if (JsonNode.Parse(line) is JsonObject o) term.ApplyProbe(o);
+                }
+                catch (JsonException)
+                {
+                }
+            }
+        }
+    }
+
+    public void Dispose() => _stop.Cancel();
+}

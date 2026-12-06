@@ -1,0 +1,13 @@
+schema: 1
+scenario: name-symbol
+title: 記号(!)を含む名前で受付する
+setup:
+  reset: [reset-db]
+  launch: [server, db, display, reception]
+steps:
+  - { on: reception, reach: { state: Home, within: 10s } }
+  - { on: reception, do: { probe: new }, reach: { state: Editing, within: 3s } }   # 1.31A: 画面のボタンの代わりに、受付端末のプローブへ命令を送る(押せる要素の無い対象を動かす書き方の例)
+  - { on: reception, do: { type: { txtName: "山田!花子" } } }
+  - { on: reception, do: { click: btnSubmit }, reach: { state: Sent, within: 5s } }
+  - { on: display, reach: { state: Listing, within: 3s } }
+  - { wait: 1s }

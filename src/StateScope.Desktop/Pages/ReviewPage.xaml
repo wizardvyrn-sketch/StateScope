@@ -1,0 +1,125 @@
+<UserControl x:Class="StateScope.Desktop.Pages.ReviewPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="clr-namespace:StateScope.Desktop">
+    <DockPanel>
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,16">
+            <TextBlock Text="04 // REVIEW // TRIAGE" Style="{StaticResource Label}"/>
+            <TextBlock Text="{loc:T review.heading}" Style="{StaticResource Heading}" Margin="0,4,0,4"/>
+            <TextBlock Text="{loc:T review.lead}" Style="{StaticResource Caption}" MaxWidth="900" HorizontalAlignment="Left"/>
+        </StackPanel>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="300"/>
+                <ColumnDefinition Width="12"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- 左: 実行の記録 -->
+            <Border Style="{StaticResource PanelBox}">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top">
+                        <Button DockPanel.Dock="Right" Content="{loc:T review.refresh}" Style="{StaticResource QuietButton}" Margin="0" Click="OnRefresh"/>
+                        <TextBlock Text="RUNS" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <Border BorderBrush="{StaticResource Hairline}" BorderThickness="1" Background="{StaticResource Void}" Margin="0,8,0,0">
+                        <ListBox x:Name="RunList" SelectionChanged="OnRunSelected">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Id}" Style="{StaticResource Readout}"/>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{Binding VerdictText}" Style="{StaticResource Label}" Foreground="{Binding VerdictBrush}"/>
+                                            <TextBlock Text="{Binding ReviewText}" Style="{StaticResource Label}" Margin="10,0,0,0"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </Border>
+                </DockPanel>
+            </Border>
+
+            <!-- 右: 要確認のまとまりと AI の仕分け -->
+            <Grid Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="12"/>
+                    <RowDefinition Height="150"/>
+                </Grid.RowDefinitions>
+
+                <Border Style="{StaticResource PanelBox}" Margin="0,0,0,12" Padding="16,10">
+                    <StackPanel>
+                        <TextBlock x:Name="RunLabel" Text="RUN // ---" Style="{StaticResource Label}"/>
+                        <TextBlock x:Name="RunSummary" Style="{StaticResource Subheading}" Margin="0,2,0,8" TextWrapping="Wrap"/>
+                        <WrapPanel>
+                            <Button x:Name="TriageButton" Content="{loc:T review.triage}" Style="{StaticResource PrimaryButton}" IsEnabled="False" Click="OnTriage"/>
+                            <CheckBox x:Name="DryRunBox" Content="{loc:T review.dryRun}" VerticalAlignment="Center" Margin="0,0,24,0"/>
+                            <Button x:Name="RejudgeButton" Content="{loc:T review.rejudge}" IsEnabled="False" Click="OnRejudge"/>
+                            <Button x:Name="ReviewReportButton" Content="{loc:T run.openReport}" IsEnabled="False" Margin="0" Click="OnOpenReport"/>
+                        </WrapPanel>
+                    </StackPanel>
+                </Border>
+
+                <Border Grid.Row="1" Style="{StaticResource PanelBox}" Padding="0">
+                    <DockPanel>
+                        <TextBlock x:Name="NoItems" DockPanel.Dock="Top" Style="{StaticResource Caption}" Margin="16,12" Visibility="Collapsed"/>
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <ItemsControl x:Name="GroupList">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border BorderBrush="{StaticResource Hairline}" BorderThickness="0,0,0,1" Padding="16,12">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="320"/>
+                                                    <ColumnDefinition Width="16"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <!-- 観測した状態 -->
+                                                <StackPanel>
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock Text="{Binding Id}" Style="{StaticResource Readout}" Foreground="{StaticResource Amber}"/>
+                                                        <TextBlock Text="{Binding Head}" Style="{StaticResource Label}" Margin="10,2,0,0"/>
+                                                    </StackPanel>
+                                                    <TextBlock Text="{Binding Where}" Style="{StaticResource Caption}" Margin="0,4,0,4" TextWrapping="Wrap"/>
+                                                    <TextBlock Text="{Binding StateText}" Style="{StaticResource Readout}" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                                                </StackPanel>
+                                                <!-- AI の仕分け -->
+                                                <Border Grid.Column="2" BorderBrush="{StaticResource Hairline}" BorderThickness="1,0,0,0" Padding="16,0,0,0">
+                                                    <StackPanel>
+                                                        <Border Background="{Binding TagBackground}" Padding="6,1" HorizontalAlignment="Left">
+                                                            <TextBlock Text="{Binding CategoryText}" Style="{StaticResource Label}" Foreground="{Binding TagForeground}"/>
+                                                        </Border>
+                                                        <TextBlock Text="{Binding Title}" Style="{StaticResource Body}" FontWeight="Bold" Margin="0,6,0,0" TextWrapping="Wrap"/>
+                                                        <TextBlock Text="{Binding Reason}" Style="{StaticResource Body}" FontSize="12.5" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                                        <Border Background="{StaticResource Void}" BorderBrush="{StaticResource Hairline}" BorderThickness="1" Padding="8" Margin="0,8,0,0" Visibility="{Binding SuggestionVisibility}">
+                                                            <DockPanel>
+                                                                <Button DockPanel.Dock="Right" Content="{loc:T review.copy}" Style="{StaticResource QuietButton}" Margin="8,0,0,0" VerticalAlignment="Top" Tag="{Binding}" Click="OnCopy"/>
+                                                                <TextBlock Text="{Binding Suggestion}" Style="{StaticResource Readout}" FontSize="12" TextWrapping="Wrap"/>
+                                                            </DockPanel>
+                                                        </Border>
+                                                    </StackPanel>
+                                                </Border>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </DockPanel>
+                </Border>
+
+                <Border Grid.Row="3" Background="{StaticResource Void}" BorderBrush="{StaticResource Hairline}" BorderThickness="1">
+                    <DockPanel>
+                        <Border DockPanel.Dock="Top" Background="{StaticResource Panel}" Padding="12,4" BorderBrush="{StaticResource Hairline}" BorderThickness="0,0,0,1">
+                            <TextBlock Text="CONSOLE // TRIAGE // REJUDGE" Style="{StaticResource Label}"/>
+                        </Border>
+                        <TextBox x:Name="ReviewConsole" Style="{StaticResource MonoBox}" IsReadOnly="True" BorderThickness="0" Background="{StaticResource Void}"
+                                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" FontSize="12.5" VerticalContentAlignment="Top"/>
+                    </DockPanel>
+                </Border>
+            </Grid>
+        </Grid>
+    </DockPanel>
+</UserControl>

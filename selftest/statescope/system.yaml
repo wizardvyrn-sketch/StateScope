@@ -1,0 +1,36 @@
+# StateScope の自己試験(1.12A): テスター版の StateScope(直前のコミットを .selftest/tester/ にビルドしたもの)で、
+# 開発中の版のデスクトップ画面と試験対象のエージェントを動かして判定する。流し方は selftest/README.md と scripts/selftest.ps1。
+# ここには、テスター版が読める書き方だけを使う(新しい書き方は、その版をテスター版にしてから使う。CLAUDE.md の見直しの決まり)。
+schema: 1
+name: statescope-selftest
+tokenFile: secrets/agent.token        # scripts/selftest.ps1 が無ければ作る(Git の対象外)
+
+agents:
+  tester: { address: "127.0.0.1:7710" }   # テスター版のエージェント。試験対象のエージェント(7700)と分ける
+
+terminals:
+  # 試験対象のエージェント(開発中の版)。サンプルの system.yaml の接続先(127.0.0.1:7700)で待ち受ける。
+  # プローブのパイプを分ける(--probe-pipe、1.12A)。分けないと、テスター版のエージェントと申告を取り合う
+  sut-agent:
+    agent: tester
+    adapter: log
+    role: 試験対象のエージェント(開発中の版。ログだけを読む)
+    launch:
+      path: ../../src/StateScope.Agent/bin/Debug/net10.0-windows/StateScope.Agent.exe
+      args: --token-file "${defs}/../../sample/statescope/secrets/agent.token" --no-tray --log "${defs}/runs/sut-agent.log" --probe-pipe statescope-probe-sut
+    log: { path: runs/sut-agent.log, format: text, pattern: '^(?<time>\S+) (?<level>[A-Z]+) (?<msg>.*)$' }
+
+  # 開発中の版のデスクトップ画面。サンプルの定義を読んだ状態で、英語で起動する(画面の設定は記録のフォルダに置く)
+  desktop:
+    agent: tester
+    adapter: uia
+    role: デスクトップ画面(開発中の版、WPF)
+    launch:
+      path: ../../src/StateScope.Desktop/bin/Debug/net10.0-windows/StateScope.Desktop.exe
+      args: --defs "${defs}/../../sample/statescope" --settings "${defs}/runs/desktop.json" --no-splash --lang en
+
+commands:
+  # 前の回の画面の設定とエージェントのログを消す
+  clean:
+    run: 'if not exist runs mkdir runs & if exist runs\desktop.json del /q runs\desktop.json & if exist runs\sut-agent.log del /q runs\sut-agent.log'
+    timeout: 10s

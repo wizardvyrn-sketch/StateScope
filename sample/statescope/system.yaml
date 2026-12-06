@@ -1,0 +1,82 @@
+# 受付・呼出システム(サンプル)の system.yaml。1台の PC に4つの論理端末を置く(2.9-5)。
+# 仕込んだバグは環境変数 SAMPLE_BUGS で有効にし、記録の labels に正解として残す。
+schema: 1
+name: sample-reception-system
+tokenFile: secrets/agent.token        # statescope token new secrets/agent.token で作る(Git の対象外)
+
+agents:
+  local: { address: "127.0.0.1:7700" }
+
+labels:
+  bugs: "${env:SAMPLE_BUGS}"
+
+terminals:
+  server:
+    agent: local
+    adapter: log
+    role: サーバー(ログ転送だけ)
+    launch:
+      path: ../Server/bin/Debug/net10.0/Sample.Server.exe
+      args: --urls http://localhost:5080 --db "${defs}/runs/sample.db" --log "${defs}/runs/server.jsonl"
+      url: http://localhost:5080/api/tickets     # 応答したら起動完了
+      env: { SAMPLE_BUGS: "${env:SAMPLE_BUGS}" }
+      ready: 30s
+    log: { path: runs/server.jsonl, format: json, timeField: time, levelField: level, messageField: msg }
+    faults: [restart]       # 故障の注入(1.8A): 探索・シナリオから起動し直せる(表示端末などの再接続を試す)
+
+  db:
+    agent: local
+    adapter: http
+    role: サーバーのデータ(受付の一覧の API を読むだけ。1.6A)
+    http:
+      url: http://localhost:5080/api/tickets
+      every: 300ms
+      values:
+        waiting.items: { where: { status: waiting }, select: number }   # 待ちの番号(登録順)
+        calling.text:  { where: { status: called }, select: number, first: true }
+
+  reception:
+    agent: local
+    adapter: uia
+    role: 受付端末(WPF)
+    launch:
+      path: ../Reception/bin/Debug/net10.0-windows/Sample.Reception.exe
+      env: { SAMPLE_BUGS: "${env:SAMPLE_BUGS}" }
+
+  reception2:
+    agent: local
+    adapter: uia
+    role: 2台目の受付端末(WPF、同じアプリ。同時に受け付けるシナリオだけで使う)
+    like: reception           # 画面の見分け方とモデルは reception と同じ(1.14A。以前は screens/ と model/ に写していた)
+    launch:
+      path: ../Reception/bin/Debug/net10.0-windows/Sample.Reception.exe
+      env: { SAMPLE_BUGS: "${env:SAMPLE_BUGS}" }
+
+  display:
+    agent: local
+    adapter: uia
+    role: 呼出表示端末(WinForms)
+    launch:
+      path: ../Display/bin/Debug/net10.0-windows/Sample.Display.exe
+      env: { SAMPLE_BUGS: "${env:SAMPLE_BUGS}" }
+    faults: [kill]          # 強制終了して起動し直す(落ちたときの復旧。1.8A)
+
+  admin:
+    agent: local
+    adapter: web
+    role: 管理画面(Web)
+    launch: { url: "http://localhost:5080/", browser: msedge, headless: true }
+
+# 観測(statescope observe、手動試験の見張り)の既定: 前の実行の残りを消してから起動し、2 秒落ち着いてから観測を始める
+observe:
+  reset: [reset-db]
+  launch: [server, db, display, admin, reception]
+  settle: 2s
+
+commands:
+  # データのリセット: サーバーを起動する前に DB のファイルを消す(サーバーは起動時に空の DB を作る)
+  # 開発中にサーバーを自分で起動して借りるとき(run --attach server)は、DB のファイルを消せないので、初期化の API を呼ぶ
+  reset-db:
+    run: 'if exist runs\sample.db del /q runs\sample.db'
+    timeout: 10s
+    attached: { terminal: server, http: "POST http://localhost:5080/api/reset" }

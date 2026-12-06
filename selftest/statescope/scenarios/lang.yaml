@@ -1,0 +1,12 @@
+schema: 1
+scenario: lang
+title: 言語を切り替えても、画面と状態が保たれる
+setup:
+  reset: [clean]
+  launch: [desktop]
+steps:
+  - { on: desktop, reach: { state: RunIdle, within: 20s, expect: { StatusText.text: "STATUS // IDLE" } } }
+  - { on: desktop, do: { click: LangButton }, reach: { state: RunIdle, within: 5s, expect: { StatusText.text: "STATUS // 待機中" } } }
+  - { on: desktop, do: { click: NavSetup }, reach: { state: Setup, within: 5s } }
+  - { on: desktop, do: { click: NavRun }, reach: { state: RunIdle, within: 5s } }
+  - { on: desktop, do: { click: LangButton }, reach: { state: RunIdle, within: 5s, expect: { StatusText.text: "STATUS // IDLE" } } }

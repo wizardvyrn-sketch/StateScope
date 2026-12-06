@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- サンプルシステム「受付・呼出システム」のサーバー(concept §5.5, U-1)。ASP.NET Core + SQLite + SignalR。
+       管理画面(Web)もここから配る。ログは JSON(1行1件)でファイルに出す。バグは SAMPLE_BUGS で個別に有効にする -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Sample.Server</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Content Update="wwwroot\**" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="..\Shared\Bugs.cs" Link="Bugs.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
+  </ItemGroup>
+
+</Project>

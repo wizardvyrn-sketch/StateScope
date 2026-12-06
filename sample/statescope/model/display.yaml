@@ -1,0 +1,11 @@
+# 呼出表示端末(WinForms)のあるべき状態
+schema: 1
+terminals:
+  display:
+    states:
+      Empty:      { screen: Board, expect: { lstWaiting.count: 0, lblStatus.text: 接続中 } }
+      Listing:    { screen: Board, expect: { lstWaiting.count: { min: 1 }, lblStatus.text: 接続中 } }
+      Connecting: { screen: Board, expect: { lblStatus.text: { pattern: "^(切断|再接続中)$" } } }
+    forbidden:
+      - { expect: { lstWaiting.items: { duplicates: true } }, name: duplicated numbers }
+      - { process: crashed, name: crash }

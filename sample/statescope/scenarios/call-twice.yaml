@@ -1,0 +1,22 @@
+schema: 1
+scenario: call-twice
+title: 2件受け付けて、続けて2回呼び出す
+setup:
+  reset: [reset-db]
+  launch: [server, db, display, admin, reception]
+steps:
+  - { on: reception, reach: { state: Home, within: 10s } }
+  - { on: admin, reach: { state: Ready, within: 10s } }
+  - { on: reception, do: { click: btnNew }, reach: { state: Editing, within: 3s } }
+  - { on: reception, do: { type: { txtName: "続き 一郎" } } }
+  - { on: reception, do: { click: btnSubmit }, reach: { state: Sent, within: 5s } }
+  - { on: reception, do: { click: btnHome }, reach: { state: Home, within: 3s } }
+  - { on: reception, do: { click: btnNew }, reach: { state: Editing, within: 3s } }
+  - { on: reception, do: { type: { txtName: "続き 二郎" } } }
+  - { on: reception, do: { click: btnSubmit }, reach: { state: Sent, within: 5s } }
+  - { note: 管理画面の一覧に2件出るのを待つ, on: admin, reach: { state: Ready, within: 3s, expect: { lstWaiting.count: 2 } } }
+  - { on: admin, do: { click: btnCallNext }, reach: { state: Called, within: 3s } }
+  - { note: 1件目が呼出中になる, on: display, reach: { state: Listing, within: 3s, expect: { lstWaiting.count: 1 } } }
+  - { on: admin, do: { click: btnCallNext }, note: 続けて呼ぶ(管理画面は Called のまま) }
+  - { note: 2件目も呼び出され、待ちが空になる, on: display, reach: { state: Empty, within: 3s } }
+  - { wait: 2s, note: 端末間の制約の期限まで待つ }

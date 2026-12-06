@@ -1,0 +1,222 @@
+# StateScope
+
+*English first — 日本語は後半*
+
+StateScope makes debugging and regression-testing **multi-client systems** (several Windows / web terminals talking to a server) cheaper and deterministic.
+
+- **How it works**: an agent on each test terminal turns the screen and app state into short text **state symbols** (screen ID + only the element values the model references, sent as diffs). A host drives scenarios across terminals and judges every step against a human-reviewed **expected-state model**.
+- **Deterministic**: no AI at run time. The same record always gets the same verdict, and past runs can be re-judged after the model is corrected.
+- **Where AI helps**: AI (Claude Code) analyses the target and drafts the models and scenarios, and triages "needs review" items after a run.
+- **Not a replacement for unit tests**: unit tests check one function at a time with the other side mocked; StateScope checks the running system as its users see it, across terminals — notifications that never arrive, late displays, error dialogs shown for an instant, races, screens that disagree with the server ([details](#statescope-and-unit-tests-what-each-checks-and-why-use-both)).
+- **What using both gives you**:
+  - each kind of bug is caught at the cheapest level — logic by fast unit tests at every commit, integration and timing bugs by StateScope on the integrated build (nightly);
+  - a StateScope finding shows where the bug is (server decision or screen update), so a unit test can pin the root cause and guard the fix;
+  - "needs review" items expose gaps between the specification and the implementation;
+  - checks that needed several people watching several screens run unattended, with evidence attached.
+
+> **Status: 1.31A — pre-release.** Works end to end on the bundled sample system (WPF + WinForms + web + server) and was evaluated on two open-source web applications. Tested on the development PC, plus a sample run from the package on one more PC; many design choices are still tentative and the tool has not yet been used on a real project. Interfaces and file formats may change without notice. Version history: [docs/Version.md](docs/Version.md).
+
+## What it does
+
+- **Terminals**: WPF / WinForms apps (UI Automation), web apps (Playwright with installed Edge / Chrome, or Playwright's Firefox), server logs (file or stdout) and read-only JSON APIs.
+- **Model** (YAML, reviewed by a human): named states per screen, forbidden states (error dialogs, crashes, error log lines, duplicates…), internal events (log lines, probe events), cross-terminal constraints ("the number registered on A appears on B within 2 s") and agreement rules ("the screen list always matches the server's").
+- **Verdicts** per step and scenario: pass / fail / needs review / aborted. Undefined states are recorded and flagged, not guessed.
+- **Records**: every symbol and action goes to `events.jsonl`; `rejudge` re-evaluates old runs with a new model. HTML reports with a timeline across terminals, a coverage map, evidence screenshots and element trees.
+- **Development loop and exploration**: `check` (selectors and states against the screen shown now), `run --attach --watch` (re-run on save against apps you started), `observe` (judge manual tests), automatic exploration from model actions (seeded, replayable, shrinkable) with fault injection.
+- **Probes**: small parts for C#, browser JavaScript and Node.js that report screen IDs and internal state the screen does not show.
+- **Desktop app** (WPF, Japanese / English): setup, run, live terminals, review triage — the same code as the command line.
+- **AI integration**: a Claude Code skill and an AI setup guide for analysing a target and drafting definitions, an MCP server (`statescope mcp`), and post-run triage via `claude -p` with a token budget.
+
+## StateScope and unit tests: what each checks, and why use both
+
+StateScope does **not** replace unit tests. They look at different things and are meant to be used together.
+
+| | Unit tests | StateScope |
+|---|---|---|
+| What is tested | One function or class at a time, in isolation; the other side (UI, network, other clients) is replaced by mocks | The **running system as its users see it**: real screens of several clients, server logs and data APIs, all at the same time |
+| Typical bugs found | Wrong calculation, wrong branch, unhandled input in the code | Bugs that appear only when the pieces run together: a notification that never reaches another terminal, a display that updates too late, an error dialog shown for 0.3 s, duplicate numbers from a race, a screen that disagrees with the server's data, a crash on a particular input, a bug that needs an unusual order of operations |
+| Expected result written as | Assertions in code, by developers | A human-reviewed **model** in YAML: states per screen, forbidden states, cross-terminal rules ("appears on B within 2 s"); drafted by AI from the real UI and specs |
+| When it checks | At the points the test asserts | **Continuously** during the run: every modelled state, and forbidden states even between steps |
+| Changes to the target | Test code beside the source | None needed (stable element IDs and probes are optional) |
+| On failure | Assertion message and stack trace | Timeline across terminals, the rule that was broken, screenshot and element tree; past runs can be re-judged with a corrected model |
+| Speed | Milliseconds; every commit, in CI | Seconds to minutes per scenario; nightly, and a re-run-on-save loop during development |
+| Needs | The source code and a test framework | The built apps, a logged-on desktop per test PC, the agent |
+
+Unlike scripted UI tests (Selenium / Playwright scripts), which check only what each script line asserts, StateScope watches all modelled terminals at once and judges the whole run deterministically against one model.
+
+**Using both — the aim**
+
+- **Each kind of bug at the cheapest level.** Logic is pinned down by fast unit tests at every commit. What only shows up when clients, server and timing interact is caught by StateScope, where mocks would give false confidence.
+- **No overlap.** Do not write StateScope scenarios for every calculation branch (slow), and do not try to unit-test cross-terminal timing with mocks (brittle).
+- **A loop between the two.** Unit tests run in CI on every commit; StateScope runs nightly on the integrated build. When StateScope finds a bug, its timeline, logs and probes show where it is (the server decided wrongly, or the screen was not updated); then add a unit test that reproduces the root cause, so the fix stays guarded by the fastest test.
+- **The model as a living specification.** "Needs review" items (states the model does not know) reveal gaps between the specification and the implementation; they become new model states, unit-test cases, or bug reports.
+- **Less manual multi-terminal testing.** Checks that used to need several people watching several screens run unattended, with evidence attached.
+
+In the bundled sample, for example, a server exception on a name containing `!` is easy to catch with a unit test (StateScope also catches it through the server's error log), while a late notification to the display, a 0.3-second error dialog, a race that issues the same number twice, or a display list that disagrees with the server is what StateScope is for: each planted bug of this kind makes the intended scenario fail (`sample/eval.ps1`). The unit-test side of this comparison is reasoning about what a unit test can see, not a measurement.
+
+## Install
+
+Download the package `StateScope-<version>-win-x64.zip` (built with [`deploy/build.ps1`](deploy/README.md)), unblock it (Properties → Unblock), unpack it, and run the sample:
+
+```powershell
+winget install Microsoft.DotNet.DesktopRuntime.10
+winget install Microsoft.DotNet.AspNetCore.10
+powershell -ExecutionPolicy Bypass -File tools\run-sample.ps1
+```
+
+Requirements: Windows 10 / 11 x64; the agent runs in a logged-on, unlocked desktop session (not as a service). Web terminals use installed Edge or Chrome, or Playwright's Firefox (`tools\install-firefox.cmd`). The executables are not signed (Windows SmartScreen may warn).
+
+## Build from source
+
+```powershell
+dotnet build StateScope.slnx          # .NET 10 SDK
+dotnet test StateScope.slnx
+dotnet run --project src/StateScope.Host -- token new sample/statescope/secrets/agent.token
+# in another terminal:
+src/StateScope.Agent/bin/Debug/net10.0-windows/StateScope.Agent.exe --token-file sample/statescope/secrets/agent.token --no-tray
+dotnet run --project src/StateScope.Host -- run sample/statescope
+# or the desktop app:
+src/StateScope.Desktop/bin/Debug/net10.0-windows/StateScope.Desktop.exe --defs sample/statescope
+# the distribution package:
+powershell -ExecutionPolicy Bypass -File deploy/build.ps1
+```
+
+## Documentation
+
+| For | Document |
+|---|---|
+| Users | **Manual** — installation, configuration, operation, troubleshooting: [English](docs/guide/en.html) · [日本語](docs/guide/ja.html) |
+| AI assistants | **Target analysis and setup guide** (English): [docs/ai/setup-guide.md](docs/ai/setup-guide.md); Claude Code skills in [.claude/skills/](.claude/skills/) |
+| Security | [SECURITY.md](SECURITY.md) |
+| Developers | Index of the design and development documents (mostly Japanese): [docs/README.md](docs/README.md); building the package: [deploy/README.md](deploy/README.md) |
+
+## Known limitations
+
+- Tested on the development PC (host, agent and sample on the same machine), plus a sample run from the package on one more PC. Web terminals were checked with installed Edge and Chrome and with Playwright's Firefox. Multiple PCs over a LAN, the tray mode and starting at logon are untested.
+- Communication between host and agent is LAN-only and **not encrypted** (shared-token auth + host-IP allow list). Do not expose the agent to untrusted networks. See [SECURITY.md](SECURITY.md).
+- WPF evidence screenshots show a blank client area while the display is off (start the agent with `--keep-awake` on test PCs; it keeps the display on without synthetic input, but an inactivity lock enforced by policy still applies); while a screen saver runs, UI Automation operations take about 2 seconds each and timing-sensitive checks can miss bugs (the agent warns before a run).
+- Element lookup right after a screen change can be slow on very large UIs (thousands of elements); measured only on small screens. UIA `all: true` searches again at every read — narrow it with `path`.
+- The desktop app was checked at 100% display scaling with one agent. Saving Setup rewrites `system.yaml` without its comments (the previous file is kept as `system.yaml.bak`).
+- Observing manual tests: actions outside the watched screens trigger constraints only if the model ties them to an internal event. Data-source terminals (`adapter: http`) read only unauthenticated GET endpoints and poll, so very short intermediate states can be missed.
+- Rejudging a past run can only use values that were recorded.
+- Automatic exploration only picks actions written in the model and finds a bug only if a seed happens to walk the right order; a replay can differ from the original run when timing matters.
+- Probes exist for C#, browser JavaScript, Node.js and Python; the Python probe was checked only against a simulated agent in its own test. Other languages must implement the pipe protocol themselves (described in the AI setup guide), and none has been tried.
+- AI triage through `claude -p` was checked only with `--dry-run` (the prompt, not the quality of the answers), and the MCP server has not been used from an actual Claude Code session yet.
+- The specification and development records are in Japanese; the manual is in English and Japanese, the AI setup guide in English.
+- Most of the code and documents were written with an AI coding assistant (Claude Code) under human direction and review.
+
+## Repository layout
+
+| Folder | Contents |
+|---|---|
+| `src/StateScope.Core` | OS-independent core: definition types (the schema), judge, records, protocol, state symbols |
+| `src/StateScope.Host` | Host: command line `statescope` and MCP server |
+| `src/StateScope.Desktop` | Desktop app (WPF) |
+| `src/StateScope.Agent` | Agent (Windows): UIA, web, log and HTTP adapters, probe endpoint |
+| `src/StateScope.Probe`, `probes/node/`, `probes/python/` | Probe parts (C#, Node.js, Python) |
+| `tests/` | Unit and CLI tests (xUnit) |
+| `sample/` | Sample system with planted bugs, its definitions and an evaluation script |
+| `selftest/` | Self-test: the previous version of StateScope tests this one (desktop app and agent) |
+| `deploy/` | Building and scanning the distribution package |
+| `docs/` | Manual, AI setup guide, specification and development records |
+| `prototype/`, `scripts/`, `assets/` | Throwaway spikes, helper scripts, icons |
+
+## License
+
+MIT — see [LICENSE](LICENSE). Third-party packages keep their own licenses: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+---
+
+## 日本語
+
+複数のクライアント端末で構成されるシステムのデバッグと回帰試験を、効率よく、決定的に行うためのツール群。
+
+- **仕組み**: 各端末のエージェントが、画面と状態を短いテキストの「**状態記号**」（画面 ID と、モデルが参照する要素の値だけ。差分で送る）にしてホストへ送る。ホストはシナリオに沿って各端末を動かし、人がレビューした「**あるべき状態モデル**」と照合して、ステップごとに判定する。
+- **決定的**: 実行時に AI を使わない。同じ記録と同じモデルなら、いつでも同じ結果になる。モデルを直したら、過去の実行を再判定できる。
+- **AI の使いどころ**: AI（Claude Code）は、対象の分析とモデル・シナリオの下書き、実行後の「要確認」の仕分けにだけ使う。
+- **単体テストの代わりではない**: 単体テストは、関数を 1 つずつ、相手を偽物（モック）に置き換えて試す。StateScope は、動いているシステムを利用者から見えるとおりに、端末をまたいで試す。届かない通知、遅れる表示、一瞬だけ出るエラーのダイアログ、競合、サーバーと食い違う画面を捕まえる（[詳しく](#単体テストとの違いと併用のねらい)）。
+- **併用の効果**:
+  - バグの種類ごとに、いちばん安い段階で捕まえられる。ロジックはコミットごとの速い単体テストで、結合とタイミングのバグは結合したビルドで夜間に StateScope で。
+  - StateScope の指摘で、バグの場所（サーバーの判断か、画面の更新か）が分かる。原因を再現する単体テストを足して、直した後も守れる。
+  - 「要確認」が、仕様と実装のすき間を見せる。
+  - 何人もで何台もの画面を見張っていた確認を、証拠付きで無人で流せる。
+
+> **状態: 1.31A — 公開前の試行版。** 同梱のサンプルシステム（WPF・WinForms・Web・サーバー）で端から端まで動き、OSS の Web アプリ 2 つで評価した。確かめたのは開発に使う PC と、配布物でサンプルを流したもう 1 台の PC だけで、多くの決定は仮案のまま、実案件での運用はまだ。形式や使い方は予告なく変わる。版の履歴は [docs/Version.md](docs/Version.md)。
+
+### できること
+
+- **端末**: WPF / WinForms のアプリ（UI Automation）、Web アプリ（Playwright。インストール済みの Edge / Chrome か Playwright の Firefox）、サーバーのログ（ファイルか標準出力）、読み取りの JSON API。
+- **モデル**（YAML、人がレビューする）: 画面ごとの状態、禁止状態（エラーのダイアログ、異常終了、エラーのログ、重複など）、内部の出来事（ログの行、プローブ）、端末間の制約（「A で受け付けた番号が 2 秒以内に B に出る」）と一致の規則（「画面の一覧はサーバーの一覧と常に一致する」）。
+- **判定**: ステップとシナリオごとに 合格 / 不合格 / 要確認 / 中断。未定義の状態は推測せず、記録して要確認にする。
+- **記録**: すべての状態記号と操作を `events.jsonl` に残し、モデルを直したら `rejudge` で再判定する。レポートに端末をまたいだ時系列の図、網羅の地図、証拠のスクリーンショットと要素ツリー。
+- **開発中の確認と探索**: `check`（今の画面で要素の指定と状態を確かめる）、`run --attach --watch`（自分で起動したアプリで、保存のたびに流し直す）、`observe`（手動試験の見張り）、モデルに書いた操作からの自動の探索（種で再現、手順の縮小、故障の注入）。
+- **プローブ**: 画面 ID や画面に出ない内部状態を申告する小さな部品（C#、ブラウザーの JS、Node.js、Python）。
+- **デスクトップ画面**（WPF、日本語・英語）: 設定、実行、端末の今、要確認の仕分け（CLI と同じ処理）。
+- **AI との連携**: 対象の分析と定義の下書きのための Claude Code のスキルと AI 向けの要領書、MCP サーバー（`statescope mcp`）、トークン上限付きの `claude -p` による実行後の仕分け。
+
+### 単体テストとの違いと、併用のねらい
+
+StateScope は単体テストの代わりでは**ない**。見るものが違い、併せて使うことを前提にしている。
+
+| | 単体テスト | StateScope |
+|---|---|---|
+| 試すもの | 関数・クラスを 1 つずつ切り離して。相手（画面、通信、ほかのクライアント）は偽物（モック）に置き換える | **動いているシステムを、利用者から見えるとおりに**: 複数のクライアントの実際の画面、サーバーのログ、データの API を同時に |
+| 見つけやすいバグ | 計算の誤り、分岐の誤り、コードの中で扱っていない入力 | 部品をつないで動かしたときにだけ出るもの: ほかの端末に届かない通知、遅れる表示、0.3 秒だけ出るエラーのダイアログ、競合で重なる番号、サーバーのデータと食い違う画面、特定の入力での異常終了、珍しい操作の順序でだけ出るバグ |
+| 期待する結果の書き方 | 開発者がコードの中のアサーションで | 人がレビューする YAML の**モデル**: 画面ごとの状態、禁止状態、端末をまたぐ約束（「B に 2 秒以内に出る」）。実際の画面と仕様から AI が下書きする |
+| いつ確かめるか | テストがアサートした時点 | 実行の間**ずっと**: モデルにあるすべての状態と、ステップの合間の禁止状態も |
+| 対象への変更 | ソースの横にテストのコード | 要らない（安定した要素の ID とプローブは任意） |
+| 失敗したとき | アサーションのメッセージとスタックトレース | 端末をまたいだ時系列の図、破られた約束、スクリーンショットと要素ツリー。モデルを直して過去の実行を再判定できる |
+| 速さ | ミリ秒。コミットごとに CI で | 1 シナリオ数秒〜数分。夜間に、開発中は保存のたびに流し直す |
+| 要るもの | ソースコードとテストの枠組み | ビルド済みのアプリ、試験 PC ごとにログオンしたデスクトップ、エージェント |
+
+UI の操作を台本にした試験（Selenium・Playwright のスクリプト）は、台本の各行がアサートしたことしか見ない。StateScope はモデルにある端末を同時に見張り、実行の全体を 1 つのモデルで決定的に判定する。
+
+**併用のねらい**
+
+- **バグの種類ごとに、いちばん安い段階で捕まえる。** ロジックは、コミットごとの速い単体テストで押さえる。クライアント・サーバー・タイミングが絡んで初めて出るものは StateScope で捕まえる（モックで試すと「通ったのに本番で壊れる」になりやすい）。
+- **重ねない。** 計算の分岐を一つずつ StateScope のシナリオにしない（遅い）。端末をまたぐタイミングをモックの単体テストで試そうとしない（壊れやすい）。
+- **2 つの間で回す。** 単体テストはコミットごとに CI で、StateScope は結合したビルドで夜間に流す。StateScope が見つけたバグは、時系列の図・ログ・プローブで「サーバーの判断が誤った」のか「画面が更新されなかった」のかの場所が分かる。原因を再現する単体テストを足せば、直した後は最も速い試験で守られる。
+- **モデルが、動く仕様書になる。** 「要確認」（モデルが知らない状態）は、仕様と実装のすき間を見せる。モデルの状態、単体テストのケース、バグの報告のどれかになる。
+- **複数の端末を人が見張る手動の試験を減らす。** 何人もで何台もの画面を見ていた確認を、証拠付きで無人で流せる。
+
+同梱のサンプルでいうと、名前に `!` を含むとサーバーが例外になるバグは単体テストで簡単に捕まえられる（StateScope もサーバーのエラーのログで捕まえる）。一方、表示への通知の遅れ、0.3 秒だけのエラーのダイアログ、同じ番号を 2 回出す競合、サーバーと食い違う表示の一覧は StateScope の出番で、これらの仕込んだバグはどれも狙ったシナリオを不合格にする（`sample/eval.ps1`）。比べた表の単体テストの側は、単体テストから何が見えるかの考察で、計測したものではない。
+
+### 導入
+
+配布物 `StateScope-<版>-win-x64.zip`（[`deploy/build.ps1`](deploy/README.md) で作る）を、プロパティで「許可する」にしてから展開し、上の 3 行（ランタイムの導入とサンプルの実行）を流す。Windows 10 / 11 x64。エージェントはログオンしてロックしていないデスクトップで動かす（サービスにはできない）。Web の端末はインストール済みの Edge か Chrome、または Playwright の Firefox（`tools\install-firefox.cmd`）。実行ファイルは署名していない（SmartScreen の警告が出ることがある）。
+
+### ソースからビルドする
+
+上の「Build from source」のとおり（.NET 10 SDK）。
+
+### 文書
+
+| 読む人 | 文書 |
+|---|---|
+| 利用者 | **マニュアル**（導入・設定・操作・困ったとき）: [日本語](docs/guide/ja.html) · [English](docs/guide/en.html) |
+| AI | **デバッグ対象の分析・セットアップ要領書**（英語）: [docs/ai/setup-guide.md](docs/ai/setup-guide.md)。Claude Code のスキルは [.claude/skills/](.claude/skills/) |
+| 安全 | [SECURITY.md](SECURITY.md) |
+| 開発者 | 設計・開発の文書の索引（主に日本語）: [docs/README.md](docs/README.md)。配布物の作り方: [deploy/README.md](deploy/README.md) |
+
+### 既知の制限
+
+- 確かめたのは、開発に使う PC（ホスト・エージェント・サンプルを同じ PC）と、配布物でサンプルを流したもう 1 台の PC だけ。Web の端末は、インストール済みの Edge・Chrome と Playwright の Firefox で確かめた。LAN の複数の PC、トレイ常駐、ログオン時の起動は未確認。
+- ホストとエージェントの通信は LAN 内専用で、**暗号化しない**（共有トークンの認証と、ホストの IP の許可）。信頼できないネットワークにエージェントを出さない（[SECURITY.md](SECURITY.md)）。
+- ディスプレイの電源が切れている間は、WPF の証拠のスクリーンショットの中身が白くなる。試験 PC ではエージェントを `--keep-awake` で起動する（疑似の入力は使わないので、ポリシーで決まった無操作のロックは止まらない）。スクリーンセーバーの間は UIA の操作が 1 回 2 秒ほどかかり、時間に敏感な検出が弱くなる（実行の前に警告が出る）。
+- 非常に大きな画面（数千の要素）では、画面が変わった直後の要素の探し直しが遅いことがある（小さな画面でだけ測った）。UIA の `all: true` は読むたびに探し直すので、`path` で範囲を絞る。
+- デスクトップ画面は、表示倍率 100%・エージェント 1 台でだけ確かめた。設定の保存は `system.yaml` を書き直すので、コメントが残らない（元のファイルは `system.yaml.bak` に残す）。
+- 手動試験の見張り: 見張っている画面の外の操作は、モデルが内部の出来事に結び付けたときだけ制約のきっかけになる。データ源の端末（`adapter: http`）は認証の無い GET だけを周期的に読むので、ごく短い途中の状態は読み落とす。
+- 過去の実行の再判定に使えるのは、記録にある値だけ。
+- 自動の探索は、モデルに書いた操作だけを選び、種がたまたま正しい順序を通ったときだけバグを見つける。タイミングに依るバグは、再現の手順で再現しないことがある。
+- プローブは C#・ブラウザーの JavaScript・Node.js・Python。Python のプローブは、自身のテストで模擬のエージェントに対してだけ確かめた。ほかの言語はパイプの形（AI 向けの要領書に記載）に沿って自作する必要があり、まだ誰も試していない。
+- `claude -p` による AI の仕分けは `--dry-run`（プロンプトの確認）だけで、答えの質は確かめていない。MCP サーバーは、実際の Claude Code からはまだ使っていない。
+- 仕様書と開発の記録は日本語。マニュアルは日本語と英語、AI 向けの要領書は英語。
+- コードと文書の多くは、人の指示とレビューのもとで AI のコーディング支援（Claude Code）が書いた。
+
+### フォルダ
+
+上の「Repository layout」の表のとおり。
+
+### ライセンス
+
+MIT（[LICENSE](LICENSE)）。依存パッケージはそれぞれのライセンスに従う（[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)）。

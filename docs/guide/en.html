@@ -1,0 +1,911 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StateScope Installation, Configuration and Operation Manual</title>
+<link rel="stylesheet" href="manual.css">
+</head>
+<body>
+<div class="layout">
+<nav>
+  <div class="brand">StateScope Manual</div>
+  <div class="lang"><a href="ja.html">日本語</a> · English</div>
+  <ol>
+    <li><a href="#intro">Introduction</a></li>
+    <li><a href="#arch">Architecture</a></li>
+    <li><a href="#install">Installation</a>
+      <ol><li><a href="#req">Requirements</a></li><li><a href="#unpack">Unpacking the package</a></li><li><a href="#source">Building from source</a></li></ol></li>
+    <li><a href="#first">First run with the sample</a></li>
+    <li><a href="#setup">Operational setup</a>
+      <ol><li><a href="#overview">The big picture</a></li><li><a href="#sample-walk">In the sample</a></li><li><a href="#token">Shared token</a></li><li><a href="#agent">Agent</a></li><li><a href="#pc">Test PC settings</a></li><li><a href="#lan">Several PCs (LAN)</a></li><li><a href="#defsdir">Definition folder</a></li></ol></li>
+    <li><a href="#defs">Writing definitions</a></li>
+    <li><a href="#run">Running and reading results</a></li>
+    <li><a href="#bug">Finding bugs</a></li>
+    <li><a href="#more">Other commands</a></li>
+    <li><a href="#desktop">Desktop app</a></li>
+    <li><a href="#ai">AI (Claude Code) integration</a>
+      <ol><li><a href="#ai-example">Example with AI</a></li></ol></li>
+    <li><a href="#own">Using it on your system</a></li>
+    <li><a href="#nightly">Unattended nightly runs</a></li>
+    <li><a href="#trouble">Troubleshooting</a></li>
+    <li><a href="#limits">Known limitations and security</a></li>
+  </ol>
+</nav>
+<main>
+
+<h1>StateScope Installation, Configuration and Operation Manual</h1>
+<p class="lead">From installing the package to configuring test PCs, writing definitions, running and reading results, the desktop app, AI integration and unattended nightly runs — shown with real screens and output of the bundled sample “reception and calling system”.</p>
+<div class="warn">StateScope is a pre-release. It has been tested on <strong>a single PC</strong> only (host, agent and target system on the same machine). Web terminals were checked with Edge, Chrome and Playwright's Firefox. Screenshots and output were taken from the sample system (all data is fictitious); version labels in them show the version at the time. The sample apps' UI is in Japanese.</div>
+
+<!-- ===================================================== -->
+<h2 id="intro">1. Introduction</h2>
+<p>StateScope makes debugging and regression-testing systems in which several terminals (Windows apps, web pages, servers) work together cheaper and deterministic.</p>
+<ul>
+  <li>An <strong>agent</strong> on each test PC turns the screens and app state into short text <strong>state symbols</strong> (the screen ID plus only the element values the model references, sent as diffs).</li>
+  <li>The <strong>host</strong> (the <code>statescope</code> command or the desktop app) drives scenarios across terminals and judges every step against a human-reviewed <strong>expected-state model</strong> (YAML).</li>
+  <li>No AI is used to judge. The same record and the same model always give the same verdict, and past runs can be <strong>re-judged</strong> after the model changes.</li>
+  <li>AI (Claude Code) is used only to analyse the target and draft definitions, and to triage “needs review” items after a run.</li>
+</ul>
+<table>
+  <tr><th>Verdict</th><th>Meaning</th></tr>
+  <tr><td><span class="tag ok">pass</span></td><td>Each expected state was reached in time; no forbidden state, no constraint violation</td></tr>
+  <tr><td><span class="tag ng">fail</span></td><td>A forbidden state (error dialog, crash, error log line…), a cross-terminal constraint violation, or a reach timeout</td></tr>
+  <tr><td>needs review</td><td>A state that is not in the model (undefined state) was seen. A person decides whether it is a bug or a gap in the model</td></tr>
+  <tr><td>aborted</td><td>The scenario could not go on (for example, an element to operate was not found)</td></tr>
+</table>
+
+<!-- ===================================================== -->
+<h2 id="arch">2. Architecture</h2>
+<p>StateScope consists of the <strong>host</strong> (judging and recording: command line, desktop app, MCP server) and an <strong>agent</strong> on each test PC (reading and operating screens). The host connects to the agents over WebSocket.</p>
+<svg class="diagram" viewBox="0 0 900 430" role="img" aria-label="StateScope architecture">
+  <rect class="hl" x="20" y="40" width="250" height="250" rx="10"/>
+  <text class="h" x="36" y="66">Host (Windows PC)</text>
+  <rect class="box" x="36" y="80" width="218" height="58" rx="6"/>
+  <text class="t" x="48" y="102">statescope / desktop app</text>
+  <text class="s" x="48" y="122">run scenarios, judge, record, report</text>
+  <rect class="box" x="36" y="148" width="218" height="58" rx="6"/>
+  <text class="t" x="48" y="170">definition folder (YAML, in Git)</text>
+  <text class="s" x="48" y="190">system / screens / model / scenarios</text>
+  <rect class="box" x="36" y="216" width="218" height="58" rx="6"/>
+  <text class="t" x="48" y="238">runs/&lt;run id&gt;/</text>
+  <text class="s" x="48" y="258">events.jsonl, verdicts, report.html</text>
+  <rect class="box" x="20" y="320" width="250" height="80" rx="10"/>
+  <text class="t" x="36" y="346">Claude Code (optional)</text>
+  <text class="s" x="36" y="366">reads states and results via MCP</text>
+  <text class="s" x="36" y="384">analysis, drafts, triage</text>
+  <path class="ln" d="M145 320 V290"/>
+  <rect class="hl" x="380" y="40" width="250" height="250" rx="10"/>
+  <text class="h" x="396" y="66">Test PC (Windows, logged on)</text>
+  <rect class="box" x="396" y="80" width="218" height="194" rx="6"/>
+  <text class="t" x="408" y="102">StateScope.Agent</text>
+  <text class="s" x="408" y="124">UIA adapter (WPF / WinForms)</text>
+  <text class="s" x="408" y="144">web adapter (Playwright)</text>
+  <text class="s" x="408" y="164">log and data-source (http) adapters</text>
+  <text class="s" x="408" y="184">probe endpoint (named pipe)</text>
+  <text class="s" x="408" y="204">starts and stops target apps</text>
+  <text class="s" x="408" y="224">dialog watch (25 ms)</text>
+  <text class="s" x="408" y="244">default: listens on 127.0.0.1:7700</text>
+  <path class="ac" d="M270 150 H380"/>
+  <text class="lt" x="282" y="140">WebSocket</text>
+  <text class="lt" x="282" y="170">token auth</text>
+  <rect class="box" x="700" y="40" width="180" height="58" rx="6"/>
+  <text class="t" x="712" y="64">Reception (WPF)</text>
+  <text class="s" x="712" y="84">reception</text>
+  <rect class="box" x="700" y="110" width="180" height="58" rx="6"/>
+  <text class="t" x="712" y="134">Display (WinForms)</text>
+  <text class="s" x="712" y="154">display + probe</text>
+  <rect class="box" x="700" y="180" width="180" height="58" rx="6"/>
+  <text class="t" x="712" y="204">Admin page (Edge)</text>
+  <text class="s" x="712" y="224">admin (headless)</text>
+  <rect class="box" x="700" y="250" width="180" height="58" rx="6"/>
+  <text class="t" x="712" y="274">Server</text>
+  <text class="s" x="712" y="294">server (log), db (API)</text>
+  <path class="ln" d="M630 100 H660 V69 H700 M660 100 V139 H700 M660 139 V209 H700 M660 209 V279 H700"/>
+  <text class="lt" x="420" y="320">The sample puts host, agent and target system on one PC</text>
+  <text class="s" x="420" y="340">In real use: one agent per test PC, connected over a LAN (untested)</text>
+</svg>
+<table>
+  <tr><th>Component</th><th>In the package</th><th>Runs on</th><th>Notes</th></tr>
+  <tr><td>Host <code>statescope.exe</code></td><td><code>bin\host\</code></td><td>the PC that directs the tests (one)</td><td>Holds the definition folder and the run records (<code>runs\</code>). <code>statescope help</code> lists the commands</td></tr>
+  <tr><td>Desktop app <code>StateScope.Desktop.exe</code></td><td><code>bin\desktop\</code></td><td>same PC as the host</td><td>Calls the same code as the command line (<a href="#desktop">chapter 10</a>)</td></tr>
+  <tr><td>Agent <code>StateScope.Agent.exe</code></td><td><code>bin\agent\</code></td><td>every test PC</td><td><strong>Runs in a logged-on, unlocked desktop session</strong> (a UI Automation requirement; it cannot be a Windows service)</td></tr>
+  <tr><td>Probes (optional)</td><td><code>probes\</code></td><td>built into the target app</td><td>Report screen IDs and internal state that is not on screen. Do nothing when no agent is there</td></tr>
+  <tr><td>Claude Code (optional)</td><td><code>ai\statescope-setup\</code> (skill)</td><td>same PC as the host</td><td>Never used for judging (<a href="#ai">chapter 11</a>)</td></tr>
+</table>
+
+<!-- ===================================================== -->
+<h2 id="install">3. Installation</h2>
+<h3 id="req">3.1 Requirements</h3>
+<table>
+  <tr><th>What</th><th>Needed on</th><th>How</th></tr>
+  <tr><td>Windows 10 / 11 (x64)</td><td>all PCs</td><td>—</td></tr>
+  <tr><td>.NET 10 Desktop Runtime (x64)</td><td>all PCs</td><td><code>winget install Microsoft.DotNet.DesktopRuntime.10</code> or <a href="https://dotnet.microsoft.com/download/dotnet/10.0">dotnet.microsoft.com</a></td></tr>
+  <tr><td>ASP.NET Core Runtime 10 (x64)</td><td>agent PCs (the sample server uses it too)</td><td><code>winget install Microsoft.DotNet.AspNetCore.10</code></td></tr>
+  <tr><td>Microsoft Edge or Google Chrome</td><td>PCs that run web terminals</td><td>The installed browser is used (no Playwright browser download)</td></tr>
+  <tr><td>Playwright's Firefox (optional)</td><td>PCs with <code>browser: firefox</code> terminals</td><td><code>tools\install-firefox.cmd</code> in the package (downloads about 100 MB into <code>%LOCALAPPDATA%\ms-playwright</code>)</td></tr>
+  <tr><td>Claude Code (optional)</td><td>host PC</td><td>For AI analysis, drafts and triage (<a href="#ai">chapter 11</a>)</td></tr>
+</table>
+<p>Check the runtimes with <code>dotnet --list-runtimes</code>: <code>Microsoft.WindowsDesktop.App 10.*</code> and <code>Microsoft.AspNetCore.App 10.*</code> should be listed.</p>
+
+<h3 id="unpack">3.2 Unpacking the package</h3>
+<ol class="steps">
+  <li>Compare the ZIP (<code>StateScope-&lt;version&gt;-win-x64.zip</code>) with the published <code>.sha256</code> value: <code>Get-FileHash -Algorithm SHA256 StateScope-&lt;version&gt;-win-x64.zip</code></li>
+  <li><strong>Before unpacking</strong>, right-click the ZIP → Properties → check <strong>Unblock</strong> → OK. The executables are not signed; without this every unpacked file carries the “downloaded from the internet” mark and Windows SmartScreen warns at each start.</li>
+  <li>Unpack anywhere (examples below use <code>C:\StateScope</code>). No administrator rights are needed. Unpack the same package on every agent PC as well (a PC that only runs the agent can simply hold the whole package).</li>
+  <li>(Optional) Add <code>C:\StateScope\bin\host</code> to <code>PATH</code> to type <code>statescope</code> anywhere. Below, <code>statescope</code> means <code>C:\StateScope\bin\host\statescope.exe</code>.</li>
+</ol>
+<table>
+  <tr><th>Folder</th><th>Contents</th></tr>
+  <tr><td><code>bin\host\</code>, <code>bin\agent\</code>, <code>bin\desktop\</code></td><td>Host, agent, desktop app (separate folders; do not merge them)</td></tr>
+  <tr><td><code>probes\</code></td><td><code>csharp\StateScope.Probe.dll</code> (netstandard2.0), <code>node\statescope-probe.js</code>, <code>python\statescope_probe.py</code></td></tr>
+  <tr><td><code>sample\</code></td><td>Sample system executables (<code>apps\</code>) and its definition folder (<code>statescope\</code>)</td></tr>
+  <tr><td><code>docs\</code></td><td>This manual (<code>guide\</code>) and the AI setup guide (<code>ai\setup-guide.md</code>)</td></tr>
+  <tr><td><code>ai\statescope-setup\</code></td><td>Claude Code skill</td></tr>
+  <tr><td><code>tools\</code></td><td><code>run-sample.ps1</code> (try the sample), <code>install-firefox.cmd</code></td></tr>
+  <tr><td>root</td><td><code>README.md</code>, <code>LICENSE</code>, <code>THIRD-PARTY-NOTICES.md</code>, <code>licenses\</code>, <code>SECURITY.md</code>, <code>BUILD-INFO.txt</code> (version)</td></tr>
+</table>
+<p>To uninstall, delete the folder. The only other places used are <code>%LOCALAPPDATA%\StateScope\</code> (the agent's default log and token, the desktop app's settings <code>desktop.json</code>) and, if you installed Firefox, <code>%LOCALAPPDATA%\ms-playwright\</code>.</p>
+
+<h3 id="source">3.3 Building from source (developers)</h3>
+<p>Install the .NET 10 SDK. In the repository folder (<code>&lt;repo&gt;</code>):</p>
+<pre><code><span class="p">PS&gt;</span> dotnet build StateScope.slnx
+<span class="p">PS&gt;</span> dotnet test StateScope.slnx
+<span class="p">PS&gt;</span> powershell -ExecutionPolicy Bypass -File deploy/build.ps1     <span class="c"># builds the package into deploy/out/ (and scans it if Python 3 is installed)</span></code></pre>
+<p>When using the source tree directly, read <code>statescope</code> as <code>dotnet run --project src/StateScope.Host --</code> (or <code>src/StateScope.Host/bin/Debug/net10.0/statescope.exe</code>) and the agent as <code>src/StateScope.Agent/bin/Debug/net10.0-windows/StateScope.Agent.exe</code>. The sample definitions are in <code>sample/statescope/</code>. Builds fail while the agent or a running <code>statescope</code> holds the files: stop them first.</p>
+
+<!-- ===================================================== -->
+<h2 id="first">4. First run with the sample</h2>
+<p>The bundled sample is a fictitious counter's “reception and calling system”: the reception terminal issues numbers, the waiting-room display shows them, and staff call them from an admin web page. Three kinds of clients (WPF / WinForms / web) work with a server.</p>
+<table>
+  <tr><th>Terminal (logical name)</th><th>Kind</th><th>Role</th><th>How StateScope reads it</th></tr>
+  <tr><td>Reception <code>reception</code></td><td>WPF app</td><td>Enter a name, register, get a number (A0001 …)</td><td>UI Automation (UIA) + C# probe</td></tr>
+  <tr><td>Display <code>display</code></td><td>WinForms app</td><td>Shows waiting and called numbers; notified by the server over SignalR</td><td>UIA + probe reporting the screen ID and connection state</td></tr>
+  <tr><td>Admin <code>admin</code></td><td>web page</td><td>Waiting list, call next, cancel a number</td><td>Playwright (Edge, headless)</td></tr>
+  <tr><td>Server <code>server</code> / <code>db</code></td><td>ASP.NET Core + SQLite</td><td>Issues numbers and notifies; writes a JSON log file</td><td>Log forwarding / data source reading the list API</td></tr>
+</table>
+<div class="shots">
+  <figure><img src="img/reception-home.png" width="300" alt="Reception: home"><figcaption>Reception: home</figcaption></figure>
+  <figure><img src="img/reception-edit.png" width="300" alt="Reception: input"><figcaption>Reception: input</figcaption></figure>
+  <figure><img src="img/reception-done.png" width="300" alt="Reception: done"><figcaption>Reception: done (number A0001)</figcaption></figure>
+</div>
+<div class="shots">
+  <figure><img src="img/display-waiting.png" width="240" alt="Display: waiting"><figcaption>Display: waiting numbers</figcaption></figure>
+  <figure><img src="img/display-calling.png" width="240" alt="Display: calling"><figcaption>Display: now calling</figcaption></figure>
+  <figure><img src="img/admin-waiting.png" width="420" alt="Admin page"><figcaption>Admin: waiting list</figcaption></figure>
+</div>
+
+<h3>4.1 All at once (script)</h3>
+<pre><code><span class="p">PS C:\StateScope&gt;</span> powershell -ExecutionPolicy Bypass -File tools\run-sample.ps1
+agent started (pid 15920, log C:\StateScope\sample\statescope\runs\agent.log)
+planted bugs: none (all scenarios should pass)
+run 20261206-082717: 7 scenario(s) -&gt; C:\StateScope\sample\statescope\runs\20261206-082717
+  call-twice ... <span class="ok">pass</span> (7.8s)
+  call ... <span class="ok">pass</span> (6.6s)
+  cancel ... <span class="ok">pass</span> (6.6s)
+  concurrent-register ... <span class="ok">pass</span> (7.6s)
+  name-hash ... <span class="ok">pass</span> (4.6s)
+  name-symbol ... <span class="ok">pass</span> (4.5s)
+  register ... <span class="ok">pass</span> (6.4s)
+coverage: states 13/15, transitions 14, constraints triggered 9/9; not visited: admin.NothingToCall, display.Connecting
+result: <span class="ok">pass</span>  (report: C:\StateScope\sample\statescope\runs\20261206-082717\report.html)
+agent stopped</code></pre>
+<p>The script creates the shared token (first time only), starts the agent, runs all scenarios and stops the agent. The reception and display windows open at the top-left of the screen without taking focus — do not close them. <code>-Scenario register</code> runs some scenarios only, <code>-Bugs flash-dialog</code> turns a planted bug on (<a href="#bug">chapter 8</a>); the script then prints <code>planted bugs ON: flash-dialog</code> first. If it does not, the bug is not on (a mistyped argument; unknown arguments and bug names stop the script with an error). Open <code>report.html</code> in a browser to see the result (<a href="#run">chapter 7</a>).</p>
+
+<h3>4.2 Step by step</h3>
+<p>The same steps as everyday use. Open two PowerShell windows.</p>
+<pre><code><span class="c"># 1) create the shared token (once)</span>
+<span class="p">PS C:\StateScope&gt;</span> bin\host\statescope.exe token new sample\statescope\secrets\agent.token
+<span class="c"># 2) start the agent and leave it running</span>
+<span class="p">PS C:\StateScope&gt;</span> bin\agent\StateScope.Agent.exe --token-file sample\statescope\secrets\agent.token --no-tray --log sample\statescope\runs\agent.log
+<span class="c"># 3) validate the definitions and run</span>
+<span class="p">PS C:\StateScope&gt;</span> bin\host\statescope.exe validate sample\statescope
+<span class="ok">ok: 6 terminals, 5 modeled, 9 constraints, 8 scenarios (model …)</span>
+<span class="p">PS C:\StateScope&gt;</span> bin\host\statescope.exe run sample\statescope
+<span class="c"># or from the desktop app</span>
+<span class="p">PS C:\StateScope&gt;</span> bin\desktop\StateScope.Desktop.exe --defs sample\statescope</code></pre>
+<div class="note">The agent has no window (WinExe), so PowerShell returns to the prompt at once. Check that it runs by looking for <code>listening</code> in its log (<code>sample\statescope\runs\agent.log</code> above; without <code>--log</code>: <code>%LOCALAPPDATA%\StateScope\agent.log</code>). Stop it with <code>Stop-Process -Name StateScope.Agent</code>.</div>
+<p>Example agent log (it never writes screen values). When the host connects, the agent starts the target apps:</p>
+<pre><code>INF StateScope Agent 1.26A starting: name=pc1 listen=127.0.0.1:7700 allow=127.0.0.1
+INF listening (probe pipe statescope-probe)
+INF host connected from 127.0.0.1 (host version 1.26A)
+INF started Sample.Server.exe pid=15920
+INF started Sample.Display.exe pid=21916
+INF started Sample.Reception.exe pid=18824</code></pre>
+
+<!-- ===================================================== -->
+<h2 id="setup">5. Operational setup</h2>
+<h3 id="overview">5.1 The big picture</h3>
+<p>Almost every setting StateScope needs lives in the <strong>definition folder on the host PC</strong>. A test PC only needs the agent's command-line options and a copy of the same token file. Probes are optional and go into the target app's code.</p>
+<svg class="diagram" viewBox="0 0 920 390" role="img" aria-label="The big picture of the settings">
+  <rect class="hl" x="20" y="30" width="420" height="340" rx="10"/>
+  <text class="h" x="36" y="54">Host PC</text>
+  <rect class="box" x="36" y="66" width="262" height="292" rx="6"/>
+  <text class="t" x="48" y="86" font-weight="700">① Definition folder (sample\statescope\)</text>
+  <text class="t" x="48" y="112">② system.yaml</text>
+  <text class="s" x="66" y="128">agents, terminals, how to launch them</text>
+  <text class="t" x="48" y="150">③ screens\&lt;terminal&gt;.yaml</text>
+  <text class="s" x="66" y="166">how to tell screens apart, elements</text>
+  <text class="t" x="48" y="188">④ model\*.yaml, constraints.yaml</text>
+  <text class="s" x="66" y="204">expected / forbidden states, rules</text>
+  <text class="t" x="48" y="226">⑤ scenarios\*.yaml</text>
+  <text class="s" x="66" y="242">steps, and the state each step waits for</text>
+  <text class="t" x="48" y="264">⑥ secrets\agent.token</text>
+  <text class="s" x="66" y="280">token (shared secret; not in Git)</text>
+  <text class="t" x="48" y="302">⑨ runs\&lt;run id&gt;\</text>
+  <text class="s" x="66" y="318">records and reports (created by runs)</text>
+  <text class="s" x="48" y="344">keep it in the target's repository, in Git</text>
+  <rect class="box" x="312" y="66" width="114" height="112" rx="6"/>
+  <text class="t" x="322" y="90">statescope</text>
+  <text class="t" x="322" y="110">desktop app</text>
+  <text class="s" x="322" y="134">reads ①,</text>
+  <text class="s" x="322" y="152">runs and judges</text>
+  <path class="ln" d="M298 122 H312"/>
+  <path class="ac" d="M426 122 H536"/>
+  <text class="lt" x="446" y="110">WebSocket</text>
+  <text class="lt" x="446" y="142">⑥ token</text>
+  <rect class="hl" x="520" y="30" width="380" height="340" rx="10"/>
+  <text class="h" x="536" y="54">Test PC (logged on; may be the host)</text>
+  <rect class="box" x="536" y="66" width="348" height="96" rx="6"/>
+  <text class="t" x="548" y="90">StateScope.Agent.exe</text>
+  <text class="s" x="548" y="112">⑦ options: --token-file (same content as ⑥)</text>
+  <text class="s" x="548" y="130">  --listen / --allow (hosts allowed to connect)</text>
+  <text class="s" x="548" y="148">launches the target apps as ② says</text>
+  <path class="ln" d="M710 162 V196"/>
+  <text class="lt" x="718" y="184">launch, read, operate</text>
+  <rect class="box" x="536" y="196" width="348" height="162" rx="6"/>
+  <text class="t" x="548" y="220">Target apps (reception, display, web, server)</text>
+  <text class="s" x="548" y="242">screen elements ← read via ③ (AutomationId / data-testid)</text>
+  <text class="s" x="548" y="260">log files ← read via log: in ②</text>
+  <rect class="box dash" x="552" y="276" width="316" height="66" rx="6"/>
+  <text class="t" x="564" y="298">⑧ Probe (optional, built into the code)</text>
+  <text class="s" x="564" y="318">StateProbe.Event("ticket.issued", …)</text>
+  <text class="s" x="564" y="334">→ to the agent over a named pipe</text>
+</svg>
+<table>
+  <tr><th>#</th><th>Name</th><th>What it is (one-line example)</th><th>Format and how to make it → where it lives / where you set it</th></tr>
+  <tr><td>①</td><td>Definition folder</td><td>Everything about the tests of one target system<div class="ex">e.g.: <code>statescope run C:\work\myapp\statescope</code></div></td><td>A folder. Copy <code>sample\statescope\</code> and edit it, or let the AI draft it (<a href="#ai">chapter 11</a>)<br>→ Host PC. A command-line argument; in the desktop app, Setup → Definition folder</td></tr>
+  <tr><td>②</td><td><code>system.yaml</code></td><td>Which PC's agent launches which app, how, and how it is read<div class="ex">e.g.: <code>reception: { agent: local, adapter: uia, launch: { path: ../apps/Reception/Sample.Reception.exe } }</code></div></td><td>YAML. A text editor, or the desktop app's Setup page<br>→ Top of the definition folder (exactly one)</td></tr>
+  <tr><td>③</td><td><code>screens\&lt;terminal&gt;.yaml</code></td><td>Which screen is shown (title, URL, elements present) and how to find the elements read<div class="ex">e.g.: <code>- { id: Done, title: "^受付 - 完了$" }</code></div></td><td>YAML, one per terminal. A text editor<br>→ <code>screens\</code></td></tr>
+  <tr><td>④</td><td><code>model\&lt;terminal&gt;.yaml</code>, <code>model\constraints.yaml</code></td><td>Expected states, states that fail the run, and rules across terminals (time, data)<div class="ex">e.g.: <code>Sent: { screen: Done, expect: { lblNumber.value: { pattern: "^A[0-9]{4}$" } } }</code></div></td><td>YAML. The files a person reviews most carefully<br>→ <code>model\</code></td></tr>
+  <tr><td>⑤</td><td><code>scenarios\*.yaml</code></td><td>The steps, and the state each step waits for<div class="ex">e.g.: <code>- { on: reception, do: { click: btnSubmit }, reach: { state: Sent, within: 5s } }</code></div></td><td>YAML, one scenario per file<br>→ <code>scenarios\</code>; listed on the desktop app's Run page</td></tr>
+  <tr><td>⑥</td><td>Token</td><td>The shared secret between host and agents; both keep a file with the same content<div class="ex">e.g.: <code>tokenFile: secrets/agent.token</code></div></td><td>A file with one random line. <code>statescope token new</code>, or Setup → Create token<br>→ Host: <code>tokenFile</code> in <code>system.yaml</code> (default <code>secrets\agent.token</code>). Agent: <code>--token-file</code></td></tr>
+  <tr><td>⑦</td><td>Agent options</td><td>Where the agent listens and which hosts may connect<div class="ex">e.g.: <code>StateScope.Agent.exe --token-file C:\StateScope\secrets\agent.token</code></div></td><td>Command-line arguments (<a href="#agent">5.4</a>)<br>→ Test PC: a shortcut or a script</td></tr>
+  <tr><td>⑧</td><td>Probe (optional)</td><td>A small part inside the target app that reports the screen ID, values not on screen and events<div class="ex">e.g.: <code>StateProbe.Event("ticket.issued", ("number", n));</code></div></td><td>A library (C# DLL, browser JS, Node.js) built into the target's source (<a href="#own">chapter 12</a>)<br>→ The target's code; the reported keys are used in ④</td></tr>
+  <tr><td>⑨</td><td><code>runs\</code></td><td>Records and reports<div class="ex">e.g.: <code>runs\20261206-082717\report.html</code></div></td><td>Created by every run<br>→ Under the definition folder. <strong>Never in Git</strong> (contains screen values)</td></tr>
+</table>
+<h4>Files are linked by names</h4>
+<p>Files refer to each other by <strong>writing the same name</strong>. If you rename something, fix every place that uses it (<code>statescope validate</code> finds mismatches).</p>
+<table>
+  <tr><th>Name (sample example)</th><th>Defined in</th><th>Used in</th></tr>
+  <tr><td>Agent <code>local</code></td><td>② key under <code>agents:</code></td><td>② each terminal's <code>agent:</code></td></tr>
+  <tr><td>Terminal <code>reception</code></td><td>② key under <code>terminals:</code></td><td>③ <code>terminal:</code>; ④ under <code>terminals:</code> and <code>terminal:</code> in constraints; ⑤ <code>on:</code>; value references like <code>reception.lblNumber.value</code></td></tr>
+  <tr><td>Element <code>lblNumber</code></td><td>The target app's AutomationId (or ③ <code>elements:</code> to read it under another name)</td><td>④ <code>expect</code> (<code>lblNumber.value</code>); ⑤ <code>click:</code> / <code>type:</code> / <code>capture:</code></td></tr>
+  <tr><td>Screen ID <code>Done</code></td><td>③ <code>id</code> under <code>screens:</code> (or a probe's <code>Screen("…")</code>)</td><td>④ a state's <code>screen:</code></td></tr>
+  <tr><td>State <code>Sent</code></td><td>④ key under <code>states:</code></td><td>⑤ <code>reach: { state: Sent }</code>; ④ <code>enters</code> / <code>reaches</code> in constraints</td></tr>
+  <tr><td>Event <code>issued</code></td><td>④ <code>events:</code> (names a probe event such as <code>ticket.issued</code> or a log line)</td><td>④ <code>when: { event: … }</code> in constraints</td></tr>
+  <tr><td>Command <code>reset-db</code></td><td>② <code>commands:</code></td><td>⑤ <code>setup: { reset: [reset-db] }</code></td></tr>
+  <tr><td>Secret <code>admin-pass</code></td><td>The file <code>secrets\admin-pass</code> (not in Git)</td><td>⑤ <code>${secret:admin-pass}</code></td></tr>
+</table>
+<h4>Order of work</h4>
+<ol class="steps">
+  <li>Create the definition folder (copy the sample or let the AI draft it). Put <code>runs/</code> and <code>secrets/</code> into its <code>.gitignore</code> (<a href="#defsdir">5.7</a>).</li>
+  <li>Create the token (<a href="#token">5.3</a>) → start the agent on the test PC (<a href="#agent">5.4</a>).</li>
+  <li>Write the terminals into ② <code>system.yaml</code> → write ③ <code>screens</code> and check with <code>statescope check --launch</code> that the elements are found.</li>
+  <li>Write ④ <code>model</code> and ⑤ <code>scenarios</code> → <code>statescope validate</code> → <code>statescope run</code>.</li>
+</ol>
+<p>Syntax details: <a href="#defs">chapter 6</a>. Section 5.2 shows all of this in the sample's real files.</p>
+
+<h3 id="sample-walk">5.2 In the sample: where one check is written</h3>
+<p>Read the sample's definition folder (the package's <code>sample\statescope\</code>) along one check: “<strong>a number issued at reception appears on the display within 2 seconds</strong>”. The excerpts below come from the real files (some lines left out). Names in <span class="klegend">yellow</span> are the names that link the files.</p>
+<pre><code>sample\
+├─ apps\Reception\Sample.Reception.exe   <span class="c"># target app (reception, WPF); also Display (WinForms), Server</span>
+└─ statescope\                           <span class="c"># ① definition folder</span>
+   ├─ system.yaml                        <span class="c"># ② six terminals (server, db, reception, reception2, display, admin)</span>
+   ├─ screens\reception.yaml, display.yaml, admin.yaml        <span class="c"># ③</span>
+   ├─ model\reception.yaml, display.yaml, admin.yaml, server.yaml, constraints.yaml   <span class="c"># ④</span>
+   ├─ scenarios\register.yaml and 8 more <span class="c"># ⑤</span>
+   ├─ secrets\agent.token                <span class="c"># ⑥ created by run-sample.ps1 on the first run</span>
+   └─ runs\                              <span class="c"># ⑨ one more folder per run</span></code></pre>
+<ol class="steps">
+  <li><b>The target app's code</b> (reception source, for reference): its controls carry AutomationIds. These are the <b>element names</b> StateScope sees.
+<pre><code>AutomationProperties.SetAutomationId(_txtName, "<span class="k">txtName</span>");   <span class="c">// the name box</span>
+_lblNumber = Text("", "<span class="k">lblNumber</span>");                           <span class="c">// the issued number (helper that sets the ID)</span>
+StateProbe.Event("<span class="k">ticket.issued</span>", ("number", _lblNumber.Text)); <span class="c">// ⑧ probe: the number was received</span></code></pre></li>
+  <li><b>② system.yaml</b>: where the agent is, the token, how terminal <code>reception</code> is launched, and the command that clears the data.
+<pre><code>tokenFile: <span class="k">secrets/agent.token</span>         <span class="c"># the file ⑥</span>
+agents:
+  <span class="k">local</span>: { address: "127.0.0.1:7700" }   <span class="c"># the agent (same PC)</span>
+terminals:
+  <span class="k">reception</span>:
+    agent: <span class="k">local</span>
+    adapter: uia                        <span class="c"># WPF, so read through UI Automation</span>
+    launch:
+      path: ../apps/Reception/Sample.Reception.exe
+      env: { SAMPLE_BUGS: "${env:SAMPLE_BUGS}" }   <span class="c"># passes the planted-bug switch</span>
+  <span class="k">display</span>:
+    agent: local
+    adapter: uia
+    launch: { path: ../apps/Display/Sample.Display.exe }
+commands:
+  <span class="k">reset-db</span>: { run: '…delete runs\sample.db…' }   <span class="c"># empties the data before a scenario</span></code></pre>
+  Open it on the desktop app's Setup page and the same content appears as the terminal list and each terminal's fields (kind, executable, environment).</li>
+  <li><b>③ screens\reception.yaml</b>: the window title decides which screen is shown.
+<pre><code>terminal: <span class="k">reception</span>
+screens:
+  - { id: Home, title: "^受付 - ホーム$" }
+  - { id: Edit, title: "^受付 - 入力$" }
+  - { id: <span class="k">Done</span>, title: "^受付 - 完了$" }
+dialogs:
+  - { id: <span class="k">ErrorDialog</span>, title: "^エラー$" }</code></pre>
+  There is no <code>elements:</code> section, so <code>lblNumber</code> is looked up as AutomationId <code>lblNumber</code>. The display (<code>screens\display.yaml</code>) prefers the screen ID <code>Board</code> reported by its probe over the title.</li>
+  <li><b>④ model\reception.yaml / display.yaml</b>: name the combinations of screen and values as states, and list the states that fail the run.
+<pre><code>terminals:
+  <span class="k">reception</span>:
+    states:
+      <span class="k">Sent</span>:                                 <span class="c"># issued: the done screen shows a number like A0001</span>
+        screen: <span class="k">Done</span>
+        expect: { <span class="k">lblNumber</span>.value: { pattern: "^A[0-9]{4}$" } }
+    events:
+      issued: { probe: <span class="k">ticket.issued</span> }    <span class="c"># names the event from ⑧</span>
+    forbidden:
+      - { dialog: <span class="k">ErrorDialog</span>, name: error dialog }   <span class="c"># fails even if shown for an instant (catches flash-dialog)</span>
+<span class="c"># model\display.yaml</span>
+  <span class="k">display</span>:
+    states:
+      <span class="k">Listing</span>: { screen: Board, expect: { lstWaiting.count: { min: 1 }, lblStatus.text: 接続中 } }</code></pre></li>
+  <li><b>④ model\constraints.yaml</b>: a rule across terminals. When reception enters <code>Sent</code>, the display must reach <code>Listing</code> within 2 seconds with that number in its waiting list.
+<pre><code>constraints:
+  - name: 受付した番号が2秒以内に表示に出る
+    when: { terminal: <span class="k">reception</span>, enters: <span class="k">Sent</span> }
+    then: { terminal: <span class="k">display</span>, reaches: <span class="k">Listing</span>, within: 2s }
+    data: { value: <span class="k">reception.lblNumber</span>.value, in: <span class="k">display</span>.lstWaiting.items }</code></pre></li>
+  <li><b>⑤ scenarios\register.yaml</b>: the steps — on which terminal, what to do, and which state to wait for.
+<pre><code>scenario: register
+setup:
+  reset: [<span class="k">reset-db</span>]                         <span class="c"># the command from ②</span>
+  launch: [server, db, <span class="k">display</span>, admin, <span class="k">reception</span>]   <span class="c"># terminals from ②, in order</span>
+steps:
+  - { on: <span class="k">reception</span>, reach: { state: Home, within: 10s } }
+  - { on: <span class="k">reception</span>, do: { click: btnNew }, reach: { state: Editing, within: 3s } }
+  - { on: <span class="k">reception</span>, do: { type: { <span class="k">txtName</span>: "テスト 太郎" } } }
+  - { on: <span class="k">reception</span>, do: { click: btnSubmit }, reach: { state: <span class="k">Sent</span>, within: 5s } }   <span class="c"># the rule in ④ starts here</span></code></pre></li>
+  <li><b>⑥ Token and ⑦ agent</b>: <code>tools\run-sample.ps1</code> creates the token on the first run and starts the agent with the same file. By hand:
+<pre><code><span class="p">PS C:\StateScope&gt;</span> bin\host\statescope.exe token new sample\statescope\<span class="k">secrets\agent.token</span>
+<span class="p">PS C:\StateScope&gt;</span> bin\agent\StateScope.Agent.exe --token-file sample\statescope\<span class="k">secrets\agent.token</span> --no-tray</code></pre></li>
+  <li><b>⑨ The result</b>: the timeline in <code>runs\&lt;run id&gt;\report.html</code> shows when <code>reception</code> entered <code>Sent</code> and when <code>display</code> reached <code>Listing</code>. Beyond 2 seconds, the run fails with the rule's name (the diagram in <a href="#report-diagrams">chapter 7</a> is such a case, caused by the bug stale-notify).</li>
+</ol>
+<h3 id="token">5.3 Shared token</h3>
+<p>The host and all agents use the same token file. Create it with <code>statescope token new &lt;path&gt;</code>, and give files with the same content to <code>tokenFile</code> in the definition folder's <code>system.yaml</code> (usually <code>secrets/agent.token</code>) and to each agent's <code>--token-file</code>.</p>
+<ul>
+  <li>The token is a secret. Keep <code>secrets/</code> and <code>*.token</code> out of Git (list them in the definition folder's <code>.gitignore</code>); never paste it into mail or chat.</li>
+  <li>Copy it to other agent PCs in a safe way (USB stick, a share only administrators can read…).</li>
+  <li>If it leaks, create a new one and replace the file on every PC.</li>
+</ul>
+
+<h3 id="agent">5.4 Agent</h3>
+<table>
+  <tr><th>Option</th><th>Default</th><th>Meaning</th></tr>
+  <tr><td><code>--token-file &lt;path&gt;</code></td><td><code>%LOCALAPPDATA%\StateScope\agent.token</code></td><td>Shared token file (16 characters or more)</td></tr>
+  <tr><td><code>--port &lt;n&gt;</code></td><td>7700</td><td>Listening port; must match <code>agents.*.address</code> in <code>system.yaml</code></td></tr>
+  <tr><td><code>--listen &lt;addr&gt;</code></td><td>127.0.0.1</td><td>Listening address. For a host on another PC: <code>0.0.0.0</code> or this PC's LAN address</td></tr>
+  <tr><td><code>--allow &lt;ip,ip&gt;</code></td><td>127.0.0.1</td><td>Host IPs allowed to connect; other connections are dropped</td></tr>
+  <tr><td><code>--name &lt;name&gt;</code></td><td>PC name (lower case)</td><td>Agent name written to records. Use something like <code>pc1</code> to keep the PC name out of records</td></tr>
+  <tr><td><code>--log &lt;path&gt;</code></td><td><code>%LOCALAPPDATA%\StateScope\agent.log</code></td><td>Log file (no screen values)</td></tr>
+  <tr><td><code>--no-tray</code></td><td>—</td><td>No tray icon (for consoles and scripts). Without it the agent stays in the notification area</td></tr>
+  <tr><td><code>--allow-attach</code></td><td>not allowed</td><td>Allow operating target apps the developer started (<code>run --attach</code>, <a href="#more">chapter 9</a>)</td></tr>
+  <tr><td><code>--keep-awake</code></td><td>off</td><td>While the agent runs, prevents the display from turning off, sleep, and the screen lock that follows them (tells Windows the display is needed — the same mechanism video players use). <strong>Use it on test PCs and for nightly runs</strong>. No synthetic keystrokes or mouse moves, so test verdicts are not disturbed. A lock enforced by your organisation's policy still applies (<a href="#pc">5.5</a>)</td></tr>
+  <tr><td><code>--probe-pipe &lt;name&gt;</code></td><td><code>statescope-probe</code></td><td>Probe named pipe. Change it only when two agents run on one PC (launched apps learn it from the <code>STATESCOPE_PROBE_PIPE</code> environment variable)</td></tr>
+</table>
+<p><b>Starting at logon</b>: press <code>Win+R</code>, open <code>shell:startup</code>, put a shortcut to <code>StateScope.Agent.exe</code> there and append the options to its target, e.g. <code>--token-file "C:\StateScope\secrets\agent.token"</code> (without <code>--no-tray</code>; on a test PC add <code>--keep-awake</code> too). The tray mode and logon start have not been tested yet.</p>
+<div class="warn">The agent reads and operates only the target app windows given in the definitions (<code>launch</code>). Initialisation commands run on the host PC, and only those listed under <code>commands</code>. See <a href="../../SECURITY.md">SECURITY.md</a>.</div>
+
+<h3 id="pc">5.5 Test PC settings</h3>
+<p>UI Automation works only in a logged-on, unlocked desktop session. During tests:</p>
+<ul>
+  <li><strong>Do not lock the screen</strong>: nothing can be read while locked or logged off. The host checks before a run and refuses with <code>desktop is not interactive (locked?)</code>. A PC reached over Remote Desktop locks when you disconnect.</li>
+  <li><strong>Start the agent with <code>--keep-awake</code></strong> (1.28A): while the agent runs, the display does not turn off, the PC does not sleep, and the lock that follows (“require sign-in when the screen turns off” and the like) does not happen. If only Windows power settings were the problem, you do not need to change the <code>powercfg</code> settings below.
+    <div class="warn">On managed PCs, an <b>inactivity lock enforced by the administrator's policy</b> still applies. StateScope does not get around it with synthetic input that fakes user activity (that would also disturb the verdicts). Ask your administrator whether test PCs can be exempted. Whether the screen saver is stopped has not been verified yet (if it is not, turn it off as below).</div></li>
+  <li><strong>Turn the screen saver off</strong>: while it runs, each UI operation takes about 2 seconds and timing-sensitive checks get weaker (a warning is shown before a run).</li>
+  <li><strong>Keep the display on</strong> (power settings “never”, e.g. <code>powercfg /change monitor-timeout-ac 0</code>): while it is off, WPF evidence screenshots come out blank.</li>
+  <li><strong>No sleep</strong>: <code>powercfg /change standby-timeout-ac 0</code>.</li>
+  <li>Tested at 100% display scaling only.</li>
+  <li>People may use the PC during a test: StateScope never sends synthetic keystrokes or mouse input — it operates through UIA patterns and inside the browser — so input never lands in other windows. Closing or touching the target apps does change the verdicts, though.</li>
+</ul>
+
+<h3 id="lan">5.6 Several PCs (LAN)</h3>
+<div class="warn">Several PCs have not been tested yet. Traffic is not encrypted: use it only inside a trusted LAN.</div>
+<ol class="steps">
+  <li>Start the agent on the test PC listening on the LAN and accepting only the host's IP:
+<pre><code><span class="p">PS&gt;</span> C:\StateScope\bin\agent\StateScope.Agent.exe --token-file C:\StateScope\secrets\agent.token --listen 0.0.0.0 --allow 192.168.1.10 --name pc2</code></pre></li>
+  <li>Open port 7700 for the host in the test PC's Windows Firewall (administrator PowerShell):
+<pre><code><span class="p">PS&gt;</span> New-NetFirewallRule -DisplayName "StateScope Agent" -Direction Inbound -Protocol TCP -LocalPort 7700 -RemoteAddress 192.168.1.10 -Profile Private -Action Allow</code></pre></li>
+  <li>In the host's <code>system.yaml</code>, list the agents and assign terminals to them:
+<pre><code>agents:
+  pc1: { address: "127.0.0.1:7700" }
+  pc2: { address: "192.168.1.21:7700" }
+terminals:
+  display: { agent: pc2, adapter: uia, launch: { path: 'C:/App/Display.exe' } }</code></pre></li>
+  <li><code>launch.path</code> is a path <strong>on that test PC</strong>. Initialisation <code>commands</code> run on the host PC.</li>
+</ol>
+<p>Records keep the clock offset between host and agents. Time constraints (“within 2 s”) are judged with the time the host received each symbol.</p>
+
+<h3 id="defsdir">5.7 Definition folder</h3>
+<p>Everything a test checks lives in a folder of YAML files, kept in Git (inside the target system's repository works well).</p>
+<pre><code>statescope/
+├─ system.yaml            <span class="c"># terminals, agents, how to start them, initialisation commands</span>
+├─ screens/&lt;terminal&gt;.yaml <span class="c"># how to tell screens and dialogs apart, which elements to read</span>
+├─ model/&lt;terminal&gt;.yaml   <span class="c"># expected and forbidden states, events, exploration actions</span>
+├─ model/constraints.yaml <span class="c"># cross-terminal constraints and agreement rules</span>
+├─ scenarios/*.yaml       <span class="c"># steps</span>
+├─ secrets/               <span class="c"># token and passwords (not in Git)</span>
+└─ runs/                  <span class="c"># run records (not in Git)</span></code></pre>
+<p>Put at least this into the definition folder's <code>.gitignore</code> (records contain the target's screen values):</p>
+<pre><code>runs/
+secrets/
+*.token
+*.bak</code></pre>
+<p>To start a new folder, copy <code>sample\statescope\</code> and edit it, or let the AI draft it (<a href="#ai">chapter 11</a>).</p>
+
+<!-- ===================================================== -->
+<h2 id="defs">6. Writing definitions</h2>
+<p>Keys are camelCase. Unknown keys are errors (<code>file:line:column: message</code>). Every file has <code>schema: 1</code>. For editor completion, write JSON Schemas with <code>statescope schema &lt;outDir&gt;</code>.</p>
+
+<h3>6.1 system.yaml — terminals and how they start</h3>
+<pre><code>schema: 1
+name: sample-reception-system
+tokenFile: secrets/agent.token
+agents:
+  local: { address: "127.0.0.1:7700" }
+terminals:
+  reception:
+    agent: local
+    adapter: uia                      <span class="c"># WPF / WinForms: uia, web: web, log files: log, read-only APIs: http</span>
+    launch:
+      path: ../apps/Reception/Sample.Reception.exe   <span class="c"># relative to the definition folder</span>
+      env: { SAMPLE_BUGS: "${env:SAMPLE_BUGS}" }
+  reception2:
+    agent: local
+    adapter: uia
+    like: reception                   <span class="c"># same kind of terminal: shares screen rules and model</span>
+    launch: { path: ../apps/Reception/Sample.Reception.exe }
+  admin:
+    agent: local
+    adapter: web
+    launch: { url: "http://localhost:5080/", browser: msedge, headless: true, locale: en-US }
+  server:
+    agent: local
+    adapter: log
+    launch:
+      path: ../apps/Server/Sample.Server.exe
+      args: --urls http://localhost:5080 --db "${defs}/runs/sample.db" --log "${defs}/runs/server.jsonl"
+      url: http://localhost:5080/api/tickets   <span class="c"># started once this answers</span>
+      ready: 30s
+    log: { path: runs/server.jsonl, format: json, timeField: time, levelField: level, messageField: msg }
+    <span class="c"># apps that log to stdout: log: { stdout: true, format: json, … }</span>
+    faults: [restart]                 <span class="c"># allow fault injection (restart from exploration / scenarios)</span>
+  db:
+    agent: local
+    adapter: http                     <span class="c"># records a read-only API in the same form as screen values</span>
+    http:
+      url: http://localhost:5080/api/tickets
+      every: 300ms
+      values:
+        waiting.items: { where: { status: waiting }, select: number }
+        calling.text:  { where: { status: called }, select: number, first: true }
+commands:
+  reset-db: { run: 'if exist runs\sample.db del /q runs\sample.db', timeout: 10s }   <span class="c"># run by the host with cmd /c</span>
+observe:
+  reset: [reset-db]
+  launch: [server, db, display, admin, reception]
+  settle: 2s</code></pre>
+<ul>
+  <li><code>${env:NAME}</code> is a host environment variable, <code>${defs}</code> the definition folder's absolute path. Write your own Windows paths in single quotes or with <code>/</code> (inside double quotes <code>\</code> starts an escape).</li>
+  <li><code>browser</code> is <code>msedge</code> / <code>chrome</code> / <code>firefox</code>. <code>locale</code> and <code>timezone</code> fix the browser's language and time zone (for apps whose wording follows the OS language).</li>
+  <li>For apps that log to stdout use <code>log: { stdout: true }</code> (only for processes the agent started; output of attached processes cannot be read).</li>
+</ul>
+
+<h3>6.2 screens — telling screens apart, and elements</h3>
+<pre><code>schema: 1
+terminal: reception
+screens:                                   <span class="c"># first match from the top wins</span>
+  - { id: Home, title: "^受付 - ホーム$" }
+  - { id: Edit, title: "^受付 - 入力$" }
+  - { id: Done, title: "^受付 - 完了$" }
+dialogs:
+  - { id: ErrorDialog, title: "^エラー$" }
+elements:                                  <span class="c"># unlisted elements: the key is used as AutomationId / data-testid</span>
+  lblNumber: { id: lblNumber, mask: [digits] }
+  btnOk:     { name: "OK" }
+  txtMemo:   { id: txtMemo, path: [pnlEdit, grpMemo] }            <span class="c"># narrow the search with a path</span>
+  rowStatus: { id: RowStatus, path: [ProgressList], all: true }   <span class="c"># text of each list row (UIA)</span>
+  downNames: { css: ".list a.item:has(.badge.bg-danger) .name", all: true }   <span class="c"># filtered list (web)</span></code></pre>
+<p>Screen IDs come from the window title (web: URL and the presence of elements, <code>exists:</code>). A screen ID reported by a probe wins. Elements are found by AutomationId (WPF: <code>AutomationProperties.AutomationId</code> or <code>x:Name</code>; WinForms: <code>Name</code>), on the web by <code>data-testid</code> or <code>id</code>, otherwise by CSS. <code>statescope lint-ids</code> lists elements without a stable ID.</p>
+<table>
+  <tr><th>Attribute</th><th>Meaning</th></tr>
+  <tr><td><code>exists</code> / <code>visible</code> / <code>enabled</code></td><td>present (shown), visible, operable</td></tr>
+  <tr><td><code>value</code> / <code>text</code></td><td>input value (password fields only <code>filled</code> / <code>empty</code>), displayed text</td></tr>
+  <tr><td><code>checked</code> / <code>selected</code></td><td>check state, selected item</td></tr>
+  <tr><td><code>count</code> / <code>items</code></td><td>number / text of list items (with <code>all: true</code>: number / text of all matching elements)</td></tr>
+  <tr><td><code>covered</code></td><td>(web only) shown but covered by another element (a toast…), so it cannot be clicked</td></tr>
+</table>
+<p>String values are masked (default: date-times and GUIDs; add <code>mask: [digits]</code> per element; <code>masks: []</code> turns it off).</p>
+
+<h3>6.3 model — expected and forbidden states</h3>
+<pre><code>schema: 1
+terminals:
+  reception:
+    states:                                <span class="c"># first match from the top wins</span>
+      Home:    { screen: Home, expect: { btnNew.enabled: true } }
+      Editing: { screen: Edit, expect: { btnBack.enabled: true } }
+      Sending: { screen: Edit, expect: { app.sending: true } }     <span class="c"># probe values work too</span>
+      Sent:    { screen: Done, expect: { lblNumber.value: { pattern: "^A[0-9]{4}$" } } }
+    forbidden:                             <span class="c"># fails the step if it ever appears, even for an instant</span>
+      - { dialog: ErrorDialog, name: error dialog }
+      - { process: crashed, name: crash }
+      - { expect: { toast.text: { contains: error } }, in: [Editing] }   <span class="c"># forbidden only in this state</span>
+    events:
+      issued: { probe: ticket.issued }     <span class="c"># probe event</span>
+  server:
+    forbidden:
+      - { log: { level: Error }, name: error log }
+    events:
+      canceled: { log: { pattern: '^canceled (?&lt;num&gt;A[0-9]{4})$' } }   <span class="c"># named groups become values</span></code></pre>
+<p>Expected values: a plain value means exact match. Also <code>pattern</code>, <code>min</code> / <code>max</code>, <code>contains</code> / <code>notContains</code>, <code>empty</code>, <code>isNull</code>, <code>duplicates</code>, <code>ignore</code>. A list means the same items in the same order (<code>lstWaiting.items: [A0001, A0002]</code>). A state without <code>dialog</code> requires that no dialog is open (<code>"*"</code>: don't care).</p>
+
+<h3>6.4 constraints / agreements — promises across terminals</h3>
+<pre><code>constraints:
+  - name: a registered number appears on the display within 2 s
+    when: { terminal: reception, enters: Sent }              <span class="c"># trigger</span>
+    then: { terminal: display, reaches: Listing, within: 2s } <span class="c"># within the deadline</span>
+    data: { value: reception.lblNumber.value, in: display.lstWaiting.items }
+  - name: a cancelled number leaves the display within 2 s (wherever it was cancelled)
+    when: { terminal: server, event: canceled }
+    then: { terminal: display, within: 2s }
+    data: { value: event.num, notIn: display.lstWaiting.items }
+  - name: after a call, the display's calling field is filled within 2 s (whatever screen it shows)
+    when: { terminal: server, event: called }
+    then: { terminal: display, expect: { lblCalling.text: { pattern: '.+' } }, within: 2s }
+agreements:
+  - name: the display's waiting numbers match the server's
+    a: display.lstWaiting.items
+    b: db.waiting.items
+    settle: 2s                            <span class="c"># tolerated propagation delay</span></code></pre>
+<p>Triggers: exactly one of <code>enters</code> (entered a state), <code>changes</code> (a value changed), <code>event</code>, <code>adds</code> / <code>removes</code> (list items added / removed). Conditions on the other side: <code>reaches</code> (a state), <code>event</code>, <code>expect</code> (value conditions regardless of screen), <code>data</code> (<code>in</code> / <code>notIn</code> / <code>equalTo</code> / <code>contains</code>). Constraints whose deadline falls after the end of a scenario are waited for at the end for up to 30 s (<code>settings.deadlineWait</code>); if still open they become “needs review”.</p>
+
+<h3>6.5 scenarios — steps</h3>
+<pre><code>schema: 1
+scenario: register
+title: from reception to the display
+setup:
+  reset: [reset-db]                       <span class="c"># commands from system.yaml</span>
+  launch: [server, db, display, admin, reception]   <span class="c"># started in order, closed in reverse at the end</span>
+  launchWith:                             <span class="c"># launch overrides for this scenario only (uia / log terminals)</span>
+    display: { args: "--server http://localhost:5080" }   <span class="c"># args replace system.yaml's; env: {…} is merged</span>
+steps:
+  - { on: reception, reach: { state: Home, within: 10s } }
+  - { on: reception, do: { click: btnNew }, reach: { state: Editing, within: 3s } }
+  - { on: reception, do: { type: { txtName: "Test Taro" } } }
+  - on: reception
+    do: { click: btnSubmit }
+    reach: { state: Sent, within: 5s }
+    capture: { num: lblNumber.value }       <span class="c"># later ${num}</span>
+  - note: exactly one item on the display
+    reach: { terminal: display, state: Listing, within: 3s, expect: { lstWaiting.count: 1 } }
+  - { on: admin, do: { goto: /admin } }      <span class="c"># web: go to a fixed URL (same site only); reload: true reloads</span>
+  - { on: ops1, do: { type: { password: "${secret:admin-pass}" } } }   <span class="c"># contents of secrets/admin-pass; never recorded</span>
+  - { on: admin, do: { click: btnPause }, hold: 3s }   <span class="c"># do not move on for 3 s</span>
+  - { on: reception, do: { probe: new } }   <span class="c"># one command line to the target's probe (targets without operable elements; 12.1)</span>
+  - { wait: 2s, note: wait for constraint deadlines }</code></pre>
+<p>Order inside a step: <code>wait</code> → <code>onlyIn</code> (only in that state) → <code>do</code> (<code>type</code> → <code>select</code> → <code>click</code>) → <code>parallel</code> → <code>quiet</code> → <code>reach</code> → <code>capture</code> → <code>hold</code>. Fault injection: <code>do: { restart: server }</code> / <code>do: { kill: display }</code> (if allowed by <code>faults</code>). <code>launchWith</code> (1.30A) takes, per terminal, <code>args</code> (replacing system.yaml's <code>args</code>) and <code>env</code> (merged into system.yaml's <code>env</code>; the scenario wins on the same name). <code>${defs}</code> and <code>${env:NAME}</code> work. The executable, working folder and URL cannot be changed. It also applies when a fault injection relaunches the terminal, and not to attached terminals (<code>--attach</code>). Use it instead of swapping files when each scenario needs its own autopilot script or random seed. Operations go through UIA patterns or inside the browser — never synthetic keystrokes.</p>
+
+<h3>6.6 Validating</h3>
+<pre><code><span class="p">PS&gt;</span> statescope validate sample\statescope
+<span class="ok">ok: 6 terminals, 5 modeled, 9 constraints, 8 scenarios (model …)</span></code></pre>
+<p>Errors print the file, line and column, and exit with code 1.</p>
+
+<!-- ===================================================== -->
+<h2 id="run">7. Running and reading results</h2>
+<p>With the agent running, start <code>run</code> on the host. Before each scenario it initialises data and starts the apps, then judges each step.</p>
+<pre><code><span class="p">PS&gt;</span> statescope run sample\statescope [--scenario register,call]</code></pre>
+<p>Exit codes: 0 = pass, 1 = usage or definition error, 3 = not passed (fail, needs review, aborted, agent unreachable) — use them in nightly scripts. Findings that are already certain are printed while running (<code>! +5.6s [constraint] …</code>; <code>--no-interim</code> turns that off).</p>
+<h3>Run records</h3>
+<table>
+  <tr><th>File (<code>runs\&lt;run id&gt;\</code>)</th><th>Contents</th></tr>
+  <tr><td><code>events.jsonl</code></td><td>Every state symbol, action and log line received (the source for re-judging)</td></tr>
+  <tr><td><code>verdicts.json</code></td><td>Scenario and step verdicts, findings</td></tr>
+  <tr><td><code>report.html</code> / <code>summary.md</code></td><td>Reports for people</td></tr>
+  <tr><td><code>coverage.json</code></td><td>States, transitions, triggered constraints, chosen actions</td></tr>
+  <tr><td><code>evidence\</code></td><td>Screenshots and element trees at findings</td></tr>
+  <tr><td><code>defs\</code></td><td>Copy of the definitions used</td></tr>
+</table>
+<div class="warn">Records contain the target's screen values. Keep <code>runs\</code> out of Git and inside your organisation.</div>
+<figure><img src="img/report-pass.png" width="1000" alt="Report of a passed run"><figcaption>report.html (all passed): run information (model hash, clock offset, agent CPU), scenario list, then step verdicts</figcaption></figure>
+<h3 id="report-diagrams">Timeline and coverage map</h3>
+<p>Under each scenario heading is a <b>timeline</b> across terminals: one band per terminal shows the model states over time (grey dashes: no model state matched), dots are log / probe events and actions, dotted vertical lines are step starts. Red diamonds are findings (click to jump to the table row); red arrows are violated constraints and disagreeing agreement rules.</p>
+<figure><img src="img/report-timeline.png" width="1000" alt="Timeline"><figcaption>Timeline (bug stale-notify): reception entered Sent, but the display stayed Empty past the deadline</figcaption></figure>
+<p>Under the scenario list is a <b>coverage map</b>: each terminal's state graph with visit counts, transition counts and the number of findings. Dashed boxes are states never visited.</p>
+<figure><img src="img/report-coverage.png" width="1000" alt="Coverage map"><figcaption>Coverage map</figcaption></figure>
+<table>
+  <tr><th>Finding</th><th>Meaning</th></tr>
+  <tr><td><code>forbidden</code></td><td>A forbidden state appeared</td></tr>
+  <tr><td><code>constraint</code> / <code>agreement</code></td><td>A cross-terminal constraint was violated / an agreement rule disagreed longer than <code>settle</code></td></tr>
+  <tr><td><code>unreached</code></td><td>An expected state was not reached in time. The message adds the closest point while waiting and the conditions that did not hold (e.g. <code>…(was Empty); closest at +1.1s on screen Board: lstWaiting.count was 0 (expected &gt;= 1)</code>; if the screen never matched, <code>screen Done never appeared (seen: Edit)</code>)</td></tr>
+  <tr><td><code>undefined</code></td><td>A state not in the model lasted 0.5 s or more (needs review)</td></tr>
+  <tr><td><code>constraint-open</code></td><td>A constraint whose deadline was beyond the waiting limit stayed open (needs review)</td></tr>
+</table>
+
+<!-- ===================================================== -->
+<h2 id="bug">8. Finding bugs</h2>
+<p>The sample has planted bugs, turned on with the environment variable <code>SAMPLE_BUGS</code> (comma-separated).</p>
+<table>
+  <tr><th>Name</th><th>Where</th><th>What</th></tr>
+  <tr><td><code>slow-display</code></td><td>server</td><td>delays the display notification by 4 s</td></tr>
+  <tr><td><code>double-register</code></td><td>server</td><td>stores the same number twice per registration</td></tr>
+  <tr><td><code>cancel-no-notify</code></td><td>server</td><td>does not notify the display of a cancellation</td></tr>
+  <tr><td><code>name-exception</code></td><td>server</td><td>throws (HTTP 500) when the name contains <code>!</code></td></tr>
+  <tr><td><code>flash-dialog</code></td><td>reception</td><td>shows an “error” window for 0.3 s after registering</td></tr>
+  <tr><td><code>crash-input</code></td><td>reception</td><td>crashes when the name contains <code>#</code></td></tr>
+  <tr><td><code>race-number</code></td><td>server</td><td>two simultaneous registrations get the same number</td></tr>
+  <tr><td><code>recall-no-notify</code></td><td>server</td><td>does not notify the display on consecutive calls</td></tr>
+  <tr><td><code>stale-notify</code></td><td>server</td><td>notifies a list built before the registration</td></tr>
+  <tr><td><code>cancel-reuse</code></td><td>server</td><td>steps the number counter back on each cancellation (shows only in orders no scenario writes; found by automatic exploration)</td></tr>
+</table>
+<pre><code><span class="p">PS&gt;</span> $env:SAMPLE_BUGS = "flash-dialog"
+<span class="p">PS&gt;</span> statescope run sample\statescope --scenario register
+  register ... <span class="ng">fail</span> (9.3s)
+      - [forbidden] +3.1s reception: forbidden state 'error dialog'
+result: <span class="ng">fail</span>  (report: …\runs\20261205-080154\report.html)
+<span class="p">PS&gt;</span> Remove-Item Env:SAMPLE_BUGS</code></pre>
+<p>In the package, <code>powershell -ExecutionPolicy Bypass -File tools\run-sample.ps1 -Scenario register -Bugs flash-dialog</code> does the same (and starts and stops the agent). <code>labels: bugs=flash-dialog</code> in the record's <code>summary.md</code> tells which bugs a run had on.</p>
+<p>The 0.3-second dialog that people easily miss is caught as a forbidden state; the report attaches the screenshot and element tree taken at that moment.</p>
+<figure><img src="img/report-fail.png" width="1000" alt="Report of a failed run"><figcaption>report.html (failed): forbidden state “error dialog” at step 5</figcaption></figure>
+<p>In the source repository, <code>sample/eval.ps1</code> turns on each bug in turn and checks detection (about 10 minutes).</p>
+
+<!-- ===================================================== -->
+<h2 id="more">9. Other commands</h2>
+<table>
+  <tr><th>Command</th><th>Use</th></tr>
+  <tr><td><code>statescope check &lt;defs&gt; [--terminal reception] [--launch | --attach] [--goto /path]</code></td><td>Shows whether element selectors match the screen shown now (MISSING / MULTIPLE / INVALID) and which conditions of which states fail. Records and judges nothing — use it right after editing definitions</td></tr>
+  <tr><td><code>statescope run &lt;defs&gt; --scenario cancel --attach server,display --watch</code></td><td>Development loop: borrow apps you started yourself (neither started nor closed) and run again on every save of a definition file (or Enter). Start the agent with <code>--allow-attach</code></td></tr>
+  <tr><td><code>statescope observe &lt;defs&gt; [--seconds 60] [--reset reset-db] [--launch reception,display]</code></td><td>Records and judges what people do, without a scenario (watching manual tests). Start operating after <code>observing for 60s from now</code>. Type a line + Enter to mark a test step</td></tr>
+  <tr><td><code>statescope rejudge &lt;runDir&gt; [--defs dir] [--write]</code></td><td>Judges a past run again with the current model and shows the difference (the target is not run; only recorded values are available)</td></tr>
+  <tr><td><code>statescope report &lt;runDir&gt;</code></td><td>Writes the report again</td></tr>
+  <tr><td><code>statescope explore &lt;defs&gt; --terminal reception --launch [--seconds 120]</code></td><td>Saves the full element tree at each screen change (material for drafting definitions; contains real values)</td></tr>
+  <tr><td><code>statescope lint-ids &lt;tree.json | dir&gt;</code></td><td>Lists elements without a stable AutomationId</td></tr>
+  <tr><td><code>statescope schema &lt;outDir&gt;</code></td><td>Writes JSON Schemas of the definition files</td></tr>
+</table>
+<p>Example of a check on the screen shown now:</p>
+<pre><code><span class="p">PS&gt;</span> statescope check sample\statescope --terminal display
+display (uia)  process running
+  screen  Board  (by the screen rules; title "呼出表示")
+  state   Empty
+  elements used on this screen:
+    ok       lblStatus        default id lblStatus                         1 match  text="接続中"
+    ok       lstWaiting       default id lstWaiting                        1 match  count=0 items=[]
+  states for this screen:
+    Empty          yes
+    Listing        no: lstWaiting.count is 0, expected &gt;= 1
+  result: ok
+check: ok</code></pre>
+<div class="note">From Git Bash, an argument starting with <code>/</code> (such as <code>--goto /dashboard/1</code>) is rewritten into a Windows path. Run it from PowerShell, or prefix <code>MSYS_NO_PATHCONV=1</code>.</div>
+
+<h3 id="explore-run">9.1 Automatic exploration</h3>
+<p>Write the actions possible in each model state, and StateScope picks actions from a random seed and runs them — to find bugs in orders and combinations no scenario writes. Judging is the same as for scenarios.</p>
+<pre><code><span class="c"># model/admin.yaml (excerpt)</span>
+Ready:
+  screen: Admin
+  expect: { lblLastAction.text: { empty: true } }
+  actions:
+    - { name: call next, click: btnCallNext }
+    - name: cancel
+      type: { txtCancelNumber: { from: admin.lstWaiting.items } }   <span class="c"># one of the current waiting numbers</span>
+      click: btnCancel
+<span class="c"># scenarios/explore.yaml (excerpt)</span>
+explore:
+  steps: 30
+  parallel: 0.2
+  faults: [{ restart: server }, { kill: display }]
+  faultRate: 0.05</code></pre>
+<pre><code><span class="p">PS&gt;</span> statescope run sample\statescope --scenario explore --seed 1 [--episodes 10] [--shrink]
+  explore-s1 ... pass (86.8s)
+coverage: states 15/15, transitions 23, constraints triggered 9/9, explore actions 14/16</code></pre>
+<p>The steps taken are written as an ordinary scenario to <code>repro\&lt;id&gt;.yaml</code> (a failing run prints <code>replay: …</code>; copy it to <code>scenarios\</code> to run it again). <code>--shrink</code> cuts a failing run down and writes <code>repro\&lt;id&gt;-min.yaml</code>.</p>
+
+<!-- ===================================================== -->
+<h2 id="desktop">10. Desktop app</h2>
+<p>Instead of commands, configure, run and inspect from a Windows app. It calls the same code as the command line, so results and records are the same. Switch between the four pages on the left; switch the language with <code>EN</code> / <code>JA</code> at the top right.</p>
+<pre><code><span class="p">PS&gt;</span> C:\StateScope\bin\desktop\StateScope.Desktop.exe --defs C:\StateScope\sample\statescope [--page run] [--lang en] [--settings &lt;file&gt;] [--no-splash]</code></pre>
+<p>Start the agent separately (<a href="#agent">5.4</a>). Settings are kept in <code>%LOCALAPPDATA%\StateScope\desktop.json</code> (another file with <code>--settings</code>). Paths on screen show the home folder as <code>%USERPROFILE%</code>, so screenshots do not reveal the user name.</p>
+<h3>Setup — agents and target apps</h3>
+<p>Edits the definition folder's <code>system.yaml</code>: agents (name, IP:port), each terminal's kind, executable, URL, browser… “Advanced mode” adds polling interval, start timeout, environment variables and log formats. “Validate” checks all definitions.</p>
+<figure><img src="img/desktop-setup.png" width="1000" alt="Setup page"><figcaption>Setup: terminals on the left, the selected terminal's start settings on the right. “Create token” makes a token if there is none</figcaption></figure>
+<div class="warn">Saving rewrites <code>system.yaml</code> without its comments (the previous file is kept as <code>system.yaml.bak</code>). Models, screens and scenarios are not edited here.</div>
+<h3>Run — choose scenarios and run them</h3>
+<p>Choose scenarios and press “Run”. Each scenario shows its status (WAITING / RUNNING / PASS / FAIL …), elapsed time and current step; below is the host output (the same lines as the command line). Values for <code>${env:NAME}</code> go into the field at the bottom left. Writing <code>server,display</code> into “Terminals to attach” uses apps you started (like <code>--attach</code>; web terminals cannot be attached).</p>
+<div class="shots">
+  <figure><img src="img/desktop-run-progress.png" width="490" alt="Running"><figcaption>Running (Japanese UI)</figcaption></figure>
+  <figure><img src="img/desktop-run-en.png" width="490" alt="English UI"><figcaption>English UI</figcaption></figure>
+</div>
+<h3>Live terminals</h3>
+<p>“Connect” attaches to the agent and shows each terminal's current state (process, screen, dialog, matching state, values). “Launch” / “Close” operate the target apps; “Check” is the same as <code>check</code>. An agent accepts one connection at a time, so the live view disconnects before a run.</p>
+<figure><img src="img/desktop-live.png" width="1000" alt="Live terminals"><figcaption>Live terminals</figcaption></figure>
+<h3>Review triage</h3>
+<p>Pick a run to see its “needs review” items grouped by identical state. “Triage with AI” shows the destination and token limit and asks before sending (or builds the prompt only). After fixing the model, “Rejudge with current model” shows the difference.</p>
+<figure><img src="img/desktop-review.png" width="1000" alt="Review triage"><figcaption>Review triage</figcaption></figure>
+
+<!-- ===================================================== -->
+<h2 id="ai">11. AI (Claude Code) integration</h2>
+<p>AI never judges. It is used in two places: <strong>analysing the target and drafting definitions</strong>, and <strong>triaging “needs review” items</strong>. Whatever the AI produces is a draft that a person reviews.</p>
+<p class="danger">Check your organisation's rules before giving real data or secrets to an AI.</p>
+<h3>11.1 Target analysis and setup (skill <code>statescope-setup</code>)</h3>
+<ol class="steps">
+  <li>Copy the package's <code>ai\statescope-setup\</code> folder into <code>.claude\skills\</code> of the project that will hold the definitions (giving <code>&lt;project&gt;\.claude\skills\statescope-setup\SKILL.md</code>).</li>
+  <li>Start Claude Code in that project and ask, for example: “Use statescope-setup to make this system testable with StateScope. The package is in C:\StateScope.”</li>
+  <li>The AI follows the setup guide (<a href="../ai/setup-guide.md">docs/ai/setup-guide.md</a>): structure table → terminals → how each is read → whether probes are needed → draft definitions → verification (validate / check / run), showing each result. It asks before changing the target's code (adding probes or IDs).</li>
+  <li>Review the drafts and confirm a baseline run (no bugs → pass) before relying on them.</li>
+</ol>
+
+<h4 id="ai-example">Example: setting up an “equipment lending system” with AI (fictitious)</h4>
+<p>Drafting with AI is the core of StateScope. This fictitious example shows the flow from the request to a working run, and <strong>where each file the AI produces goes and where you set it on screen</strong>.</p>
+<table>
+  <tr><th>Target (fictitious)</th><th>What it is</th></tr>
+  <tr><td>Lending terminal</td><td>WPF app <code>Lending.exe</code>: pick an employee number and an item, lend it. The window title stays the same on every screen</td></tr>
+  <tr><td>Admin page</td><td>Web (<code>http://localhost:8080/admin</code> in a browser): items on loan, returns</td></tr>
+  <tr><td>Server</td><td>ASP.NET Core <code>LendingServer.exe</code>. Logs JSON to stdout. Stock API <code>GET /api/items</code> (no auth)</td></tr>
+</table>
+<ol class="steps">
+  <li><b>Ask</b> (start Claude Code in the project that will hold the definitions):
+<pre class="wrap"><code>Use statescope-setup to make the equipment lending system testable with StateScope.
+The package is in C:\StateScope. The client is src\Lending (WPF), the admin page src\Admin, the server src\Server.
+I want to check "a loan appears in the admin list within 2 seconds" and "stock never goes negative".</code></pre>
+  <p class="danger">Check your organisation's rules before giving real data or secrets to an AI.</p>
+  <p>The AI reads the target's source and, if needed, captures element trees with <code>statescope explore</code> (element trees contain <b>real screen values</b>: capture them while the app runs with fictitious test data).</p></li>
+  <li><b>The AI shows a structure table and asks what it cannot find out</b> (S-1 in the guide):
+<pre><code>| Item                          | Answer                                              |
+| Processes and how they start  | Lending.exe (no args) / LendingServer.exe --urls … |
+| What decides the screen       | lending: same title → a button only that page has  |
+| Logs                          | server: stdout, JSON, has a level field            |
+| How to reset data             | ? → asks the user                                   |
+| May the target's code change? | ? → asks the user                                   |</code></pre>
+  You answer (e.g. “<code>LendingServer.exe --reset</code> empties it”, “IDs are fine, a probe only in the admin page”).</li>
+  <li><b>How to read each part, and what cannot be read from outside</b> (S-3, S-4): for example “stock can be read from the API; the admin page's WebSocket state is not on screen, so I'd like to add one JS probe line” — <b>the AI asks before changing code</b>. You agree, or choose another way to read it (logs, API).</li>
+  <li><b>Files come out</b> (S-5):
+<pre><code>C:\work\lending\statescope\
+├─ system.yaml             <span class="c"># four terminals: lending (uia), admin (web), server (log, stdout), stock (http)</span>
+├─ screens\lending.yaml    <span class="c"># screens told apart by buttons only that page has: exists: [btnLend]</span>
+├─ screens\admin.yaml
+├─ model\lending.yaml, admin.yaml, server.yaml, constraints.yaml
+├─ scenarios\lend.yaml, return.yaml
+└─ .gitignore              <span class="c"># runs/ secrets/ *.token *.bak</span>
++ proposed changes to the target: six AutomationIds in src\Lending XAML, one StateProbe line in src\Admin
++ a report: the agent's command line, what to review first, what could not be verified</code></pre></li>
+  <li><b>The AI verifies and shows the results</b> (S-6): <code>validate</code> → <code>ok</code>; <code>check --launch</code> finds 2 <code>MISSING</code> → it adds those IDs to the proposed change; two bug-free <code>run</code>s pass.</li>
+</ol>
+<h4>Where each output goes and where you set it</h4>
+<table>
+  <tr><th>Output</th><th>Where it goes</th><th>In the desktop app</th><th>What a person checks</th></tr>
+  <tr><td><code>system.yaml</code></td><td>Top of the definition folder</td><td>Setup → Definition folder → “Browse…”: the terminals appear in the list. Fix executable paths, URLs and browsers to <b>where they really are on this PC</b>, then “Save” → “Validate”</td><td>Do the paths exist? <code>commands</code> <b>run on the host PC</b>: are they safe?</td></tr>
+  <tr><td>Token <code>secrets\agent.token</code></td><td><code>secrets\</code> of the definition folder (not in Git)</td><td>The AI does not create it (a secret). Setup → “Create token”. Copy the same file to the test PCs</td><td>It does not show up in <code>git status</code></td></tr>
+  <tr><td>Agent command line (in the report)</td><td>Test PC; to start it at logon see <a href="#agent">5.4</a></td><td>Live terminals → “Connect” succeeds</td><td><code>--allow</code> lists only the real host's IP</td></tr>
+  <tr><td><code>screens\*.yaml</code></td><td><code>screens\</code></td><td>Not edited in the app (use a text editor). Live terminals → “Connect” → select a terminal → “Launch” → “Check”: no <code>MISSING</code></td><td>The screen rules match the real screens</td></tr>
+  <tr><td><code>model\*.yaml</code></td><td><code>model\</code></td><td>“Check” shows which state the current screen matches</td><td><b>The most important review</b>: states, forbidden states and rule deadlines match the specification. AI assumptions creep in here</td></tr>
+  <tr><td><code>scenarios\*.yaml</code></td><td><code>scenarios\</code></td><td>Listed on the Run page; select and “Run”</td><td>Inputs are fictitious; the steps follow the specification</td></tr>
+  <tr><td>Settings that use <code>${env:NAME}</code></td><td>—</td><td>Run page → “Run environment” box: <code>NAME=value</code> (saved on this PC only)</td><td>Secrets belong in <code>secrets\</code> with <code>${secret:…}</code>, not in environment variables</td></tr>
+  <tr><td>Changes to the target's code (AutomationIds, probes)</td><td>The target's repository (a person reviews, merges and rebuilds)</td><td>—</td><td>Behaviour unchanged; the probe reports no secrets or personal data</td></tr>
+  <tr><td><code>.gitignore</code></td><td>Definition folder</td><td>—</td><td>It contains <code>runs/</code> and <code>secrets/</code></td></tr>
+</table>
+<h4>Getting it running (desktop app)</h4>
+<ol class="steps">
+  <li><b>Setup</b>: “Browse…” to the definition folder → check and fix the terminal list and paths → “Create token” → “Save” → “Validate” shows <code>Definitions loaded</code>.</li>
+  <li><b>Agent</b>: run the command line from the report on the test PC (in PowerShell if it is the same PC).</li>
+  <li><b>Live terminals</b>: “Connect” → for each terminal “Launch” → “Check”. If there is a <code>MISSING</code>, show the result to the AI and let it fix the definitions.</li>
+  <li><b>Run</b>: select scenarios and “Run”. Confirm two or more passes without bugs (no false positives).</li>
+  <li><b>Review triage</b>: decide for each review item whether the model lacks a state or it is a bug. After fixing the model, “Rejudge with current model” (<a href="#desktop">chapter 10</a>).</li>
+</ol>
+<h3>11.2 Triage of review items</h3>
+<p>Sorts “needs review” items into bug suspects and model gaps. Identical undefined states are merged first, and tokens per run are capped (default 50,000). The <code>claude</code> command must be on <code>PATH</code>.</p>
+<pre><code><span class="p">PS&gt;</span> statescope triage sample\statescope\runs\&lt;run id&gt; --dry-run     <span class="c"># what would be sent, and the estimate</span>
+<span class="p">PS&gt;</span> statescope triage sample\statescope\runs\&lt;run id&gt;               <span class="c"># sort with claude -p -> triage.json</span>
+<span class="p">PS&gt;</span> statescope run sample\statescope --triage                       <span class="c"># sort right after the run</span></code></pre>
+<h3>11.3 MCP server</h3>
+<p>Claude Code can read the current terminal states, check the screen shown now, list runs, read review items and timelines, and re-judge. Registering:</p>
+<pre><code><span class="p">PS&gt;</span> claude mcp add statescope -- C:\StateScope\bin\host\statescope.exe mcp --defs C:\work\myapp\statescope</code></pre>
+<p>or a project <code>.mcp.json</code>:</p>
+<pre><code>{ "mcpServers": { "statescope": { "command": "C:/StateScope/bin/host/statescope.exe",
+    "args": ["mcp", "--defs", "C:/work/myapp/statescope"] } } }</code></pre>
+<div class="warn">Verification status: the MCP server was checked up to answering over stdio, and <code>claude -p</code> triage only with a fake command. Use with a real Claude Code registration is untested. Reading the current state through MCP uses the agent connection, so do not call it during a run (the run's connection would be dropped).</div>
+
+<!-- ===================================================== -->
+<h2 id="own">12. Using it on your system</h2>
+<ol class="steps">
+  <li><strong>List the terminals</strong>: which PCs run which apps (WPF / WinForms / web / server logs / read-only APIs). Write them into <code>system.yaml</code>.</li>
+  <li><strong>Give elements stable IDs</strong>: WPF <code>AutomationProperties.AutomationId</code> or <code>x:Name</code>, WinForms <code>Name</code>, web <code>data-testid</code>. Find gaps with <code>explore</code> → <code>lint-ids</code>.</li>
+  <li><strong>(Optional) add probes</strong>: when the screen ID does not follow from title or URL, or internal state that is not on screen is needed (connection state, server decisions) (12.1).</li>
+  <li><strong>Write screen rules, states, forbidden states and constraints</strong>: let the AI draft them from <code>explore</code> element trees and specs (<a href="#ai">chapter 11</a>); a person reviews them.</li>
+  <li><strong>Verify</strong>: <code>validate</code> → <code>check --launch</code> → <code>run</code> without bugs at least twice (no false positives) → known bugs make the intended scenarios fail. For “needs review”: if the model is missing a state, fix the model and <code>rejudge</code>; if it is a bug, report it.</li>
+  <li><strong>Run unattended at night</strong> (<a href="#nightly">chapter 13</a>).</li>
+</ol>
+<h3>12.1 Probes</h3>
+<table>
+  <tr><th>Target</th><th>Part</th><th>Use</th></tr>
+  <tr><td>C# / .NET (netstandard2.0 or later)</td><td><code>probes\csharp\StateScope.Probe.dll</code></td><td>Reference it (<code>&lt;Reference Include="StateScope.Probe"&gt;&lt;HintPath&gt;lib\StateScope.Probe.dll&lt;/HintPath&gt;&lt;/Reference&gt;</code>). <code>StateProbe.Screen("Board")</code>, <code>StateProbe.Report("hub.state", s)</code>, <code>StateProbe.Event("ticket.issued", ("number", n))</code></td></tr>
+  <tr><td>Browser JavaScript</td><td><code>window.StateProbe</code>, injected by the agent</td><td><code>window.StateProbe?.report("admin.waiting", n)</code> (<code>?.</code> does nothing without an agent)</td></tr>
+  <tr><td>Node.js</td><td><code>probes\node\statescope-probe.js</code> (no dependencies; copy into the target)</td><td><code>const probe = require("./statescope-probe"); probe.report("shop.paused", true); probe.event("monitor.shop.down", { msg })</code></td></tr>
+  <tr><td>Python (1.31A)</td><td><code>probes\python\statescope_probe.py</code> (standard library only; copy into the target)</td><td><code>import statescope_probe as probe; probe.screen("PLAY"); probe.report("log.saves", n); probe.event("song.ended", title=t)</code></td></tr>
+  <tr><td>Other languages</td><td>none</td><td>Write one JSON object per line to the named pipe <code>\\.\pipe\statescope-probe</code> (“Probe wire protocol” in the <a href="../ai/setup-guide.md">setup guide</a>)</td></tr>
+</table>
+<p><strong>Driving targets without operable elements (1.31A)</strong>: for targets such as games drawn on a canvas, where UIA has nothing to press, a scenario sends one command line to the target's probe with <code>do: { probe: "key return" }</code> and checks the outcome with the following <code>reach</code> (<code>uia</code> / <code>log</code> terminals, alone in <code>do</code>). The target registers a command handler (C#: <code>StateProbe.OnCommand(cmd =&gt; Dispatcher.BeginInvoke(…))</code>, Node: <code>probe.onCommand(fn)</code>, Python: <code>probe.on_command(fn)</code>). The handler runs on the probe's background thread: put the command on the target's own input path (an event queue, for example) instead of changing the screen there, and ignore unknown commands. Sending to a target without a handler waits 3 s and fails the action (aborted). Commands travel on a second pipe, <code>\\.\pipe\statescope-probe.cmd</code>. No synthetic keystrokes are used.</p>
+<ul>
+  <li>A probe never throws, never blocks, and does nothing without an agent. Never report secrets or personal data (values are recorded as they are).</li>
+  <li>Reports are accepted only from processes the agent started (or attached to) and their descendants. Only keys the model references (<code>element.attribute</code>) and events listed under <code>events</code> with <code>probe:</code> are recorded.</li>
+  <li>Check delivery in the agent log: <code>probe pid=… -&gt; terminal &lt;name&gt;</code>.</li>
+</ul>
+
+<!-- ===================================================== -->
+<h2 id="nightly">13. Unattended nightly runs</h2>
+<p>StateScope has no scheduler of its own: start the host's <code>run</code> from Windows Task Scheduler and look at the exit code and report.</p>
+<ol class="steps">
+  <li>On each test PC: start the agent with <code>--keep-awake</code> at logon (<a href="#agent">5.4</a>), stay logged on, and prevent lock, screen saver, display off and sleep (<a href="#pc">5.5</a>).</li>
+  <li>On the host PC, put a run script (e.g. <code>C:\work\nightly.ps1</code>):
+<pre><code>$defs = 'C:\work\myapp\statescope'
+&amp; C:\StateScope\bin\host\statescope.exe run $defs
+$code = $LASTEXITCODE                       <span class="c"># 0 = pass, 3 = not passed, 1 = definition error</span>
+$latest = Get-ChildItem "$defs\runs" -Directory | Where-Object Name -match '^\d{8}-\d{6}$' | Sort-Object Name | Select-Object -Last 1
+"$(Get-Date -Format s) exit=$code run=$($latest.Name)" | Add-Content "$defs\runs\nightly.log"
+exit $code</code></pre></li>
+  <li>Register a task (on the host PC, as the logged-on user):
+<pre><code><span class="p">PS&gt;</span> schtasks /Create /TN "StateScope nightly" /SC DAILY /ST 02:00 /TR "powershell -ExecutionPolicy Bypass -File C:\work\nightly.ps1"</code></pre></li>
+  <li>In the morning, read <code>nightly.log</code> and the latest <code>report.html</code>. Clear review items with <code>statescope triage</code> or the desktop app's review page.</li>
+</ol>
+<div class="note">If host and agent share a PC, the agent must run in the same logged-on session. Unattended operation (several PCs, long hours) has not been tried yet.</div>
+
+<!-- ===================================================== -->
+<h2 id="trouble">14. Troubleshooting</h2>
+<table>
+  <tr><th>Symptom</th><th>Cause and remedy</th></tr>
+  <tr><td>An executable does not start, or asks for .NET</td><td>The .NET 10 Desktop Runtime / ASP.NET Core Runtime is missing (<a href="#req">3.1</a>). Check with <code>dotnet --list-runtimes</code></td></tr>
+  <tr><td>SmartScreen warns at every start</td><td>The ZIP was not unblocked before unpacking. Unpack again, or run <code>Get-ChildItem -Recurse | Unblock-File</code> in the folder</td></tr>
+  <tr><td><code>run</code> ends with <code>result: aborted</code>, exit code 3, <code>preflight failed</code></td><td>The host cannot reach an agent. Is it running (<code>listening</code> in its log)? Do <code>address</code>, port and token file match? Is the host's IP in <code>--allow</code>? Firewall?</td></tr>
+  <tr><td>The agent exits at once</td><td>Its log says <code>cannot read token file</code> (wrong path, shorter than 16 characters), or the port is in use (another agent is running)</td></tr>
+  <tr><td><code>desktop is not interactive (locked?)</code></td><td>The test PC's screen is locked (<a href="#pc">5.5</a>)</td></tr>
+  <tr><td>The screen locked overnight and the morning run stopped with <code>desktop is not interactive</code></td><td>Start the agent with <code>--keep-awake</code> (the log shows <code>keep-awake on</code>). If it still locks, it is an inactivity lock enforced by policy (ask your administrator)</td></tr>
+  <tr><td>Warning that UI operations take about 2 s each</td><td>A screen saver is running. Turn it off</td></tr>
+  <tr><td>Evidence screenshots are blank</td><td>The display was off (WPF content is not rendered then)</td></tr>
+  <tr><td>Firefox terminal: <code>Executable doesn't exist at …ms-playwright…</code></td><td>Playwright's Firefox is not installed: <code>tools\install-firefox.cmd</code></td></tr>
+  <tr><td>Web page text in an unexpected language</td><td>Headless browsers follow the OS language. Fix it with <code>launch.locale: en-US</code></td></tr>
+  <tr><td>MISSING in <code>check</code></td><td>The selector matches nothing. Look up the real AutomationId / CSS in an <code>explore</code> element tree. A WPF <code>ListBox</code> is virtualised by default, hiding off-screen items (<code>VirtualizingPanel.IsVirtualizing="False"</code>)</td></tr>
+  <tr><td>Action failure <code>covered by div.toast "…"</code></td><td>A web button is covered by a toast or overlay. Model the covered state with the <code>covered</code> attribute and close the overlay first</td></tr>
+  <tr><td>Slow reads right after a screen change on large UIs</td><td>Re-finding elements is proportional to the number of elements. Narrow the search with <code>path</code></td></tr>
+  <tr><td>Probe values missing from the record</td><td>Look for <code>probe pid=… -&gt; terminal …</code> in the agent log. <code>no terminal runs this process</code> means the agent did not start the target. Does the model reference the key? A home-made Node probe without <code>allowHalfOpen</code> keeps reconnecting</td></tr>
+  <tr><td>Probe reports of a second agent on the same PC get mixed up</td><td>Give one of them another <code>--probe-pipe</code> name</td></tr>
+  <tr><td>Garbled non-ASCII output in PowerShell</td><td>Windows PowerShell 5.1's default code page. Run <code>[Console]::OutputEncoding = [Text.Encoding]::UTF8</code> first, or use Windows Terminal / PowerShell 7</td></tr>
+  <tr><td>A run with <code>-Bugs</code> passed</td><td>The bug was not on. If <code>labels: bugs=</code> in <code>summary.md</code> is empty, the argument did not arrive (a full-width space or symbol typed by mistake, for example). <code>run-sample.ps1</code> before 1.27B ignored unknown arguments silently; now check that <code>planted bugs ON: …</code> is printed</td></tr>
+  <tr><td>An init command reports <code>ok</code> but did nothing</td><td>Look at <code>exitCode</code>, <code>stdout</code> and <code>stderr</code> of the <code>command</code> event in <code>events.jsonl</code> (1.30A). <code>run</code> goes through <code>cmd /c</code>, so chaining with <code>&amp;</code> on one line can silently do nothing because of quoting or error handling. Put the commands in a <code>.cmd</code> or <code>.ps1</code> file and name that in <code>run</code>. If you only need different launch settings per scenario, use <code>setup.launchWith</code></td></tr>
+  <tr><td>A script is blocked by the execution policy</td><td><code>powershell -ExecutionPolicy Bypass -File …</code> (for that process only)</td></tr>
+  <tr><td>Building from source fails</td><td>The agent or a running <code>statescope</code> holds the files. Stop them first</td></tr>
+</table>
+
+<!-- ===================================================== -->
+<h2 id="limits">15. Known limitations and security</h2>
+<ul>
+  <li>Tested on a single PC only (host, agent and sample together). Several PCs over a LAN, the tray mode and logon start, and high display scaling are untested.</li>
+  <li>Traffic is LAN-only and <strong>not encrypted</strong> (shared token + host IP allow list). Never expose an agent to untrusted networks (<a href="../../SECURITY.md">SECURITY.md</a>).</li>
+  <li>While the display is off, WPF evidence screenshots are blank; while a screen saver runs, UI operations are slow.</li>
+  <li>On very large UIs (thousands of elements) re-finding elements right after a screen change can be slow (measured on small screens only). UIA <code>all: true</code> searches again at every read: narrow it to the list with <code>path</code>.</li>
+  <li>Data sources (<code>adapter: http</code>) read unauthenticated GET endpoints only, and miss intermediate states shorter than their polling interval (300–500 ms).</li>
+  <li>Re-judging can use only recorded values (values the old run's model did not reference were not read).</li>
+  <li>Automatic exploration picks only actions written in the model and finds a bug only if a seed happens to walk the right order; timing-dependent bugs may not reproduce from the replay.</li>
+  <li>Saving in the desktop app's Setup drops comments from <code>system.yaml</code>.</li>
+  <li>Probes exist for C#, browser JavaScript and Node.js; other languages implement the pipe protocol themselves.</li>
+  <li>The package is not signed. Most of the code and documents were written with an AI coding assistant (Claude Code) under human direction and review.</li>
+</ul>
+
+<footer>
+  StateScope Installation, Configuration and Operation Manual. Screenshots were taken from the sample system (all data is fictitious).<br>
+  License: MIT (<a href="../../LICENSE">LICENSE</a>) · <a href="ja.html">日本語版</a>
+</footer>
+</main>
+</div>
+</body>
+</html>

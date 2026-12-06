@@ -1,0 +1,13 @@
+schema: 1
+scenario: name-hash
+title: 記号(#)を含む名前で受付する
+setup:
+  reset: [reset-db]
+  launch: [server, db, display, reception]
+steps:
+  - { on: reception, reach: { state: Home, within: 10s } }
+  - { on: reception, do: { click: btnNew }, reach: { state: Editing, within: 3s } }
+  - { on: reception, do: { type: { txtName: "佐藤#1" } } }
+  - { on: reception, do: { click: btnSubmit }, reach: { state: Sent, within: 5s } }
+  - { on: display, reach: { state: Listing, within: 3s } }
+  - { wait: 1s }

@@ -1,0 +1,17 @@
+schema: 1
+scenario: nav
+title: ページを行き来でき、サンプルの定義と版が出る(定義を渡して起動すると実行の画面から始まる)
+setup:
+  reset: [clean]
+  launch: [desktop]
+steps:
+  - on: desktop
+    reach:
+      state: RunIdle
+      within: 20s
+      expect: { VersionLabel.text: { pattern: "^STATESCOPE [0-9]+\\.[0-9]+[A-Z]$" }, StatusText.text: "STATUS // IDLE" }
+  - { on: desktop, reach: { state: RunIdle, within: 5s, expect: { ScenarioList.items: { contains: name-hash } } } }
+  - { on: desktop, do: { click: NavSetup }, reach: { state: Setup, within: 5s, expect: { TerminalList.count: 6 } } }
+  - { on: desktop, do: { click: NavLive }, reach: { state: LiveIdle, within: 5s } }
+  - { on: desktop, do: { click: NavReview }, reach: { state: Review, within: 5s } }
+  - { on: desktop, do: { click: NavSetup }, reach: { state: Setup, within: 5s } }

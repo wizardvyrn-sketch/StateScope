@@ -1,0 +1,21 @@
+schema: 1
+scenario: cancel
+title: 受付を取り消す
+setup:
+  reset: [reset-db]
+  launch: [server, db, display, admin, reception]
+steps:
+  - { on: reception, reach: { state: Home, within: 10s } }
+  - { on: admin, reach: { state: Ready, within: 10s } }
+  - { on: reception, do: { click: btnNew }, reach: { state: Editing, within: 3s } }
+  - { on: reception, do: { type: { txtName: "取消 次郎" } } }
+  - on: reception
+    do: { click: btnSubmit }
+    reach: { state: Sent, within: 5s }
+    capture: { num: lblNumber.value }
+  - { on: display, reach: { state: Listing, within: 3s } }
+  - { note: 管理画面の一覧に出るのを待つ(0.5 秒ごとに更新される), on: admin, reach: { state: Ready, within: 3s, expect: { lstWaiting.count: 1 } } }
+  - { on: admin, do: { type: { txtCancelNumber: "${num}" } } }
+  - { on: admin, do: { click: btnCancel }, reach: { state: Canceled, within: 3s } }
+  - { note: 表示から消える, on: display, reach: { state: Empty, within: 3s } }
+  - { wait: 2s, note: 端末間の制約の期限まで待つ }

@@ -1,0 +1,246 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using StateScope.Core.Definitions;
+
+namespace StateScope.Agent;
+
+/// <summary>
+/// エージェントが起動した対象アプリのプロセス(2.7-4)。操作できるのは、ここで起動したプロセスのウィンドウだけ(2.7-5)。
+/// 状態: notStarted / running / closed(エージェントが閉じた)/ exited(自分で終了、終了コード 0)/ crashed(終了コードが 0 以外)。
+/// 1.4A: 開発者が起動したプロセスを借りる(<see cref="Adopt"/>、run --attach)。借りたプロセスは閉じない・終了させない(手放すだけ)。
+/// </summary>
+sealed class ProcessHost : IDisposable
+{
+    private Process? _proc;
+    private bool _closedByAgent;
+    private bool _adopted;
+
+    /// <summary>借りたプロセスか(閉じない)。</summary>
+    public bool Adopted => _adopted && _proc is not null;
+
+    public int? Id => _proc is { HasExited: false } p ? p.Id : null;
+
+    public int? LastId => _proc?.Id;
+
+    public string State
+    {
+        get
+        {
+            if (_proc is null) return "notStarted";
+            if (!_proc.HasExited) return "running";
+            if (_closedByAgent) return "closed";
+            try { return _proc.ExitCode == 0 ? "exited" : "crashed"; }
+            catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { return "exited"; } // 借りたプロセスは終了コードを読めないことがある
+        }
+    }
+
+    /// <param name="output">渡すと、標準出力と標準エラーを1行ずつ渡す(ログの端末の stdout: true、1.13A)。別のスレッドから呼ばれる。</param>
+    public Process Start(LaunchDef launch, bool hidden, Action<string>? output = null)
+    {
+        Kill();
+        if (string.IsNullOrEmpty(launch.Path)) throw new InvalidOperationException("launch.path is empty");
+        var psi = new ProcessStartInfo(launch.Path, launch.Args ?? "")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = hidden,
+            WorkingDirectory = launch.WorkDir ?? Path.GetDirectoryName(launch.Path) ?? Environment.CurrentDirectory,
+        };
+        if (output is not null)
+        {
+            psi.RedirectStandardOutput = psi.RedirectStandardError = true;
+            psi.StandardOutputEncoding = psi.StandardErrorEncoding = System.Text.Encoding.UTF8;
+        }
+        psi.Environment[ProbeServer.PipeEnv] = ProbeServer.PipeName; // 起動したアプリのプローブは、このエージェントのパイプへ(1.12A)
+        foreach (var (k, v) in launch.Env) psi.Environment[k] = v;
+        // 新しいプロセスが立ち上がってから印を消す。先に消すと、起動にかかる数十ミリ秒の間、強制終了した前のプロセス
+        // (終了コードが 0 でない)が「落ちた」(crashed)に見える(1.6A の試験で、シナリオの開始直後にサーバーの crash が出た)
+        var started = new Process { StartInfo = psi };
+        if (output is not null)
+        {
+            // 読み出さないと、出力のバッファが満ちて対象のプロセスが止まる。だから必ず読み続ける
+            started.OutputDataReceived += (_, e) => { if (e.Data is not null) output(e.Data); };
+            started.ErrorDataReceived += (_, e) => { if (e.Data is not null) output(e.Data); };
+        }
+        if (!started.Start()) throw new InvalidOperationException($"failed to start {launch.Path}");
+        if (output is not null) { started.BeginOutputReadLine(); started.BeginErrorReadLine(); }
+        _proc = started;
+        _closedByAgent = false;
+        _adopted = false;
+        AgentLog.Info($"started {Path.GetFileName(launch.Path)} pid={_proc.Id}");
+        return _proc;
+    }
+
+    /// <summary>
+    /// 起動中の同じ実行ファイルのプロセスを借りる(run --attach)。launch.path と実行ファイルのパスが一致するものだけ。
+    /// 複数あれば、表示されたウィンドウを持つものを選ぶ。それでも決まらなければ誤りにする。
+    /// </summary>
+    public Process Adopt(LaunchDef launch)
+    {
+        if (string.IsNullOrEmpty(launch.Path)) throw new InvalidOperationException("launch.path is empty: nothing to attach to");
+        var full = Path.GetFullPath(launch.Path);
+        var candidates = new List<Process>();
+        foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(full)))
+        {
+            try
+            {
+                if (!p.HasExited && string.Equals(p.MainModule?.FileName, full, StringComparison.OrdinalIgnoreCase)) candidates.Add(p);
+            }
+            catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { } // 別のユーザーのプロセスなど
+        }
+        if (candidates.Count > 1) candidates = candidates.Where(p => Windows(p.Id).Any(w => w.Owner == IntPtr.Zero)).ToList();
+        if (candidates.Count == 0) throw new InvalidOperationException($"no running process of {Path.GetFileName(full)} to attach to (start it first, e.g. from the IDE)");
+        if (candidates.Count > 1) throw new InvalidOperationException($"{candidates.Count} running processes of {Path.GetFileName(full)}: cannot tell which one to attach to");
+        if (_proc is { HasExited: false } && !_adopted) Kill();
+        _proc = candidates[0];
+        _adopted = true;
+        _closedByAgent = false;
+        AgentLog.Info($"attached to {Path.GetFileName(full)} pid={_proc.Id}");
+        return _proc;
+    }
+
+    /// <summary>借りたプロセスを手放す(閉じない)。</summary>
+    private void Release()
+    {
+        AgentLog.Info($"released pid={_proc?.Id} (attached, left running)");
+        _proc = null;
+        _adopted = false;
+    }
+
+    /// <summary>
+    /// ウィンドウを閉じる要求を出し、終わらなければ強制終了する。表示されたウィンドウが無いプロセス(サーバーなど)は、
+    /// 閉じる要求を受け取れないので、待たずに終了させる(1.4A: 以前は 3 秒待ってから終了させていた)。借りたプロセスは手放すだけ。
+    /// </summary>
+    public async Task CloseAsync()
+    {
+        var p = _proc;
+        if (p is null) return;
+        if (_adopted) { Release(); return; }
+        if (p.HasExited) return;
+        _closedByAgent = true;
+        if (Windows(p.Id).Count == 0) { Kill(); return; }
+        try { p.CloseMainWindow(); } catch { }
+        try { await p.WaitForExitAsync(new CancellationTokenSource(3000).Token); } catch { }
+        if (!p.HasExited) Kill();
+    }
+
+    public void Kill()
+    {
+        var p = _proc;
+        if (p is null) return;
+        if (_adopted) { Release(); return; }
+        if (p.HasExited) return;
+        _closedByAgent = true;
+        try { p.Kill(entireProcessTree: true); p.WaitForExit(3000); } catch { }
+    }
+
+    /// <summary>
+    /// 故障の注入(1.8A): 閉じた印を付けずに強制終了する。状態は crashed(終了コードが 0 でない)になり、落ちたときと同じに見える。
+    /// 借りたプロセスには行わない。
+    /// </summary>
+    public void Crash()
+    {
+        var p = _proc;
+        if (p is null || p.HasExited) return;
+        if (_adopted) throw new InvalidOperationException("kill is not allowed on an attached process");
+        try { p.Kill(entireProcessTree: true); p.WaitForExit(3000); } catch { }
+        AgentLog.Info($"killed pid={p.Id} (fault injection)");
+    }
+
+    public void Dispose() => Kill();
+
+    // ---- プロセスの親子(プローブの申告を、起動したプロセスの子孫からも受けるため。1.10A)----
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct ProcessEntry32
+    {
+        public uint dwSize, cntUsage, th32ProcessID;
+        public IntPtr th32DefaultHeapID;
+        public uint th32ModuleID, cntThreads, th32ParentProcessID;
+        public int pcPriClassBase;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile;
+    }
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern bool Process32FirstW(IntPtr snap, ref ProcessEntry32 e);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern bool Process32NextW(IntPtr snap, ref ProcessEntry32 e);
+    [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr h);
+
+    /// <summary>
+    /// プロセスの祖先(親、親の親、…。最大 16 段)。<c>cmd /c node …</c> のように包んで起動したとき、
+    /// 申告してくるのは起動したプロセスの子なので、その祖先に端末のプロセスがあるかで決める。
+    /// </summary>
+    public static List<int> Ancestors(int pid)
+    {
+        var parent = new Dictionary<int, int>();
+        IntPtr snap = CreateToolhelp32Snapshot(0x2 /* TH32CS_SNAPPROCESS */, 0);
+        if (snap == IntPtr.Zero || snap == new IntPtr(-1)) return [];
+        try
+        {
+            var e = new ProcessEntry32 { dwSize = (uint)Marshal.SizeOf<ProcessEntry32>() };
+            for (bool ok = Process32FirstW(snap, ref e); ok; ok = Process32NextW(snap, ref e))
+                parent[(int)e.th32ProcessID] = (int)e.th32ParentProcessID;
+        }
+        finally { CloseHandle(snap); }
+        var list = new List<int>();
+        for (int cur = pid, i = 0; i < 16 && parent.TryGetValue(cur, out int pp) && pp != 0 && pp != cur && !list.Contains(pp); i++, cur = pp)
+            list.Add(pp);
+        return list;
+    }
+
+    // ---- ウィンドウ(Win32。UIA より安い)----
+
+    private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int max);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder text, int max);
+
+    public sealed record Win(IntPtr Handle, IntPtr Owner, string Title, string ClassName);
+
+    /// <summary>プロセスの、表示されているトップレベルのウィンドウ(Z オーダー順、手前から)。</summary>
+    public static List<Win> Windows(int pid)
+    {
+        var list = new List<Win>();
+        EnumWindows((h, _) =>
+        {
+            GetWindowThreadProcessId(h, out uint wpid);
+            if (wpid == pid && IsWindowVisible(h))
+            {
+                var title = new StringBuilder(512);
+                GetWindowText(h, title, title.Capacity);
+                var cls = new StringBuilder(256);
+                GetClassName(h, cls, cls.Capacity);
+                if (!IsHelperClass(cls.ToString()))
+                    list.Add(new Win(h, GetWindow(h, 4 /* GW_OWNER */), title.ToString(), cls.ToString()));
+            }
+            return true;
+        }, IntPtr.Zero);
+        return list;
+    }
+
+    /// <summary>
+    /// 補助ウィンドウのクラス名か(spec 03 §3.1.1)。ダイアログにも主ウィンドウの候補にもしない。
+    /// 1.28B: コンソールのプログラム(python.exe など)をコンソールの無い親から起動すると、疑似コンソールのウィンドウが
+    /// 対象のプロセスのウィンドウとして見え、ダイアログになっていた(S-6、試用の改善案 T-4)。
+    /// </summary>
+    public static bool IsHelperClass(string className) =>
+        className is "IME" or "MSCTFIME UI" or "tooltips_class32" or "PseudoConsoleWindow" or "ConsoleWindowClass";
+
+    /// <summary>補助ウィンドウか(UIA のウィンドウが開いたイベントの経路で使う)。</summary>
+    public static bool IsHelper(IntPtr hwnd)
+    {
+        var cls = new StringBuilder(256);
+        GetClassName(hwnd, cls, cls.Capacity);
+        return IsHelperClass(cls.ToString());
+    }
+
+    public static string Title(IntPtr hwnd)
+    {
+        var sb = new StringBuilder(512);
+        GetWindowText(hwnd, sb, sb.Capacity);
+        return sb.ToString();
+    }
+}

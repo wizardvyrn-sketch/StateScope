@@ -1,0 +1,177 @@
+namespace StateScope.Core.Definitions;
+
+/// <summary>scenarios/*.yaml: 回帰試験のシナリオ(concept §6.2)。</summary>
+public sealed class ScenarioDef
+{
+    public int Schema { get; set; }
+
+    /// <summary>シナリオ ID(コマンド行で選ぶときの名前)。省略時はファイル名。</summary>
+    public string Scenario { get; set; } = "";
+
+    public string? Title { get; set; }
+
+    public SetupDef Setup { get; set; } = new();
+
+    public List<StepDef> Steps { get; set; } = new();
+
+    /// <summary>そのシナリオを夜間の一括実行から外す。</summary>
+    public bool Skip { get; set; }
+
+    /// <summary>
+    /// 自動の探索(1.8A、ロードマップ C-1): steps の後に、モデルの状態ごとの actions から乱数の種で操作を選んで流す。
+    /// 選んだ操作は普通のステップとして記録するので、記録から再現用のシナリオを作れる。
+    /// </summary>
+    public ExploreDef? Explore { get; set; }
+}
+
+/// <summary>自動の探索の設定(1.8A)。</summary>
+public sealed class ExploreDef
+{
+    /// <summary>選ぶ操作の数(上限)。既定 30。</summary>
+    public int Steps { get; set; } = 30;
+
+    /// <summary>乱数の種。コマンド行の --seed が優先。どちらも無ければ実行のたびに決めて記録する。</summary>
+    public int? Seed { get; set; }
+
+    /// <summary>操作する端末(空ならモデルに actions を書いたすべての端末)。</summary>
+    public List<string> Terminals { get; set; } = new();
+
+    /// <summary>注入する故障(<c>{ restart: server }</c> / <c>{ kill: display }</c>)。system.yaml の端末の faults で許可したものだけ。</summary>
+    public List<ActionDef> Faults { get; set; } = new();
+
+    /// <summary>1回の選択で故障を選ぶ割合(0〜1)。既定 0.1。</summary>
+    public double FaultRate { get; set; } = 0.1;
+
+    /// <summary>2つの端末の操作を同時に出す割合(0〜1、ロードマップ C-4)。既定 0。</summary>
+    public double Parallel { get; set; }
+
+    /// <summary>各操作の後、状態記号が来なくなってからこの時間待つ(落ち着く待ち、最大 5 秒)。既定 500ms。</summary>
+    public string? Quiet { get; set; }
+
+    /// <summary>不合格の指摘が確定したら探索をやめる(再現の手順を短くする)。既定 true。</summary>
+    public bool StopOnFailure { get; set; } = true;
+}
+
+public sealed class SetupDef
+{
+    /// <summary>system.yaml で許可した初期化コマンドの名前。</summary>
+    public List<string> Reset { get; set; } = new();
+
+    /// <summary>起動する端末(順に)。シナリオの終わりに逆順に閉じる。</summary>
+    public List<string> Launch { get; set; } = new();
+
+    /// <summary>
+    /// 1.30A(T-3): このシナリオだけの起動の上書き(端末 → args / env)。uia / log の端末だけ。
+    /// args は system.yaml の args を置き換え、env は重ねる。${defs} / ${env:NAME} は起動するときに置き換える(<see cref="LaunchOverrides"/>)。
+    /// </summary>
+    public Dictionary<string, LaunchOverrideDef>? LaunchWith { get; set; }
+}
+
+/// <summary>起動の上書き1つ(1.30A)。実行ファイル・作業フォルダ・URL は変えられない。</summary>
+public sealed class LaunchOverrideDef
+{
+    /// <summary>system.yaml の args の代わりに使う引数。</summary>
+    public string? Args { get; set; }
+
+    /// <summary>system.yaml の env に重ねる環境変数(同じ名前はこちらが勝つ)。</summary>
+    public Dictionary<string, string>? Env { get; set; }
+}
+
+public sealed class StepDef
+{
+    /// <summary>操作する端末。</summary>
+    public string? On { get; set; }
+
+    /// <summary>操作。click / type / select のどれか1つ。</summary>
+    public ActionDef? Do { get; set; }
+
+    /// <summary>到達を待つ状態。</summary>
+    public ReachDef? Reach { get; set; }
+
+    /// <summary>このステップの後に値を変数に取る(以降の type などで <c>${名前}</c> と書ける)。キーは変数名、値は「要素.属性」。</summary>
+    public Dictionary<string, string>? Capture { get; set; }
+
+    /// <summary>ただ待つ("1s" など)。</summary>
+    public string? Wait { get; set; }
+
+    /// <summary>
+    /// 1.20A(G-12): このステップを終えた後(到達・capture の後)、この時間は次のステップに進まない("3s" など)。
+    /// その間も状態記号の記録と判定は続く。対象が変化を検出する間隔より短く状態を戻すと、対象がその変化を見ないことがあるので、その間を保つ。
+    /// 到達しなかった(中断する)ステップでは待たない。parallel の中には書けない(parallel のステップに書く)。
+    /// </summary>
+    public string? Hold { get; set; }
+
+    /// <summary>到達しなくても中断せずに続ける(U-5)。</summary>
+    public bool ContinueOnFailure { get; set; }
+
+    /// <summary>レポートに出す説明。</summary>
+    public string? Note { get; set; }
+
+    /// <summary>
+    /// 同時に出す操作(1.8A、ロードマップ C-4)。中のステップは on / do / wait だけ(到達はこのステップ自身の reach で待つ)。
+    /// すべての操作が終わってから、このステップの reach / quiet に進む。
+    /// </summary>
+    public List<StepDef>? Parallel { get; set; }
+
+    /// <summary>
+    /// on の端末がこの状態のときだけ行い、違えば飛ばす(1.8A)。探索が作るステップに付く(操作を選んだときの状態)。
+    /// 縮めた再現の手順で前の手順を抜いても、前提の崩れた操作で中断せずに先へ進める。
+    /// </summary>
+    public string? OnlyIn { get; set; }
+
+    /// <summary>操作の後、状態記号が来なくなってからこの時間待つ(落ち着く待ち、最大 5 秒。1.8A)。到達の状態が決まっていない操作の後に使う。</summary>
+    public string? Quiet { get; set; }
+}
+
+/// <summary>
+/// 操作。type → select → click の順に、書いたものをすべて行う(1.8A: 以前は1つだけ)。
+/// 故障の注入 restart / kill は単独で書き、on は要らない(system.yaml の端末の faults で許可したものだけ、1.8A)。
+/// </summary>
+public sealed class ActionDef
+{
+    /// <summary>押す要素。</summary>
+    public string? Click { get; set; }
+
+    /// <summary>要素 → 入力する文字列。</summary>
+    public Dictionary<string, string>? Type { get; set; }
+
+    /// <summary>要素 → 選ぶ項目の表示名。</summary>
+    public Dictionary<string, string>? Select { get; set; }
+
+    /// <summary>故障の注入: この端末の対象アプリを閉じて起動し直す(1.8A)。</summary>
+    public string? Restart { get; set; }
+
+    /// <summary>故障の注入: この端末の対象アプリを強制終了してから起動し直す(落ちたときの復旧を試す。1.8A)。</summary>
+    public string? Kill { get; set; }
+
+    /// <summary>1.23A(P-6): Web の端末で、この URL(または今のページからの相対のパス)へ行く。単独で書く。同じオリジンだけ [仮案-50]。</summary>
+    public string? Goto { get; set; }
+
+    /// <summary>1.23A(P-6): Web の端末で、ページを読み直す。単独で書く。</summary>
+    public bool Reload { get; set; }
+
+    /// <summary>
+    /// 1.31A(運用試行の改善案 T-2): 対象のプローブの命令の受け口へ送る1行。uia / log の端末だけ、単独で書く。
+    /// ${変数} と ${secret:} は type と同じく置き換える。届いたかは続く reach で確かめる。
+    /// </summary>
+    public string? Probe { get; set; }
+
+    /// <summary>故障の注入か。</summary>
+    public bool IsFault => Restart is not null || Kill is not null;
+
+    /// <summary>ページの移動(goto / reload)か。</summary>
+    public bool IsNavigation => Goto is not null || Reload;
+}
+
+public sealed class ReachDef
+{
+    /// <summary>到達を待つ端末。省略時は <c>on</c> の端末。</summary>
+    public string? Terminal { get; set; }
+
+    public string State { get; set; } = "";
+
+    public string Within { get; set; } = "5s";
+
+    /// <summary>このステップだけの追加の期待値(状態の expect に加える)。</summary>
+    public Dictionary<string, ExpectValue>? Expect { get; set; }
+}

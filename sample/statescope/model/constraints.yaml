@@ -1,0 +1,61 @@
+# 端末間の制約(時間は秒単位)
+schema: 1
+constraints:
+  - name: 受付した番号が2秒以内に表示に出る
+    when: { terminal: reception, enters: Sent }
+    then: { terminal: display, reaches: Listing, within: 2s }
+    data: { value: reception.lblNumber.value, in: display.lstWaiting.items }
+
+  - name: 2台目で受付した番号が2秒以内に表示に出る
+    when: { terminal: reception2, enters: Sent }
+    then: { terminal: display, reaches: Listing, within: 2s }
+    data: { value: reception2.lblNumber.value, in: display.lstWaiting.items }
+
+  - name: 受付した番号が2秒以内に管理画面に出る
+    when: { terminal: reception, enters: Sent }
+    then: { terminal: admin, within: 2s }
+    data: { value: reception.lblNumber.value, in: admin.lstWaiting.items }
+
+  # 1.5A: 呼出と取消は、サーバーのログの出来事をきっかけにする。管理画面からでも、API や別の道具からでも、
+  # 続けて呼び出しても(同じ状態への入り直しは enters では数えない、仮案-22)確かめられる
+  - name: 呼び出した番号が2秒以内に表示に出る
+    when: { terminal: server, event: called }
+    then: { terminal: display, within: 2s }
+    data: { value: event.num, equalTo: display.lblCalling.text }
+
+  - name: 取り消した番号が2秒以内に表示から消える
+    when: { terminal: server, event: canceled }
+    then: { terminal: display, within: 2s }
+    data: { value: event.num, notIn: display.lstWaiting.items }
+
+  - name: 表示の呼出番号は、サーバーが呼び出した番号である(原因の無い表示をしない)
+    when: { terminal: display, changes: lblCalling.text }
+    then: { terminal: server, event: called, within: 2s }
+    data: { value: display.lblCalling.text, equalTo: event.num }
+
+  - name: 受付端末が受け取った番号は、サーバーで登録された番号である
+    when: { terminal: reception, event: issued }
+    then: { terminal: server, event: registered, within: 2s }
+    data: { value: event.number, equalTo: event.num }
+
+  - name: 表示の待ちに増えた番号は、サーバーで登録された番号である(原因の無い表示をしない。1.6A)
+    when: { terminal: display, adds: lstWaiting.items }
+    then: { terminal: server, event: registered, within: 2s }
+    data: { value: display.lstWaiting.items, equalTo: event.num }
+
+  - name: 2台目の受付端末が受け取った番号は、サーバーで登録された番号である
+    when: { terminal: reception2, event: issued }
+    then: { terminal: server, event: registered, within: 2s }
+    data: { value: event.number, equalTo: event.num }
+
+# 一致の規則(1.6A、全体の整合): 操作の順序を問わず、画面の一覧がサーバーのデータ(db 端末が API から読む)と食い違わない
+agreements:
+  - name: 表示端末の待ちの番号は、サーバーの待ちの番号と一致する
+    a: display.lstWaiting.items
+    b: db.waiting.items
+    settle: 2s
+
+  - name: 管理画面の待ちの番号は、サーバーの待ちの番号と一致する
+    a: admin.lstWaiting.items
+    b: db.waiting.items
+    settle: 2s

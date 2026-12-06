@@ -1,0 +1,911 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StateScope 導入・設定・操作マニュアル</title>
+<link rel="stylesheet" href="manual.css">
+</head>
+<body>
+<div class="layout">
+<nav>
+  <div class="brand">StateScope マニュアル</div>
+  <div class="lang">日本語 · <a href="en.html">English</a></div>
+  <ol>
+    <li><a href="#intro">はじめに</a></li>
+    <li><a href="#arch">構成</a></li>
+    <li><a href="#install">導入</a>
+      <ol><li><a href="#req">必要なもの</a></li><li><a href="#unpack">配布物を展開する</a></li><li><a href="#source">ソースからビルドする</a></li></ol></li>
+    <li><a href="#first">サンプルで初回の確認</a></li>
+    <li><a href="#setup">運用の設定</a>
+      <ol><li><a href="#overview">設定の全体像</a></li><li><a href="#sample-walk">サンプルで見る</a></li><li><a href="#token">共有トークン</a></li><li><a href="#agent">エージェント</a></li><li><a href="#pc">試験 PC の設定</a></li><li><a href="#lan">複数の PC（LAN）</a></li><li><a href="#defsdir">定義フォルダ</a></li></ol></li>
+    <li><a href="#defs">定義ファイルを書く</a></li>
+    <li><a href="#run">実行して結果を読む</a></li>
+    <li><a href="#bug">バグを見つける</a></li>
+    <li><a href="#more">その他の操作</a></li>
+    <li><a href="#desktop">デスクトップ画面</a></li>
+    <li><a href="#ai">AI（Claude Code）との連携</a>
+      <ol><li><a href="#ai-example">AI で作る事例</a></li></ol></li>
+    <li><a href="#own">自分のシステムに使う</a></li>
+    <li><a href="#nightly">夜間の無人実行</a></li>
+    <li><a href="#trouble">困ったとき</a></li>
+    <li><a href="#limits">既知の制限・安全</a></li>
+  </ol>
+</nav>
+<main>
+
+<h1>StateScope 導入・設定・操作マニュアル</h1>
+<p class="lead">配布物の導入から、試験 PC の設定、定義ファイルの書き方、実行・結果の読み方、デスクトップ画面、AI との連携、夜間の無人実行までを、同梱のサンプル「受付・呼出システム」の実際の画面と出力で説明する。</p>
+<div class="warn">StateScope は公開前の試行版。確かめたのは <strong>1 台の PC</strong>（ホスト・エージェント・対象システムを同じ PC に置く）だけ。Web 端末は Edge・Chrome・Playwright の Firefox で確認した。画面写真と出力はサンプルシステムで実際に撮ったもの（データは架空）で、版の表示は撮った時点のもの。</div>
+
+<!-- ===================================================== -->
+<h2 id="intro">1. はじめに</h2>
+<p>StateScope は、複数の端末（Windows のアプリ、Web の画面、サーバー）が連動するシステムの、デバッグと回帰試験を効率化するツール群。</p>
+<ul>
+  <li>各試験 PC で動く<strong>エージェント</strong>が、画面と状態を短いテキストの<strong>状態記号</strong>にしてホストへ送る（画面 ID と、モデルが参照する要素の値だけ。変わった分だけ送る）。</li>
+  <li><strong>ホスト</strong>（CLI <code>statescope</code>、またはデスクトップ画面）が、シナリオに沿って各端末を操作し、人がレビューした<strong>あるべき状態モデル</strong>（YAML）と照合して、ステップごとに判定する。</li>
+  <li>判定に AI は使わない。同じ記録と同じモデルなら、いつでも同じ結果になる。モデルを直したら、過去の実行を<strong>再判定</strong>できる。</li>
+  <li>AI（Claude Code）は、対象の分析と定義の下書き、実行後の「要確認」の仕分けにだけ使う。</li>
+</ul>
+<table>
+  <tr><th>判定</th><th>意味</th></tr>
+  <tr><td><span class="tag ok">pass</span> 合格</td><td>期待した状態に時間内に着き、禁止状態も制約違反もなかった</td></tr>
+  <tr><td><span class="tag ng">fail</span> 不合格</td><td>禁止状態（エラーのダイアログ、異常終了、エラーのログなど）か、端末間の制約違反か、到達の時間切れ</td></tr>
+  <tr><td>needs review 要確認</td><td>モデルにない状態（未定義の状態）を見た。バグか、モデルの書き漏れかを人が決める</td></tr>
+  <tr><td>aborted 中断</td><td>操作する要素が見つからないなどで、シナリオを続けられなかった</td></tr>
+</table>
+
+<!-- ===================================================== -->
+<h2 id="arch">2. 構成</h2>
+<p>StateScope は、<strong>ホスト</strong>（判定と記録。CLI・デスクトップ画面・MCP サーバー）と、試験する PC ごとの<strong>エージェント</strong>（画面の読み取りと操作）でできている。ホストからエージェントへ WebSocket でつなぐ。</p>
+<svg class="diagram" viewBox="0 0 900 430" role="img" aria-label="StateScope の構成図">
+  <rect class="hl" x="20" y="40" width="250" height="250" rx="10"/>
+  <text class="h" x="36" y="66">ホスト（Windows PC）</text>
+  <rect class="box" x="36" y="80" width="218" height="58" rx="6"/>
+  <text class="t" x="48" y="102">statescope / デスクトップ画面</text>
+  <text class="s" x="48" y="122">シナリオ実行・判定・記録・レポート</text>
+  <rect class="box" x="36" y="148" width="218" height="58" rx="6"/>
+  <text class="t" x="48" y="170">定義フォルダ（YAML、Git 管理）</text>
+  <text class="s" x="48" y="190">system / screens / model / scenarios</text>
+  <rect class="box" x="36" y="216" width="218" height="58" rx="6"/>
+  <text class="t" x="48" y="238">runs/&lt;実行ID&gt;/</text>
+  <text class="s" x="48" y="258">events.jsonl・判定・report.html・証拠</text>
+  <rect class="box" x="20" y="320" width="250" height="80" rx="10"/>
+  <text class="t" x="36" y="346">Claude Code（任意）</text>
+  <text class="s" x="36" y="366">MCP サーバー経由で状態・結果を参照</text>
+  <text class="s" x="36" y="384">分析・定義の下書き、要確認の仕分け</text>
+  <path class="ln" d="M145 320 V290"/>
+  <rect class="hl" x="380" y="40" width="250" height="250" rx="10"/>
+  <text class="h" x="396" y="66">試験 PC（Windows、ログオン中）</text>
+  <rect class="box" x="396" y="80" width="218" height="194" rx="6"/>
+  <text class="t" x="408" y="102">StateScope.Agent</text>
+  <text class="s" x="408" y="124">UIA アダプタ（WPF / WinForms）</text>
+  <text class="s" x="408" y="144">Web アダプタ（Playwright）</text>
+  <text class="s" x="408" y="164">ログ・データ源（http）のアダプタ</text>
+  <text class="s" x="408" y="184">プローブの受け口（名前付きパイプ）</text>
+  <text class="s" x="408" y="204">対象アプリの起動・終了</text>
+  <text class="s" x="408" y="224">ダイアログの見張り（25ms）</text>
+  <text class="s" x="408" y="244">既定: 127.0.0.1:7700 で待ち受け</text>
+  <path class="ac" d="M270 150 H380"/>
+  <text class="lt" x="282" y="140">WebSocket</text>
+  <text class="lt" x="282" y="170">トークン認証</text>
+  <rect class="box" x="700" y="40" width="180" height="58" rx="6"/>
+  <text class="t" x="712" y="64">受付端末（WPF）</text>
+  <text class="s" x="712" y="84">reception</text>
+  <rect class="box" x="700" y="110" width="180" height="58" rx="6"/>
+  <text class="t" x="712" y="134">呼出表示（WinForms）</text>
+  <text class="s" x="712" y="154">display ＋ プローブ</text>
+  <rect class="box" x="700" y="180" width="180" height="58" rx="6"/>
+  <text class="t" x="712" y="204">管理画面（Edge）</text>
+  <text class="s" x="712" y="224">admin（ヘッドレス）</text>
+  <rect class="box" x="700" y="250" width="180" height="58" rx="6"/>
+  <text class="t" x="712" y="274">サーバー</text>
+  <text class="s" x="712" y="294">server（ログ）・db（API）</text>
+  <path class="ln" d="M630 100 H660 V69 H700 M660 100 V139 H700 M660 139 V209 H700 M660 209 V279 H700"/>
+  <text class="lt" x="420" y="320">サンプルでは、ホスト・エージェント・対象システムを 1 台の PC に置く</text>
+  <text class="s" x="420" y="340">実運用では試験 PC ごとにエージェントを置き、LAN でホストからつなぐ（未確認）</text>
+</svg>
+<table>
+  <tr><th>部品</th><th>配布物の場所</th><th>置く PC</th><th>注意</th></tr>
+  <tr><td>ホスト <code>statescope.exe</code></td><td><code>bin\host\</code></td><td>試験を指揮する PC（1 台）</td><td>定義フォルダと実行の記録（<code>runs\</code>）を持つ。<code>statescope help</code> でコマンドの一覧</td></tr>
+  <tr><td>デスクトップ画面 <code>StateScope.Desktop.exe</code></td><td><code>bin\desktop\</code></td><td>ホストと同じ PC</td><td>ホストと同じ処理を画面から呼ぶ（<a href="#desktop">10 章</a>）</td></tr>
+  <tr><td>エージェント <code>StateScope.Agent.exe</code></td><td><code>bin\agent\</code></td><td>試験する各 PC</td><td><strong>ログオンしてロックしていないデスクトップで動かす</strong>（UI Automation の制約。Windows サービスにはできない）</td></tr>
+  <tr><td>プローブ（任意）</td><td><code>probes\</code></td><td>対象アプリに組み込む</td><td>画面 ID や画面に出ない内部状態を申告する。エージェントが無いときは何もしない</td></tr>
+  <tr><td>Claude Code（任意）</td><td><code>ai\statescope-setup\</code>（スキル）</td><td>ホストと同じ PC</td><td>判定には使わない（<a href="#ai">11 章</a>）</td></tr>
+</table>
+
+<!-- ===================================================== -->
+<h2 id="install">3. 導入</h2>
+<h3 id="req">3.1 必要なもの</h3>
+<table>
+  <tr><th>もの</th><th>要る PC</th><th>入れ方</th></tr>
+  <tr><td>Windows 10 / 11（x64）</td><td>すべて</td><td>—</td></tr>
+  <tr><td>.NET 10 Desktop Runtime（x64）</td><td>すべて</td><td><code>winget install Microsoft.DotNet.DesktopRuntime.10</code> か <a href="https://dotnet.microsoft.com/download/dotnet/10.0">dotnet.microsoft.com</a></td></tr>
+  <tr><td>ASP.NET Core Runtime 10（x64）</td><td>エージェントの PC（サンプルのサーバーも使う）</td><td><code>winget install Microsoft.DotNet.AspNetCore.10</code></td></tr>
+  <tr><td>Microsoft Edge か Google Chrome</td><td>Web の端末を動かす PC</td><td>インストール済みのものを使う（Playwright のブラウザのダウンロードは要らない）</td></tr>
+  <tr><td>Playwright の Firefox（任意）</td><td><code>browser: firefox</code> の端末を動かす PC</td><td>配布物の <code>tools\install-firefox.cmd</code>（約 100 MB をダウンロード、<code>%LOCALAPPDATA%\ms-playwright</code> に入る）</td></tr>
+  <tr><td>Claude Code（任意）</td><td>ホストの PC</td><td>AI での分析・下書き・仕分けに使う（<a href="#ai">11 章</a>）</td></tr>
+</table>
+<p>ランタイムが入っているかは <code>dotnet --list-runtimes</code> で確かめる（<code>Microsoft.WindowsDesktop.App 10.*</code> と <code>Microsoft.AspNetCore.App 10.*</code> が出ればよい）。</p>
+
+<h3 id="unpack">3.2 配布物を展開する</h3>
+<ol class="steps">
+  <li>ZIP（<code>StateScope-&lt;版&gt;-win-x64.zip</code>）と、一緒に配る <code>.sha256</code> の値を照合する: <code>Get-FileHash -Algorithm SHA256 StateScope-&lt;版&gt;-win-x64.zip</code></li>
+  <li><strong>展開する前に</strong> ZIP を右クリック →「プロパティ」→「許可する」にチェック →「OK」。実行ファイルは署名していないため、許可しないと展開した各ファイルにインターネットからの印が付き、起動のたびに Windows SmartScreen の警告が出る。</li>
+  <li>好きなフォルダに展開する（以下の例では <code>C:\StateScope</code>）。管理者の権限は要らない。エージェントを置く各 PC にも同じものを展開する（エージェントだけを使う PC でも、配布物を丸ごと置けばよい）。</li>
+  <li>（任意）<code>C:\StateScope\bin\host</code> を環境変数 <code>PATH</code> に足すと、どこからでも <code>statescope</code> と打てる。以下では <code>statescope</code> は <code>C:\StateScope\bin\host\statescope.exe</code> のこと。</li>
+</ol>
+<table>
+  <tr><th>フォルダ</th><th>中身</th></tr>
+  <tr><td><code>bin\host\</code>, <code>bin\agent\</code>, <code>bin\desktop\</code></td><td>ホスト、エージェント、デスクトップ画面（それぞれ別のフォルダ。混ぜない）</td></tr>
+  <tr><td><code>probes\</code></td><td><code>csharp\StateScope.Probe.dll</code>（netstandard2.0）、<code>node\statescope-probe.js</code>、<code>python\statescope_probe.py</code></td></tr>
+  <tr><td><code>sample\</code></td><td>サンプルシステムの実行ファイル（<code>apps\</code>）と定義フォルダ（<code>statescope\</code>）</td></tr>
+  <tr><td><code>docs\</code></td><td>このマニュアル（<code>guide\</code>）、AI 向けの要領書（<code>ai\setup-guide.md</code>、英語）</td></tr>
+  <tr><td><code>ai\statescope-setup\</code></td><td>Claude Code のスキル</td></tr>
+  <tr><td><code>tools\</code></td><td><code>run-sample.ps1</code>（サンプルで試す）、<code>install-firefox.cmd</code></td></tr>
+  <tr><td>ルート</td><td><code>README.md</code>、<code>LICENSE</code>、<code>THIRD-PARTY-NOTICES.md</code>、<code>licenses\</code>、<code>SECURITY.md</code>、<code>BUILD-INFO.txt</code>（版）</td></tr>
+</table>
+<p>アンインストールはフォルダを消すだけ。ほかに残るのは <code>%LOCALAPPDATA%\StateScope\</code>（エージェントの既定のログとトークン、デスクトップ画面の設定 <code>desktop.json</code>）と、Firefox を入れたときの <code>%LOCALAPPDATA%\ms-playwright\</code>。</p>
+
+<h3 id="source">3.3 ソースからビルドする（開発者向け）</h3>
+<p>.NET 10 SDK を入れ、リポジトリのフォルダ（以下 <code>&lt;repo&gt;</code>）で:</p>
+<pre><code><span class="p">PS&gt;</span> dotnet build StateScope.slnx
+<span class="p">PS&gt;</span> dotnet test StateScope.slnx
+<span class="p">PS&gt;</span> powershell -ExecutionPolicy Bypass -File deploy/build.ps1     <span class="c"># 配布物を deploy/out/ に作る（Python 3 があれば個人情報の検査も）</span></code></pre>
+<p>ソースのまま使うときは、<code>statescope</code> を <code>dotnet run --project src/StateScope.Host --</code>（または <code>src/StateScope.Host/bin/Debug/net10.0/statescope.exe</code>）、エージェントを <code>src/StateScope.Agent/bin/Debug/net10.0-windows/StateScope.Agent.exe</code> と読み替える。サンプルの定義は <code>sample/statescope/</code>。エージェントや実行中の <code>statescope</code> がファイルを使っている間はビルドが失敗するので、先に止める。</p>
+
+<!-- ===================================================== -->
+<h2 id="first">4. サンプルで初回の確認</h2>
+<p>同梱のサンプルは、架空の窓口の「受付・呼出システム」。窓口で受付番号を発行し、待合室の表示に出し、係員が管理画面から呼び出す。3 種類のクライアント（WPF / WinForms / Web）とサーバーが連動する。</p>
+<table>
+  <tr><th>端末（論理名）</th><th>種類</th><th>役割</th><th>StateScope での読み方</th></tr>
+  <tr><td>受付端末 <code>reception</code></td><td>WPF アプリ</td><td>名前を入れて受付し、受付番号（A0001 …）を出す</td><td>UI Automation（UIA）＋ プローブ（C#）</td></tr>
+  <tr><td>呼出表示 <code>display</code></td><td>WinForms アプリ</td><td>待ちの番号と呼出中の番号を表示する。サーバーから SignalR で通知を受ける</td><td>UIA ＋ プローブで画面 ID と接続の状態を申告</td></tr>
+  <tr><td>管理画面 <code>admin</code></td><td>Web（ブラウザー）</td><td>待ちの一覧、次を呼ぶ、番号の取消</td><td>Playwright（Edge、ヘッドレス）</td></tr>
+  <tr><td>サーバー <code>server</code> / <code>db</code></td><td>ASP.NET Core ＋ SQLite</td><td>受付番号の発行と通知。ログを JSON でファイルに出す</td><td>ログの転送 / 一覧の API を読むデータ源</td></tr>
+</table>
+<div class="shots">
+  <figure><img src="img/reception-home.png" width="300" alt="受付端末のホーム画面"><figcaption>受付端末: ホーム</figcaption></figure>
+  <figure><img src="img/reception-edit.png" width="300" alt="受付端末の入力画面"><figcaption>受付端末: 入力</figcaption></figure>
+  <figure><img src="img/reception-done.png" width="300" alt="受付端末の完了画面"><figcaption>受付端末: 完了（受付番号 A0001）</figcaption></figure>
+</div>
+<div class="shots">
+  <figure><img src="img/display-waiting.png" width="240" alt="呼出表示（待ち1件）"><figcaption>呼出表示: お待ちの番号</figcaption></figure>
+  <figure><img src="img/display-calling.png" width="240" alt="呼出表示（呼出中）"><figcaption>呼出表示: 呼出中</figcaption></figure>
+  <figure><img src="img/admin-waiting.png" width="420" alt="管理画面"><figcaption>管理画面: 待ち一覧</figcaption></figure>
+</div>
+
+<h3>4.1 一度に試す（スクリプト）</h3>
+<pre><code><span class="p">PS C:\StateScope&gt;</span> powershell -ExecutionPolicy Bypass -File tools\run-sample.ps1
+agent started (pid 15920, log C:\StateScope\sample\statescope\runs\agent.log)
+planted bugs: none (all scenarios should pass)
+run 20261206-082717: 7 scenario(s) -&gt; C:\StateScope\sample\statescope\runs\20261206-082717
+  call-twice ... <span class="ok">pass</span> (7.8s)
+  call ... <span class="ok">pass</span> (6.6s)
+  cancel ... <span class="ok">pass</span> (6.6s)
+  concurrent-register ... <span class="ok">pass</span> (7.6s)
+  name-hash ... <span class="ok">pass</span> (4.6s)
+  name-symbol ... <span class="ok">pass</span> (4.5s)
+  register ... <span class="ok">pass</span> (6.4s)
+coverage: states 13/15, transitions 14, constraints triggered 9/9; not visited: admin.NothingToCall, display.Connecting
+result: <span class="ok">pass</span>  (report: C:\StateScope\sample\statescope\runs\20261206-082717\report.html)
+agent stopped</code></pre>
+<p>スクリプトは、共有トークンを作り（初回だけ）、エージェントを起動し、全シナリオを流し、エージェントを止める。受付端末と呼出表示のウィンドウが画面の左上に出る（アクティブにはならない。閉じない）。<code>-Scenario register</code> で一部だけ、<code>-Bugs flash-dialog</code> で仕込んだバグを有効にして流せる（<a href="#bug">8 章</a>）。そのときは最初に <code>planted bugs ON: flash-dialog</code> と出る。出なければバグは有効になっていない（引数の打ち間違い。知らない引数・バグの名前はエラーで止まる）。<code>report.html</code> をブラウザーで開いて結果を見る（<a href="#run">7 章</a>）。</p>
+
+<h3>4.2 手で一つずつ試す</h3>
+<p>普段の使い方と同じ手順。PowerShell を 2 つ開く。</p>
+<pre><code><span class="c"># 1) 共有トークンを作る（初回だけ）</span>
+<span class="p">PS C:\StateScope&gt;</span> bin\host\statescope.exe token new sample\statescope\secrets\agent.token
+<span class="c"># 2) 別の PowerShell でエージェントを起動したままにする（Ctrl+C で止まる）</span>
+<span class="p">PS C:\StateScope&gt;</span> bin\agent\StateScope.Agent.exe --token-file sample\statescope\secrets\agent.token --no-tray --log sample\statescope\runs\agent.log
+<span class="c"># 3) 定義を検証して流す</span>
+<span class="p">PS C:\StateScope&gt;</span> bin\host\statescope.exe validate sample\statescope
+<span class="ok">ok: 6 terminals, 5 modeled, 9 constraints, 8 scenarios (model …)</span>
+<span class="p">PS C:\StateScope&gt;</span> bin\host\statescope.exe run sample\statescope
+<span class="c"># または画面から</span>
+<span class="p">PS C:\StateScope&gt;</span> bin\desktop\StateScope.Desktop.exe --defs sample\statescope</code></pre>
+<div class="note">エージェントは画面を持たない（WinExe）ので、PowerShell から起動するとすぐにプロンプトに戻る。動いているかはログ（上の例では <code>sample\statescope\runs\agent.log</code>、<code>--log</code> を省けば <code>%LOCALAPPDATA%\StateScope\agent.log</code>）に <code>listening</code> が出たことで確かめる。止めるときは <code>Stop-Process -Name StateScope.Agent</code>。</div>
+<p>エージェントのログの例（画面の値は書かない）。ホストがつながると、対象アプリを起動していく:</p>
+<pre><code>INF StateScope Agent 1.26A starting: name=pc1 listen=127.0.0.1:7700 allow=127.0.0.1
+INF listening (probe pipe statescope-probe)
+INF host connected from 127.0.0.1 (host version 1.26A)
+INF started Sample.Server.exe pid=15920
+INF started Sample.Display.exe pid=21916
+INF started Sample.Reception.exe pid=18824</code></pre>
+
+<!-- ===================================================== -->
+<h2 id="setup">5. 運用の設定</h2>
+<h3 id="overview">5.1 設定の全体像</h3>
+<p>StateScope を動かすのに要る設定は、ほとんどが<strong>ホストの PC の「定義フォルダ」</strong>に入る。試験 PC 側に要るのは、エージェントの起動オプションと、ホストと同じトークンのファイルだけ。プローブは任意で、対象アプリのコードに組み込む。</p>
+<svg class="diagram" viewBox="0 0 920 390" role="img" aria-label="設定の全体像">
+  <rect class="hl" x="20" y="30" width="420" height="340" rx="10"/>
+  <text class="h" x="36" y="54">ホストの PC</text>
+  <rect class="box" x="36" y="66" width="262" height="292" rx="6"/>
+  <text class="t" x="48" y="86" font-weight="700">① 定義フォルダ（例 sample\statescope\）</text>
+  <text class="t" x="48" y="112">② system.yaml</text>
+  <text class="s" x="66" y="128">接続先（エージェント）・端末・起動方法</text>
+  <text class="t" x="48" y="150">③ screens\&lt;端末&gt;.yaml</text>
+  <text class="s" x="66" y="166">画面の見分け方・読む要素</text>
+  <text class="t" x="48" y="188">④ model\&lt;端末&gt;.yaml, constraints.yaml</text>
+  <text class="s" x="66" y="204">あるべき状態・禁止状態・端末間の約束</text>
+  <text class="t" x="48" y="226">⑤ scenarios\*.yaml</text>
+  <text class="s" x="66" y="242">操作の手順と、各ステップで待つ状態</text>
+  <text class="t" x="48" y="264">⑥ secrets\agent.token</text>
+  <text class="s" x="66" y="280">トークン（合言葉。Git に入れない）</text>
+  <text class="t" x="48" y="302">⑨ runs\&lt;実行ID&gt;\</text>
+  <text class="s" x="66" y="318">実行の記録・レポート（自動で作られる）</text>
+  <text class="s" x="48" y="344">対象のリポジトリに置き、Git で管理する</text>
+  <rect class="box" x="312" y="66" width="114" height="112" rx="6"/>
+  <text class="t" x="322" y="90">statescope</text>
+  <text class="t" x="322" y="110">デスクトップ画面</text>
+  <text class="s" x="322" y="134">① を読み、</text>
+  <text class="s" x="322" y="152">流して判定する</text>
+  <path class="ln" d="M298 122 H312"/>
+  <path class="ac" d="M426 122 H536"/>
+  <text class="lt" x="446" y="110">WebSocket</text>
+  <text class="lt" x="446" y="142">⑥ トークン</text>
+  <rect class="hl" x="520" y="30" width="380" height="340" rx="10"/>
+  <text class="h" x="536" y="54">試験 PC（ログオン中。ホストと同じでもよい）</text>
+  <rect class="box" x="536" y="66" width="348" height="96" rx="6"/>
+  <text class="t" x="548" y="90">StateScope.Agent.exe</text>
+  <text class="s" x="548" y="112">⑦ 起動オプション: --token-file（⑥ と同じ中身）</text>
+  <text class="s" x="548" y="130">　--listen / --allow（つないでよいホスト）</text>
+  <text class="s" x="548" y="148">② の launch に従って対象アプリを起動する</text>
+  <path class="ln" d="M710 162 V196"/>
+  <text class="lt" x="718" y="184">起動・読み取り・操作</text>
+  <rect class="box" x="536" y="196" width="348" height="162" rx="6"/>
+  <text class="t" x="548" y="220">対象アプリ（受付端末・表示・Web・サーバー）</text>
+  <text class="s" x="548" y="242">画面の要素 ← ③ で読む（AutomationId / data-testid）</text>
+  <text class="s" x="548" y="260">ログのファイル ← ② の log で読む</text>
+  <rect class="box dash" x="552" y="276" width="316" height="66" rx="6"/>
+  <text class="t" x="564" y="298">⑧ プローブ（任意、コードに組み込む）</text>
+  <text class="s" x="564" y="318">StateProbe.Event("ticket.issued", …)</text>
+  <text class="s" x="564" y="334">→ 名前付きパイプでエージェントへ</text>
+</svg>
+<table>
+  <tr><th>#</th><th>名前</th><th>何か（1 行の例）</th><th>形式と作り方 → 置き場所・設定する所</th></tr>
+  <tr><td>①</td><td>定義フォルダ</td><td>試験の内容の一式。対象システム 1 つに 1 つ<div class="ex">例: <code>statescope run C:\work\myapp\statescope</code></div></td><td>フォルダ。<code>sample\statescope\</code> を写して直すか、AI に下書きさせる（<a href="#ai">11 章</a>）<br>→ ホストの PC。CLI の引数、デスクトップ画面は「設定」→「定義フォルダ」</td></tr>
+  <tr><td>②</td><td><code>system.yaml</code></td><td>どの PC のエージェントに、どのアプリを、どう起動させ、どう読むか<div class="ex">例: <code>reception: { agent: local, adapter: uia, launch: { path: ../apps/Reception/Sample.Reception.exe } }</code></div></td><td>YAML。テキストエディターか、デスクトップ画面の「設定」で編集<br>→ 定義フォルダの直下（1 つだけ）</td></tr>
+  <tr><td>③</td><td><code>screens\&lt;端末&gt;.yaml</code></td><td>今どの画面か（タイトル・URL・要素の有無）と、読む要素の探し方<div class="ex">例: <code>- { id: Done, title: "^受付 - 完了$" }</code></div></td><td>YAML。端末ごとに 1 つ。テキストエディター<br>→ <code>screens\</code></td></tr>
+  <tr><td>④</td><td><code>model\&lt;端末&gt;.yaml</code>、<code>model\constraints.yaml</code></td><td>あるべき状態、出たら不合格の状態、端末をまたぐ約束（時間・データ）<div class="ex">例: <code>Sent: { screen: Done, expect: { lblNumber.value: { pattern: "^A[0-9]{4}$" } } }</code></div></td><td>YAML。人がレビューする中心のファイル<br>→ <code>model\</code></td></tr>
+  <tr><td>⑤</td><td><code>scenarios\*.yaml</code></td><td>操作の手順と、各ステップで待つ状態<div class="ex">例: <code>- { on: reception, do: { click: btnSubmit }, reach: { state: Sent, within: 5s } }</code></div></td><td>YAML。1 ファイル 1 シナリオ<br>→ <code>scenarios\</code>。デスクトップ画面の「実行」で選べる</td></tr>
+  <tr><td>⑥</td><td>トークン</td><td>ホストとエージェントの合言葉（共有の秘密）。同じ中身のファイルを両方が持つ<div class="ex">例: <code>tokenFile: secrets/agent.token</code></div></td><td>ランダムな文字列 1 行のファイル。<code>statescope token new</code> か、「設定」→「トークンを作る」<br>→ ホスト: <code>system.yaml</code> の <code>tokenFile</code>（既定 <code>secrets\agent.token</code>）。エージェント: <code>--token-file</code></td></tr>
+  <tr><td>⑦</td><td>エージェントの起動オプション</td><td>試験 PC での待ち受けのアドレスと、つないでよいホスト<div class="ex">例: <code>StateScope.Agent.exe --token-file C:\StateScope\secrets\agent.token</code></div></td><td>コマンドラインの引数（<a href="#agent">5.4</a>）<br>→ 試験 PC。起動のショートカットかスクリプト</td></tr>
+  <tr><td>⑧</td><td>プローブ（任意）</td><td>対象アプリの中から、画面 ID・画面に出ない値・出来事を申告する小さな部品<div class="ex">例: <code>StateProbe.Event("ticket.issued", ("number", n));</code></div></td><td>ライブラリ（C# の DLL、ブラウザーの JS、Node.js）。対象のソースに組み込んでビルドする（<a href="#own">12 章</a>）<br>→ 対象アプリのコード。申告したキーを ④ で使う</td></tr>
+  <tr><td>⑨</td><td><code>runs\</code></td><td>実行の記録とレポート<div class="ex">例: <code>runs\20261206-082717\report.html</code></div></td><td>実行のたびに自動で作られる<br>→ 定義フォルダの下。<strong>Git に入れない</strong>（画面の値が入る）</td></tr>
+</table>
+<h4>名前でつながる</h4>
+<p>ファイルどうしは<strong>同じ名前を書くこと</strong>でつながる。どこかで名前を変えたら、使っている所もすべて直す（<code>statescope validate</code> が食い違いを見つける）。</p>
+<table>
+  <tr><th>名前（サンプルの例）</th><th>決める所</th><th>使う所</th></tr>
+  <tr><td>エージェント名 <code>local</code></td><td>② <code>agents:</code> のキー</td><td>② 各端末の <code>agent:</code></td></tr>
+  <tr><td>端末名 <code>reception</code></td><td>② <code>terminals:</code> のキー</td><td>③ <code>terminal:</code>、④ <code>terminals:</code> の下・<code>constraints</code> の <code>terminal:</code>、⑤ <code>on:</code>、値の参照 <code>reception.lblNumber.value</code></td></tr>
+  <tr><td>要素名 <code>lblNumber</code></td><td>対象アプリの AutomationId（違う名前で読むなら ③ <code>elements:</code>）</td><td>④ <code>expect</code> の <code>lblNumber.value</code>、⑤ <code>click:</code> / <code>type:</code> / <code>capture:</code></td></tr>
+  <tr><td>画面 ID <code>Done</code></td><td>③ <code>screens:</code> の <code>id</code>（またはプローブの <code>Screen("…")</code>）</td><td>④ 状態の <code>screen:</code></td></tr>
+  <tr><td>状態名 <code>Sent</code></td><td>④ <code>states:</code> のキー</td><td>⑤ <code>reach: { state: Sent }</code>、④ constraints の <code>enters</code> / <code>reaches</code></td></tr>
+  <tr><td>出来事 <code>issued</code></td><td>④ <code>events:</code>（プローブの <code>ticket.issued</code> やログの行に名前を付ける）</td><td>④ constraints の <code>when: { event: … }</code></td></tr>
+  <tr><td>コマンド名 <code>reset-db</code></td><td>② <code>commands:</code></td><td>⑤ <code>setup: { reset: [reset-db] }</code></td></tr>
+  <tr><td>秘密 <code>admin-pass</code></td><td><code>secrets\admin-pass</code> のファイル（Git に入れない）</td><td>⑤ <code>${secret:admin-pass}</code></td></tr>
+</table>
+<h4>作る順番</h4>
+<ol class="steps">
+  <li>定義フォルダを作る（サンプルを写すか AI に下書きさせる）。<code>.gitignore</code> に <code>runs/</code>・<code>secrets/</code> を書く（<a href="#defsdir">5.7</a>）。</li>
+  <li>トークンを作る（<a href="#token">5.3</a>）→ 試験 PC でエージェントを起動する（<a href="#agent">5.4</a>）。</li>
+  <li>② <code>system.yaml</code> に端末を書く → ③ <code>screens</code> を書き、<code>statescope check --launch</code> で要素が見つかるかを確かめる。</li>
+  <li>④ <code>model</code> と ⑤ <code>scenarios</code> を書く → <code>statescope validate</code> → <code>statescope run</code>。</li>
+</ol>
+<p>書き方の詳細は <a href="#defs">6 章</a>。次の 5.2 で、これらをサンプルの実際のファイルで見る。</p>
+
+<h3 id="sample-walk">5.2 サンプルで見る: 1 つの確かめが、どのファイルにどう書かれているか</h3>
+<p>サンプルの定義フォルダ（配布物の <code>sample\statescope\</code>）を、確かめごと「<strong>受付した番号が 2 秒以内に呼出表示に出る</strong>」に沿って読む。以下の抜粋は実際のファイルから取った（一部を省いた）。<span class="klegend">黄色</span>の名前が、ファイルどうしをつなぐ名前。</p>
+<pre><code>sample\
+├─ apps\Reception\Sample.Reception.exe   <span class="c"># 対象アプリ（受付端末、WPF）。ほかに Display（WinForms）、Server</span>
+└─ statescope\                           <span class="c"># ① 定義フォルダ</span>
+   ├─ system.yaml                        <span class="c"># ② 端末 6 つ（server, db, reception, reception2, display, admin）</span>
+   ├─ screens\reception.yaml, display.yaml, admin.yaml        <span class="c"># ③</span>
+   ├─ model\reception.yaml, display.yaml, admin.yaml, server.yaml, constraints.yaml   <span class="c"># ④</span>
+   ├─ scenarios\register.yaml ほか 8 本   <span class="c"># ⑤</span>
+   ├─ secrets\agent.token                <span class="c"># ⑥ 初回に run-sample.ps1 が作る</span>
+   └─ runs\                              <span class="c"># ⑨ 実行のたびに増える</span></code></pre>
+<ol class="steps">
+  <li><b>対象アプリのコード</b>（受付端末のソース。参考）: 画面の部品に AutomationId を付けてある。これが StateScope から見た<b>要素名</b>になる。
+<pre><code>AutomationProperties.SetAutomationId(_txtName, "<span class="k">txtName</span>");   <span class="c">// 名前の入力欄</span>
+_lblNumber = Text("", "<span class="k">lblNumber</span>");                           <span class="c">// 受付番号の表示（ID を付けるヘルパー）</span>
+StateProbe.Event("<span class="k">ticket.issued</span>", ("number", _lblNumber.Text)); <span class="c">// ⑧ プローブ: 番号を受け取った出来事</span></code></pre></li>
+  <li><b>② system.yaml</b>: エージェントの場所、トークン、端末 <code>reception</code> の起動方法、データを消すコマンド。
+<pre><code>tokenFile: <span class="k">secrets/agent.token</span>         <span class="c"># ⑥ のファイル</span>
+agents:
+  <span class="k">local</span>: { address: "127.0.0.1:7700" }   <span class="c"># エージェント（同じ PC）</span>
+terminals:
+  <span class="k">reception</span>:
+    agent: <span class="k">local</span>
+    adapter: uia                        <span class="c"># WPF なので UI Automation で読む</span>
+    launch:
+      path: ../apps/Reception/Sample.Reception.exe
+      env: { SAMPLE_BUGS: "${env:SAMPLE_BUGS}" }   <span class="c"># 仕込んだバグのスイッチを渡す</span>
+  <span class="k">display</span>:
+    agent: local
+    adapter: uia
+    launch: { path: ../apps/Display/Sample.Display.exe }
+commands:
+  <span class="k">reset-db</span>: { run: '…runs\sample.db を消す…' }   <span class="c"># シナリオの前にデータを空にする</span></code></pre>
+  デスクトップ画面の「設定」で開くと、この内容が端末の一覧と各端末の欄（種類・実行ファイル・環境変数）として出る。</li>
+  <li><b>③ screens\reception.yaml</b>: ウィンドウのタイトルで、今どの画面かを決める。
+<pre><code>terminal: <span class="k">reception</span>
+screens:
+  - { id: Home, title: "^受付 - ホーム$" }
+  - { id: Edit, title: "^受付 - 入力$" }
+  - { id: <span class="k">Done</span>, title: "^受付 - 完了$" }
+dialogs:
+  - { id: <span class="k">ErrorDialog</span>, title: "^エラー$" }</code></pre>
+  <code>elements:</code> を書いていないので、<code>lblNumber</code> は AutomationId <code>lblNumber</code> をそのまま探す。呼出表示（<code>screens\display.yaml</code>）は、プローブが申告する画面 ID <code>Board</code> をタイトルより優先する。</li>
+  <li><b>④ model\reception.yaml / display.yaml</b>: 画面と値の組み合わせに状態の名前を付け、出たら不合格の状態を書く。
+<pre><code>terminals:
+  <span class="k">reception</span>:
+    states:
+      <span class="k">Sent</span>:                                 <span class="c"># 受付が済んだ: 完了画面に A0001 形式の番号</span>
+        screen: <span class="k">Done</span>
+        expect: { <span class="k">lblNumber</span>.value: { pattern: "^A[0-9]{4}$" } }
+    events:
+      issued: { probe: <span class="k">ticket.issued</span> }    <span class="c"># ⑧ の出来事に名前を付ける</span>
+    forbidden:
+      - { dialog: <span class="k">ErrorDialog</span>, name: error dialog }   <span class="c"># 一瞬でも出たら不合格（flash-dialog を捕まえる）</span>
+<span class="c"># model\display.yaml</span>
+  <span class="k">display</span>:
+    states:
+      <span class="k">Listing</span>: { screen: Board, expect: { lstWaiting.count: { min: 1 }, lblStatus.text: 接続中 } }</code></pre></li>
+  <li><b>④ model\constraints.yaml</b>: 端末をまたぐ約束。受付が <code>Sent</code> に入ったら、2 秒以内に表示が <code>Listing</code> になり、その番号が待ちの一覧にあること。
+<pre><code>constraints:
+  - name: 受付した番号が2秒以内に表示に出る
+    when: { terminal: <span class="k">reception</span>, enters: <span class="k">Sent</span> }
+    then: { terminal: <span class="k">display</span>, reaches: <span class="k">Listing</span>, within: 2s }
+    data: { value: <span class="k">reception.lblNumber</span>.value, in: <span class="k">display</span>.lstWaiting.items }</code></pre></li>
+  <li><b>⑤ scenarios\register.yaml</b>: 操作の手順。どの端末で何をして、どの状態まで待つか。
+<pre><code>scenario: register
+setup:
+  reset: [<span class="k">reset-db</span>]                         <span class="c"># ② のコマンド</span>
+  launch: [server, db, <span class="k">display</span>, admin, <span class="k">reception</span>]   <span class="c"># ② の端末を順に起動</span>
+steps:
+  - { on: <span class="k">reception</span>, reach: { state: Home, within: 10s } }
+  - { on: <span class="k">reception</span>, do: { click: btnNew }, reach: { state: Editing, within: 3s } }
+  - { on: <span class="k">reception</span>, do: { type: { <span class="k">txtName</span>: "テスト 太郎" } } }
+  - { on: <span class="k">reception</span>, do: { click: btnSubmit }, reach: { state: <span class="k">Sent</span>, within: 5s } }   <span class="c"># ここで ④ の約束が動き出す</span></code></pre></li>
+  <li><b>⑥ トークンと ⑦ エージェント</b>: <code>tools\run-sample.ps1</code> は、初回にトークンを作り、同じファイルでエージェントを起動している。手でやると:
+<pre><code><span class="p">PS C:\StateScope&gt;</span> bin\host\statescope.exe token new sample\statescope\<span class="k">secrets\agent.token</span>
+<span class="p">PS C:\StateScope&gt;</span> bin\agent\StateScope.Agent.exe --token-file sample\statescope\<span class="k">secrets\agent.token</span> --no-tray</code></pre></li>
+  <li><b>⑨ 流した結果</b>: <code>runs\&lt;実行ID&gt;\report.html</code> の時系列の図に、<code>reception</code> が <code>Sent</code> に入った時刻と、<code>display</code> が <code>Listing</code> になった時刻が並ぶ。2 秒を超えると、約束の名前「受付した番号が2秒以内に表示に出る」で不合格になる（<a href="#report-diagrams">7 章</a>の図は、バグ stale-notify でそうなった例）。</li>
+</ol>
+<h3 id="token">5.3 共有トークン</h3>
+<p>ホストとすべてのエージェントが、同じトークンのファイルを使う。<code>statescope token new &lt;パス&gt;</code> で作り、定義フォルダの <code>system.yaml</code> の <code>tokenFile</code>（既定の書き方は <code>secrets/agent.token</code>）と、各エージェントの <code>--token-file</code> に同じ内容のファイルを渡す。</p>
+<ul>
+  <li>トークンは秘密。<code>secrets/</code> と <code>*.token</code> を Git に入れない（定義フォルダの <code>.gitignore</code> に書く）。メールやチャットに貼らない。</li>
+  <li>別の PC のエージェントには、ファイルを安全な方法で写す（USB メモリ、管理者だけが読める共有フォルダなど）。</li>
+  <li>漏れたら作り直し、すべての PC のファイルを入れ替える。</li>
+</ul>
+
+<h3 id="agent">5.4 エージェント</h3>
+<table>
+  <tr><th>オプション</th><th>既定</th><th>意味</th></tr>
+  <tr><td><code>--token-file &lt;path&gt;</code></td><td><code>%LOCALAPPDATA%\StateScope\agent.token</code></td><td>共有トークンのファイル（16 文字以上）</td></tr>
+  <tr><td><code>--port &lt;n&gt;</code></td><td>7700</td><td>待ち受けるポート。<code>system.yaml</code> の <code>agents.*.address</code> と合わせる</td></tr>
+  <tr><td><code>--listen &lt;addr&gt;</code></td><td>127.0.0.1</td><td>待ち受けるアドレス。別の PC のホストからつなぐなら <code>0.0.0.0</code> か、この PC の LAN のアドレス</td></tr>
+  <tr><td><code>--allow &lt;ip,ip&gt;</code></td><td>127.0.0.1</td><td>接続を受け付けるホストの IP。これ以外からの接続は切る</td></tr>
+  <tr><td><code>--name &lt;name&gt;</code></td><td>PC 名（小文字）</td><td>記録に残るエージェントの名前。PC 名を記録に残したくなければ <code>pc1</code> のように付ける</td></tr>
+  <tr><td><code>--log &lt;path&gt;</code></td><td><code>%LOCALAPPDATA%\StateScope\agent.log</code></td><td>ログ（画面の値は書かない）</td></tr>
+  <tr><td><code>--no-tray</code></td><td>—</td><td>タスクトレイに出さない（コンソールやスクリプトから使うとき）。付けなければトレイに常駐する</td></tr>
+  <tr><td><code>--allow-attach</code></td><td>許さない</td><td>開発者が自分で起動した対象アプリを借りて操作することを許す（<code>run --attach</code>、<a href="#more">9 章</a>）</td></tr>
+  <tr><td><code>--keep-awake</code></td><td>出さない</td><td>エージェントが動いている間、無操作によるディスプレイの電源オフ・スリープと、それに続く画面のロックを止める（OS に「ディスプレイが要る」と伝える。動画の再生と同じ仕組み）。<strong>試験 PC・夜間の実行では付ける</strong>。疑似のキー入力やマウスの移動はしないので、試験の判定を乱さない。組織のポリシーで決まった無操作のロックは止まらない（<a href="#pc">5.5</a>）</td></tr>
+  <tr><td><code>--probe-pipe &lt;name&gt;</code></td><td><code>statescope-probe</code></td><td>プローブの名前付きパイプ。同じ PC でエージェントを 2 つ動かすときだけ変える（起動したアプリには環境変数 <code>STATESCOPE_PROBE_PIPE</code> で伝わる）</td></tr>
+</table>
+<p><b>ログオン時に起動する</b>: <code>Win+R</code> → <code>shell:startup</code> で開くフォルダに、<code>StateScope.Agent.exe</code> へのショートカットを置き、リンク先の後ろに <code>--token-file "C:\StateScope\secrets\agent.token"</code> などを足す（<code>--no-tray</code> は付けない。試験 PC なら <code>--keep-awake</code> も足す）。トレイに常駐する形とログオン時の起動は、まだ確かめていない。</p>
+<div class="warn">エージェントは、指定した対象アプリのウィンドウだけを読み・操作する（定義の <code>launch</code> に書いたもの）。ホストから届く初期化のコマンドは、ホストの PC で、定義の <code>commands</code> に書いたものだけが動く。詳しくは <a href="../../SECURITY.md">SECURITY.md</a>。</div>
+
+<h3 id="pc">5.5 試験 PC の設定</h3>
+<p>UI Automation は、ログオンしてロックしていないデスクトップでしか動かない。試験の間、次を守る。</p>
+<ul>
+  <li><strong>画面をロックしない</strong>: ロック中・ログオフ中は読めない。ホストは実行の前に確かめ、ロック中なら <code>desktop is not interactive (locked?)</code> と出して始めない。リモート デスクトップで接続した PC は、切断すると画面がロックされる。</li>
+  <li><strong>エージェントを <code>--keep-awake</code> 付きで起動する</strong>（1.28A）: エージェントが動いている間、ディスプレイの電源オフ・スリープと、それに続くロック（「画面が消えたらサインインを求める」など）が起きない。止めたいのが Windows の電源の設定だけなら、下の <code>powercfg</code> の設定を変えなくて済む。
+    <div class="warn">会社などの PC で、<b>管理者がポリシーで決めた無操作のロック</b>（一定時間で必ずロック）は止まらない。StateScope は、操作があったように見せかける疑似の入力でこれを回避しない（試験の判定も乱れる）。試験 PC をロックの対象から外せるかは、管理者に相談する。スクリーンセーバーが止まるかは、まだ確かめていない（止まらなければ下のとおり切る）。</div></li>
+  <li><strong>スクリーンセーバーを切る</strong>: スクリーンセーバーの間は UI の操作が 1 回 2 秒ほどかかり、時間に敏感な検出が弱くなる（実行の前に警告が出る）。</li>
+  <li><strong>ディスプレイの電源を切らない</strong>（電源の設定で「なし」にする。例: <code>powercfg /change monitor-timeout-ac 0</code>）: 切れている間は、WPF の証拠のスクリーンショットの中身が白くなる。</li>
+  <li><strong>スリープさせない</strong>: <code>powercfg /change standby-timeout-ac 0</code>。</li>
+  <li>表示倍率は 100% で確かめた（高い倍率は未確認）。</li>
+  <li>試験中に人がその PC を操作してもかまわない（StateScope は疑似のキー入力やマウスを使わず、UIA のパターンとブラウザーの中で操作するため、他のウィンドウに入力が入ることはない）。ただし対象アプリを閉じたり動かしたりすると、判定が変わる。</li>
+</ul>
+
+<h3 id="lan">5.6 複数の PC（LAN）</h3>
+<div class="warn">複数の PC での動作と遅延は、まだ確かめていない。通信は暗号化しないので、信頼できる LAN の中だけで使う。</div>
+<ol class="steps">
+  <li>試験 PC のエージェントを、LAN で待ち受けて、ホストの IP だけを受け付けるように起動する:
+<pre><code><span class="p">PS&gt;</span> C:\StateScope\bin\agent\StateScope.Agent.exe --token-file C:\StateScope\secrets\agent.token --listen 0.0.0.0 --allow 192.168.1.10 --name pc2</code></pre></li>
+  <li>試験 PC の Windows ファイアウォールで、ホストからのポート 7700 を開ける（管理者の PowerShell）:
+<pre><code><span class="p">PS&gt;</span> New-NetFirewallRule -DisplayName "StateScope Agent" -Direction Inbound -Protocol TCP -LocalPort 7700 -RemoteAddress 192.168.1.10 -Profile Private -Action Allow</code></pre></li>
+  <li>ホストの <code>system.yaml</code> に、エージェントの場所を書き、端末をそのエージェントに割り当てる:
+<pre><code>agents:
+  pc1: { address: "127.0.0.1:7700" }
+  pc2: { address: "192.168.1.21:7700" }
+terminals:
+  display: { agent: pc2, adapter: uia, launch: { path: 'C:/App/Display.exe' } }</code></pre></li>
+  <li>対象アプリの <code>launch.path</code> は、<strong>その試験 PC の上の</strong>パス。初期化のコマンド（<code>commands</code>）はホストの PC で動く。</li>
+</ol>
+<p>記録には時計のずれ（ホストとエージェント）が残る。時刻の制約（「2 秒以内」）は、ホストが受け取った時刻で判定する。</p>
+
+<h3 id="defsdir">5.7 定義フォルダ</h3>
+<p>試験の内容はすべて YAML の定義フォルダに書き、Git で管理する（対象システムのリポジトリの中に置くとよい）。</p>
+<pre><code>statescope/
+├─ system.yaml            <span class="c"># 端末・エージェント・起動方法・初期化のコマンド</span>
+├─ screens/&lt;端末&gt;.yaml    <span class="c"># 画面とダイアログの見分け方、読む要素</span>
+├─ model/&lt;端末&gt;.yaml      <span class="c"># あるべき状態と禁止状態、出来事、探索の操作</span>
+├─ model/constraints.yaml <span class="c"># 端末間の制約と一致の規則</span>
+├─ scenarios/*.yaml       <span class="c"># 操作の手順</span>
+├─ secrets/               <span class="c"># トークン・パスワード（Git の対象外）</span>
+└─ runs/                  <span class="c"># 実行の記録（Git の対象外）</span></code></pre>
+<p>定義フォルダの <code>.gitignore</code> に、少なくとも次を書く（記録には対象の画面の値が入る）:</p>
+<pre><code>runs/
+secrets/
+*.token
+*.bak</code></pre>
+<p>新しく始めるときは、同梱の <code>sample\statescope\</code> を写して直すか、AI に下書きさせる（<a href="#ai">11 章</a>）。</p>
+
+<!-- ===================================================== -->
+<h2 id="defs">6. 定義ファイルを書く</h2>
+<p>項目名は camelCase。知らない項目は誤りになる（<code>ファイル:行:列: 内容</code>）。各ファイルに <code>schema: 1</code>。エディターの補完には <code>statescope schema &lt;出力先&gt;</code> で JSON Schema を出す。</p>
+
+<h3>6.1 system.yaml — 端末と起動方法</h3>
+<pre><code>schema: 1
+name: sample-reception-system
+tokenFile: secrets/agent.token
+agents:
+  local: { address: "127.0.0.1:7700" }
+terminals:
+  reception:
+    agent: local
+    adapter: uia                      <span class="c"># WPF / WinForms は uia、Web は web、ログは log、API は http</span>
+    launch:
+      path: ../apps/Reception/Sample.Reception.exe   <span class="c"># 相対パスは定義フォルダから</span>
+      env: { SAMPLE_BUGS: "${env:SAMPLE_BUGS}" }
+  reception2:
+    agent: local
+    adapter: uia
+    like: reception                   <span class="c"># 同じ種類の端末: 画面の見分け方とモデルを共有する</span>
+    launch: { path: ../apps/Reception/Sample.Reception.exe }
+  admin:
+    agent: local
+    adapter: web
+    launch: { url: "http://localhost:5080/", browser: msedge, headless: true, locale: en-US }
+  server:
+    agent: local
+    adapter: log
+    launch:
+      path: ../apps/Server/Sample.Server.exe
+      args: --urls http://localhost:5080 --db "${defs}/runs/sample.db" --log "${defs}/runs/server.jsonl"
+      url: http://localhost:5080/api/tickets   <span class="c"># 応答したら起動完了</span>
+      ready: 30s
+    log: { path: runs/server.jsonl, format: json, timeField: time, levelField: level, messageField: msg }
+    <span class="c"># 標準出力にログを出すアプリは log: { stdout: true, format: json, … }</span>
+    faults: [restart]                 <span class="c"># 故障の注入を許す（探索・シナリオから起動し直せる）</span>
+  db:
+    agent: local
+    adapter: http                     <span class="c"># 読み取りの API を、画面の値と同じ形で記録する</span>
+    http:
+      url: http://localhost:5080/api/tickets
+      every: 300ms
+      values:
+        waiting.items: { where: { status: waiting }, select: number }
+        calling.text:  { where: { status: called }, select: number, first: true }
+commands:
+  reset-db: { run: 'if exist runs\sample.db del /q runs\sample.db', timeout: 10s }   <span class="c"># ホストが cmd /c で実行</span>
+observe:
+  reset: [reset-db]
+  launch: [server, db, display, admin, reception]
+  settle: 2s</code></pre>
+<ul>
+  <li><code>${env:名前}</code> はホストの環境変数、<code>${defs}</code> は定義フォルダの絶対パス。自分で書く Windows のパスは単引用符か <code>/</code> で書く（二重引用符の中の <code>\</code> はエスケープになる）。</li>
+  <li><code>browser</code> は <code>msedge</code> / <code>chrome</code> / <code>firefox</code>。<code>locale</code>・<code>timezone</code> でブラウザーの言語と時間帯を固定できる（画面の文字が OS の言語で変わるアプリ向け）。</li>
+  <li>標準出力にログを出すアプリは <code>log: { stdout: true }</code>（エージェントが起動したプロセスだけ。借りたプロセスの出力は読めない）。</li>
+</ul>
+
+<h3>6.2 screens — 画面の見分け方と要素</h3>
+<pre><code>schema: 1
+terminal: reception
+screens:                                   <span class="c"># 上から順に、最初に当てはまったもの</span>
+  - { id: Home, title: "^受付 - ホーム$" }
+  - { id: Edit, title: "^受付 - 入力$" }
+  - { id: Done, title: "^受付 - 完了$" }
+dialogs:
+  - { id: ErrorDialog, title: "^エラー$" }
+elements:                                  <span class="c"># 書かない要素は、キーをそのまま AutomationId / data-testid として探す</span>
+  lblNumber: { id: lblNumber, mask: [digits] }
+  btnOk:     { name: "OK" }
+  txtMemo:   { id: txtMemo, path: [pnlEdit, grpMemo] }            <span class="c"># 経路で探す範囲を絞る</span>
+  rowStatus: { id: RowStatus, path: [ProgressList], all: true }   <span class="c"># 一覧の行ごとの文字（UIA）</span>
+  downNames: { css: ".list a.item:has(.badge.bg-danger) .name", all: true }   <span class="c"># 条件で絞った一覧（Web）</span></code></pre>
+<p>画面 ID は、ウィンドウのタイトル（Web は URL と要素の有無 <code>exists:</code>）で決める。プローブが申告した画面 ID があれば、それを優先する。要素は AutomationId（WPF は <code>AutomationProperties.AutomationId</code> か <code>x:Name</code>、WinForms は <code>Name</code>）、Web は <code>data-testid</code> か <code>id</code>、無ければ CSS。安定した ID が無い要素は <code>statescope lint-ids</code> で一覧にできる。</p>
+<table>
+  <tr><th>属性</th><th>意味</th></tr>
+  <tr><td><code>exists</code> / <code>visible</code> / <code>enabled</code></td><td>ある（表示されている）、見える、押せる</td></tr>
+  <tr><td><code>value</code> / <code>text</code></td><td>入力欄の値（パスワード欄は <code>filled</code> / <code>empty</code> だけ）、表示の文字</td></tr>
+  <tr><td><code>checked</code> / <code>selected</code></td><td>チェックの状態、選ばれている項目</td></tr>
+  <tr><td><code>count</code> / <code>items</code></td><td>一覧の数・各項目の文字（<code>all: true</code> なら当たった要素の数・各要素の文字）</td></tr>
+  <tr><td><code>covered</code></td><td>（Web だけ）表示されているのに、別の要素（知らせなど）に覆われて押せない</td></tr>
+</table>
+<p>文字の値にはマスクがかかる（既定は日時と GUID。要素ごとに <code>mask: [digits]</code> などを足せる。全体は <code>masks: []</code> で無効）。</p>
+
+<h3>6.3 model — あるべき状態と禁止状態</h3>
+<pre><code>schema: 1
+terminals:
+  reception:
+    states:                                <span class="c"># 上から順に、最初に当てはまったもの</span>
+      Home:    { screen: Home, expect: { btnNew.enabled: true } }
+      Editing: { screen: Edit, expect: { btnBack.enabled: true } }
+      Sending: { screen: Edit, expect: { app.sending: true } }     <span class="c"># プローブの値も使える</span>
+      Sent:    { screen: Done, expect: { lblNumber.value: { pattern: "^A[0-9]{4}$" } } }
+    forbidden:                             <span class="c"># どの時点でも、一瞬でも出たら不合格</span>
+      - { dialog: ErrorDialog, name: error dialog }
+      - { process: crashed, name: crash }
+      - { expect: { toast.text: { contains: error } }, in: [Editing] }   <span class="c"># この状態のときだけ禁止</span>
+    events:
+      issued: { probe: ticket.issued }     <span class="c"># プローブの出来事</span>
+  server:
+    forbidden:
+      - { log: { level: Error }, name: error log }
+    events:
+      canceled: { log: { pattern: '^canceled (?&lt;num&gt;A[0-9]{4})$' } }   <span class="c"># 名前付きグループが値</span></code></pre>
+<p>期待値: 値をそのまま書けば完全一致。ほかに <code>pattern</code>、<code>min</code> / <code>max</code>、<code>contains</code> / <code>notContains</code>、<code>empty</code>、<code>isNull</code>、<code>duplicates</code>、<code>ignore</code>。リストを書くと項目と順序の完全一致（<code>lstWaiting.items: [A0001, A0002]</code>）。状態の <code>dialog</code> を書かなければ「ダイアログが無い」こと（<code>"*"</code> で問わない）。</p>
+
+<h3>6.4 constraints / agreements — 端末をまたぐ約束</h3>
+<pre><code>constraints:
+  - name: 受付した番号が2秒以内に表示に出る
+    when: { terminal: reception, enters: Sent }              <span class="c"># きっかけ</span>
+    then: { terminal: display, reaches: Listing, within: 2s } <span class="c"># 期限内に</span>
+    data: { value: reception.lblNumber.value, in: display.lstWaiting.items }
+  - name: 取り消した番号が2秒以内に表示から消える（どこから取り消しても）
+    when: { terminal: server, event: canceled }
+    then: { terminal: display, within: 2s }
+    data: { value: event.num, notIn: display.lstWaiting.items }
+  - name: 呼び出したら2秒以内に、表示の呼出欄が空でなくなる（どの画面を開いていても）
+    when: { terminal: server, event: called }
+    then: { terminal: display, expect: { lblCalling.text: { pattern: '.+' } }, within: 2s }
+agreements:
+  - name: 表示端末の待ちの番号は、サーバーの待ちの番号と一致する
+    a: display.lstWaiting.items
+    b: db.waiting.items
+    settle: 2s                            <span class="c"># 伝わるまでの食い違いは許す</span></code></pre>
+<p>きっかけは <code>enters</code>（状態に入った）、<code>changes</code>（値が変わった）、<code>event</code>（出来事）、<code>adds</code> / <code>removes</code>（一覧に項目が増えた・減った）のどれか 1 つ。相手の条件は <code>reaches</code>（状態）、<code>event</code>、<code>expect</code>（画面に依らない値の条件）、<code>data</code>（<code>in</code> / <code>notIn</code> / <code>equalTo</code> / <code>contains</code>）。期限がシナリオの終わりより後の制約は、終わりに最大 30 秒（<code>settings.deadlineWait</code>）待ち、決まらなければ要確認になる。</p>
+
+<h3>6.5 scenarios — 操作の手順</h3>
+<pre><code>schema: 1
+scenario: register
+title: 受付から呼出表示まで
+setup:
+  reset: [reset-db]                       <span class="c"># system.yaml の commands</span>
+  launch: [server, db, display, admin, reception]   <span class="c"># 順に起動。終わりに逆順に閉じる</span>
+  launchWith:                             <span class="c"># このシナリオだけの起動の上書き（uia / log の端末）</span>
+    display: { args: "--server http://localhost:5080" }   <span class="c"># args は system.yaml を置き換え、env: {…} は重ねる</span>
+steps:
+  - { on: reception, reach: { state: Home, within: 10s } }
+  - { on: reception, do: { click: btnNew }, reach: { state: Editing, within: 3s } }
+  - { on: reception, do: { type: { txtName: "テスト 太郎" } } }
+  - on: reception
+    do: { click: btnSubmit }
+    reach: { state: Sent, within: 5s }
+    capture: { num: lblNumber.value }       <span class="c"># 以後 ${num}</span>
+  - note: 表示端末に1件だけ出る
+    reach: { terminal: display, state: Listing, within: 3s, expect: { lstWaiting.count: 1 } }
+  - { on: admin, do: { goto: /admin } }      <span class="c"># Web: 決まった URL へ（同じサイトの中だけ）。reload: true で読み直す</span>
+  - { on: ops1, do: { type: { password: "${secret:admin-pass}" } } }   <span class="c"># secrets/admin-pass の中身。記録には残らない</span>
+  - { on: admin, do: { click: btnPause }, hold: 3s }   <span class="c"># この後 3 秒は次へ進まない</span>
+  - { on: reception, do: { probe: new } }   <span class="c"># 対象のプローブへ命令を 1 行（押せる要素の無い対象。12.1）</span>
+  - { wait: 2s, note: 端末間の制約の期限まで待つ }</code></pre>
+<p>ステップの中は <code>wait</code> → <code>onlyIn</code>（その状態のときだけ行う）→ <code>do</code>（<code>type</code> → <code>select</code> → <code>click</code>）→ <code>parallel</code> → <code>quiet</code> → <code>reach</code> → <code>capture</code> → <code>hold</code> の順。故障の注入は <code>do: { restart: server }</code> / <code>do: { kill: display }</code>（<code>faults</code> で許したもの）。<code>launchWith</code>（1.30A）は、端末ごとに <code>args</code>（system.yaml の <code>args</code> を置き換える）と <code>env</code>（system.yaml の <code>env</code> に重ね、同じ名前はシナリオが勝つ）を書く。<code>${defs}</code> と <code>${env:NAME}</code> が使える。実行ファイル・作業フォルダ・URL は変えられない。故障の注入の起動し直しにも効き、借りた端末（<code>--attach</code>）には効かない。自動操作の台本や乱数の種をシナリオごとに変えたいとき、ファイルを差し替える代わりに使う。操作は UIA のパターンかブラウザーの中で行い、疑似のキー入力は使わない。</p>
+
+<h3>6.6 定義を検証する</h3>
+<pre><code><span class="p">PS&gt;</span> statescope validate sample\statescope
+<span class="ok">ok: 6 terminals, 5 modeled, 9 constraints, 8 scenarios (model …)</span></code></pre>
+<p>誤りがあると、ファイル名と行・列を出して終了コード 1 で止まる。</p>
+
+<!-- ===================================================== -->
+<h2 id="run">7. 実行して結果を読む</h2>
+<p>エージェントを起動したまま、ホストで <code>run</code> を実行する。各シナリオの前に初期化とアプリの起動を行い、ステップごとに判定する。</p>
+<pre><code><span class="p">PS&gt;</span> statescope run sample\statescope [--scenario register,call]</code></pre>
+<p>終了コード: 0 = 合格、1 = 使い方・定義の誤り、3 = 合格でない（不合格・要確認・中断、エージェントにつながらない）。夜間実行のスクリプトで使う。途中で確定した指摘はその場で出る（<code>! +5.6s [constraint] …</code>。止めるときは <code>--no-interim</code>）。</p>
+<h3>実行の記録</h3>
+<table>
+  <tr><th>ファイル（<code>runs\&lt;実行ID&gt;\</code>）</th><th>内容</th></tr>
+  <tr><td><code>events.jsonl</code></td><td>受け取った状態記号・操作・ログのすべて（再判定の元）</td></tr>
+  <tr><td><code>verdicts.json</code></td><td>シナリオとステップの判定、発見事項</td></tr>
+  <tr><td><code>report.html</code> / <code>summary.md</code></td><td>人が読むレポート</td></tr>
+  <tr><td><code>coverage.json</code></td><td>通った状態・遷移・きっかけのあった制約・選んだ操作の数</td></tr>
+  <tr><td><code>evidence\</code></td><td>異常のときのスクリーンショットと要素ツリー</td></tr>
+  <tr><td><code>defs\</code></td><td>実行に使った定義ファイルの写し</td></tr>
+</table>
+<div class="warn">記録には試験対象の画面の値が入る。<code>runs\</code> を Git に入れない・社外に出さない。</div>
+<figure><img src="img/report-pass.png" width="1000" alt="合格した実行のレポート"><figcaption>report.html（すべて合格）。上に実行の情報（モデルのハッシュ、時計のずれ、エージェントの CPU）、シナリオの一覧、その下にステップごとの判定</figcaption></figure>
+<h3 id="report-diagrams">時系列の図と網羅の地図</h3>
+<p>各シナリオの見出しの下に、端末をまたいだ<b>時系列の図</b>が付く。端末ごとの帯がモデルの状態の移り変わり（灰色の破線はモデルの状態に当てはまらない間）、点がログ・プローブの出来事と操作、縦の点線がステップの始まり。赤いひし形が指摘で、クリックすると表のその行へ移る。赤い矢印は守られなかった制約と、一致しなかった規則。</p>
+<figure><img src="img/report-timeline.png" width="1000" alt="時系列の図"><figcaption>時系列の図（表示端末が遅れるバグ stale-notify）。受付が Sent に入ったのに、表示は期限まで Empty のまま</figcaption></figure>
+<p>シナリオの一覧の下には<b>網羅の地図</b>が付く。端末ごとの状態遷移の図に、通った回数・遷移の回数・指摘の数を重ねる。破線の箱は一度も通らなかった状態。</p>
+<figure><img src="img/report-coverage.png" width="1000" alt="網羅の地図"><figcaption>網羅の地図</figcaption></figure>
+<table>
+  <tr><th>発見事項</th><th>意味</th></tr>
+  <tr><td><code>forbidden</code></td><td>禁止状態が出た</td></tr>
+  <tr><td><code>constraint</code> / <code>agreement</code></td><td>端末間の制約違反 / 一致の規則の食い違いが <code>settle</code> を超えた</td></tr>
+  <tr><td><code>unreached</code></td><td>期待した状態に時間内に着かなかった。待っている間で一番近かった時点と、外れた条件が文に付く（例: <code>…(was Empty); closest at +1.1s on screen Board: lstWaiting.count was 0 (expected &gt;= 1)</code>。画面が一度も合わなければ <code>screen Done never appeared (seen: Edit)</code>）</td></tr>
+  <tr><td><code>undefined</code></td><td>モデルにない状態が 0.5 秒以上続いた（要確認）</td></tr>
+  <tr><td><code>constraint-open</code></td><td>期限が待ちの上限より後で、決まらなかった制約（要確認）</td></tr>
+</table>
+
+<!-- ===================================================== -->
+<h2 id="bug">8. バグを見つける</h2>
+<p>サンプルには、環境変数 <code>SAMPLE_BUGS</code>（カンマ区切り）で有効にできるバグを仕込んである。</p>
+<table>
+  <tr><th>名前</th><th>場所</th><th>内容</th></tr>
+  <tr><td><code>slow-display</code></td><td>サーバー</td><td>表示端末への通知を 4 秒遅らせる</td></tr>
+  <tr><td><code>double-register</code></td><td>サーバー</td><td>1 回の登録で同じ番号を 2 件入れる</td></tr>
+  <tr><td><code>cancel-no-notify</code></td><td>サーバー</td><td>取消を表示端末に通知しない</td></tr>
+  <tr><td><code>name-exception</code></td><td>サーバー</td><td>名前に <code>!</code> を含むと例外（HTTP 500）</td></tr>
+  <tr><td><code>flash-dialog</code></td><td>受付端末</td><td>登録の完了後に「エラー」ウィンドウを 0.3 秒だけ出す</td></tr>
+  <tr><td><code>crash-input</code></td><td>受付端末</td><td>名前に <code>#</code> を含むと異常終了する</td></tr>
+  <tr><td><code>race-number</code></td><td>サーバー</td><td>2 台で同時に受付すると同じ番号になる</td></tr>
+  <tr><td><code>recall-no-notify</code></td><td>サーバー</td><td>続けて呼び出したとき、表示端末に通知しない</td></tr>
+  <tr><td><code>stale-notify</code></td><td>サーバー</td><td>登録の前に作った一覧を通知する</td></tr>
+  <tr><td><code>cancel-reuse</code></td><td>サーバー</td><td>取消のたびに番号の数を 1 つ戻す（シナリオに書いていない順序でだけ出る。自動の探索で見つける）</td></tr>
+</table>
+<pre><code><span class="p">PS&gt;</span> $env:SAMPLE_BUGS = "flash-dialog"
+<span class="p">PS&gt;</span> statescope run sample\statescope --scenario register
+  register ... <span class="ng">fail</span> (9.3s)
+      - [forbidden] +3.1s reception: forbidden state 'error dialog'
+result: <span class="ng">fail</span>  (report: …\runs\20261205-080154\report.html)
+<span class="p">PS&gt;</span> Remove-Item Env:SAMPLE_BUGS</code></pre>
+<p>配布物では <code>powershell -ExecutionPolicy Bypass -File tools\run-sample.ps1 -Scenario register -Bugs flash-dialog</code> でも同じ（エージェントの起動と停止もする）。記録の <code>summary.md</code> の <code>labels: bugs=flash-dialog</code> で、どのバグを有効にした実行かが分かる。</p>
+<p>人の目では見落としやすい 0.3 秒のダイアログを、禁止状態として捕まえる。レポートには、そのときのスクリーンショットと要素ツリーが証拠として付く。</p>
+<figure><img src="img/report-fail.png" width="1000" alt="不合格の実行のレポート"><figcaption>report.html（不合格）。ステップ 5 で禁止状態「error dialog」</figcaption></figure>
+<p>ソースのリポジトリでは、すべてのバグを 1 つずつ有効にして検出を確かめる <code>sample/eval.ps1</code>（10 分ほど）も使える。</p>
+
+<!-- ===================================================== -->
+<h2 id="more">9. その他の操作</h2>
+<table>
+  <tr><th>コマンド</th><th>用途</th></tr>
+  <tr><td><code>statescope check &lt;defs&gt; [--terminal reception] [--launch | --attach] [--goto /path]</code></td><td>今の画面で、要素の指定が見つかるか（MISSING / MULTIPLE / INVALID）と、どの状態のどの条件が外れているかを出す。記録も判定もしない。定義を直したらすぐ確かめられる</td></tr>
+  <tr><td><code>statescope run &lt;defs&gt; --scenario cancel --attach server,display --watch</code></td><td>開発中の確認: 自分で起動したアプリを借りて（起動も終了もしない）、定義を保存するたびに（または Enter で）流し直す。エージェントは <code>--allow-attach</code> で起動しておく</td></tr>
+  <tr><td><code>statescope observe &lt;defs&gt; [--seconds 60] [--reset reset-db] [--launch reception,display]</code></td><td>シナリオなしで、人が操作している間を記録して判定する（手動試験の見張り）。<code>observing for 60s from now</code> が出てから操作を始める。コンソールに文を打って Enter すると「試験者の印」になる</td></tr>
+  <tr><td><code>statescope rejudge &lt;runDir&gt; [--defs dir] [--write]</code></td><td>モデルを直した後に、過去の実行を判定し直して差分を出す（対象アプリを動かさない。記録に無い値は使えない）</td></tr>
+  <tr><td><code>statescope report &lt;runDir&gt;</code></td><td>レポートを作り直す</td></tr>
+  <tr><td><code>statescope explore &lt;defs&gt; --terminal reception --launch [--seconds 120]</code></td><td>画面が変わるたびに要素ツリー全体を保存する（定義の下書きの材料。実際の値が入る）</td></tr>
+  <tr><td><code>statescope lint-ids &lt;tree.json | dir&gt;</code></td><td>安定した AutomationId が無い要素を一覧にする</td></tr>
+  <tr><td><code>statescope schema &lt;outDir&gt;</code></td><td>定義ファイルの JSON Schema を出す</td></tr>
+</table>
+<p>今の画面での確認の例:</p>
+<pre><code><span class="p">PS&gt;</span> statescope check sample\statescope --terminal display
+display (uia)  process running
+  screen  Board  (by the screen rules; title "呼出表示")
+  state   Empty
+  elements used on this screen:
+    ok       lblStatus        default id lblStatus                         1 match  text="接続中"
+    ok       lstWaiting       default id lstWaiting                        1 match  count=0 items=[]
+  states for this screen:
+    Empty          yes
+    Listing        no: lstWaiting.count is 0, expected &gt;= 1
+  result: ok
+check: ok</code></pre>
+<div class="note">Git Bash から <code>--goto /dashboard/1</code> のように <code>/</code> で始まる引数を渡すと、Git Bash が Windows のパスに書き換えてしまう。PowerShell から流すか、<code>MSYS_NO_PATHCONV=1</code> を付ける。</div>
+
+<h3 id="explore-run">9.1 自動の探索</h3>
+<p>モデルの状態ごとに「その状態でできる操作」を書いておくと、StateScope が乱数の種から操作を選んで流す。シナリオに書いていない順序・組み合わせのバグを探す。判定はシナリオと同じ。</p>
+<pre><code><span class="c"># model/admin.yaml（抜粋）</span>
+Ready:
+  screen: Admin
+  expect: { lblLastAction.text: { empty: true } }
+  actions:
+    - { name: call next, click: btnCallNext }
+    - name: cancel
+      type: { txtCancelNumber: { from: admin.lstWaiting.items } }   <span class="c"># 今の待ちの番号の 1 つ</span>
+      click: btnCancel
+<span class="c"># scenarios/explore.yaml（抜粋）</span>
+explore:
+  steps: 30
+  parallel: 0.2
+  faults: [{ restart: server }, { kill: display }]
+  faultRate: 0.05</code></pre>
+<pre><code><span class="p">PS&gt;</span> statescope run sample\statescope --scenario explore --seed 1 [--episodes 10] [--shrink]
+  explore-s1 ... pass (86.8s)
+coverage: states 15/15, transitions 23, constraints triggered 9/9, explore actions 14/16</code></pre>
+<p>流した手順は普通のシナリオとして <code>repro\&lt;ID&gt;.yaml</code> に書かれる（不合格なら <code>replay: …</code> と出る。<code>scenarios\</code> に写せば何度でも流せる）。<code>--shrink</code> は不合格の手順を縮めて <code>repro\&lt;ID&gt;-min.yaml</code> に書く。</p>
+
+<!-- ===================================================== -->
+<h2 id="desktop">10. デスクトップ画面</h2>
+<p>コマンドの代わりに、Windows の画面から設定・実行・確認ができる。中で呼ぶ処理は CLI と同じなので、結果も記録も同じ。左の 4 つの画面を切り替えて使う。右上の <code>EN</code> / <code>JA</code> で表示言語を切り替える。</p>
+<pre><code><span class="p">PS&gt;</span> C:\StateScope\bin\desktop\StateScope.Desktop.exe --defs C:\StateScope\sample\statescope [--page run] [--lang en] [--settings &lt;file&gt;] [--no-splash]</code></pre>
+<p>エージェントは別に起動しておく（<a href="#agent">5.4</a>）。設定は <code>%LOCALAPPDATA%\StateScope\desktop.json</code>（<code>--settings</code> で別のファイル）。画面に出るパスは、ホームフォルダを <code>%USERPROFILE%</code> と書く（画面写真を共有してもユーザー名が写らない）。</p>
+<h3>設定 — 接続先と対象アプリ</h3>
+<p>定義フォルダの <code>system.yaml</code> を編集する。エージェント（名前と IP:ポート）、端末ごとの種類、実行ファイル、URL、ブラウザなど。「上級者モード」で、ポーリング周期・起動待ちの上限・環境変数・ログの読み方も出る。「検証」で定義全体を点検する。</p>
+<figure><img src="img/desktop-setup.png" width="1000" alt="設定の画面"><figcaption>設定: 左に端末の一覧、右にその端末の起動方法。トークンが無ければ「トークンを作る」で作れる</figcaption></figure>
+<div class="warn">保存は <code>system.yaml</code> を書き直すため、ファイル内のコメントは残らない（元のファイルは <code>system.yaml.bak</code> に残す）。モデル・画面・シナリオはこの画面では編集しない。</div>
+<h3>実行 — シナリオを選んで流す</h3>
+<p>シナリオを選んで「実行」。シナリオごとに状態（WAITING / RUNNING / PASS / FAIL …）、経過時間、今のステップが出る。下はホストの出力（CLI と同じ文）。<code>${env:NAME}</code> に入る値は左下の欄に書ける。「借りる端末」に <code>server,display</code> と書くと、自分で起動したアプリを使う（CLI の <code>--attach</code>。Web の端末は借りられない）。</p>
+<div class="shots">
+  <figure><img src="img/desktop-run-progress.png" width="490" alt="実行中"><figcaption>実行中</figcaption></figure>
+  <figure><img src="img/desktop-run-result.png" width="490" alt="実行の結果"><figcaption>結果: flash-dialog で不合格</figcaption></figure>
+</div>
+<h3>端末の今 — ライブ表示</h3>
+<p>「接続」でエージェントにつなぎ、端末ごとの今の状態（プロセス、画面、ダイアログ、当てはまる状態、値）を見る。「起動」「閉じる」で対象アプリを動かせる。「確かめる」は CLI の <code>check</code> と同じ。エージェントは同時に 1 つの接続しか持てないので、実行の前にライブ表示は切れる。</p>
+<figure><img src="img/desktop-live.png" width="1000" alt="端末の今の画面"><figcaption>端末の今</figcaption></figure>
+<h3>要確認の仕分け</h3>
+<p>実行の記録を選ぶと、要確認（未定義の状態）を同じ状態ごとにまとめて見せる。「AI で仕分ける」は送る前に送り先とトークンの上限を示して確認する（「送らずにプロンプトだけ作る」もある）。モデルを直したら「今のモデルで再判定」で差を見る。</p>
+<figure><img src="img/desktop-review.png" width="1000" alt="要確認の仕分けの画面"><figcaption>要確認の仕分け</figcaption></figure>
+
+<!-- ===================================================== -->
+<h2 id="ai">11. AI（Claude Code）との連携</h2>
+<p>AI は判定に使わない。使うのは、<strong>対象の分析と定義の下書き</strong>、<strong>要確認の仕分け</strong>の 2 か所。AI が作ったものは下書きで、人がレビューしてから使う。</p>
+<p class="danger">実データ・秘密を AI に渡す前に、所属組織の規則を確かめる。</p>
+<h3>11.1 対象の分析とセットアップ（スキル <code>statescope-setup</code>）</h3>
+<ol class="steps">
+  <li>配布物の <code>ai\statescope-setup\</code> フォルダを、定義を置くプロジェクトの <code>.claude\skills\</code> に写す（<code>&lt;プロジェクト&gt;\.claude\skills\statescope-setup\SKILL.md</code> になる）。</li>
+  <li>そのプロジェクトで Claude Code を起動し、「statescope-setup で、このシステムを StateScope で試験できるようにして。配布物は C:\StateScope」のように頼む。</li>
+  <li>AI は要領書（<a href="../ai/setup-guide.md">docs/ai/setup-guide.md</a>、英語）の手順で、対象の構成表 → 端末の分け方 → 読み方 → プローブの要否 → 定義の下書き → 検証（validate / check / run）を進め、各段の結果を見せる。対象のコードを変える（プローブを入れる、ID を付ける）前には了承を求める。</li>
+  <li>人が下書きをレビューし、基準の実行（バグなしで合格）を確かめてから使う。</li>
+</ol>
+
+<h4 id="ai-example">事例: 「備品貸出システム」を AI でセットアップする（架空の例）</h4>
+<p>AI での下書きが StateScope の肝。ここでは架空のシステムで、頼んでから動くまでの流れと、<strong>出てきたファイルをどこに置き、画面のどこで設定するか</strong>を示す。</p>
+<table>
+  <tr><th>対象（架空）</th><th>中身</th></tr>
+  <tr><td>貸出端末</td><td>WPF アプリ <code>Lending.exe</code>。社員証の番号と備品を選んで貸し出す。画面が変わってもウィンドウのタイトルは同じ</td></tr>
+  <tr><td>管理画面</td><td>Web（ブラウザーで <code>http://localhost:8080/admin</code>）。貸出中の一覧、返却の受付</td></tr>
+  <tr><td>サーバー</td><td>ASP.NET Core <code>LendingServer.exe</code>。ログを JSON で標準出力に出す。在庫の API <code>GET /api/items</code>（認証なし）</td></tr>
+</table>
+<ol class="steps">
+  <li><b>頼む</b>（定義を置くプロジェクトで Claude Code を起動して）:
+<pre class="wrap"><code>statescope-setup で、備品貸出システムを StateScope で試験できるようにして。
+配布物は C:\StateScope。クライアントは src\Lending（WPF）、管理画面は src\Admin、サーバーは src\Server。
+確かめたいのは「貸し出したら 2 秒以内に管理画面の一覧に出る」「在庫が負にならない」。</code></pre>
+  <p class="danger">実データ・秘密を AI に渡す前に、所属組織の規則を確かめる。</p>
+  <p>AI は対象のソースを読み、必要なら <code>statescope explore</code> で画面の要素ツリーを取る（要素ツリーには<b>実際の画面の値</b>が入る。試験用の架空のデータで動かした状態で取る）。</p></li>
+  <li><b>AI が構成表を見せ、分からない所を聞いてくる</b>（要領書の S-1）:
+<pre><code>| 項目                     | 答え                                                  |
+| プロセスと起動方法       | Lending.exe（引数なし）/ LendingServer.exe --urls …   |
+| 今の画面を決めるもの     | 貸出端末: タイトルが同じ → 画面ごとにしか無いボタン  |
+| ログ                     | サーバー: 標準出力、JSON、level 項目あり              |
+| データを戻す方法         | ？ → 人に質問                                         |
+| 対象のコードを変えてよいか | ？ → 人に質問                                       |</code></pre>
+  人が答える（例: 「<code>LendingServer.exe --reset</code> で空になる」「ID を付けるのは可、プローブは管理画面だけ可」）。</li>
+  <li><b>読み方と、外から読めないものの提案</b>（S-3・S-4）: 「在庫の数は API で読める。管理画面の WebSocket の接続状態は画面に出ないので、JS のプローブを 1 行入れたい」のように、<b>コードを変える前に了承を求めてくる</b>。了承するか、代わりの読み方（ログ・API）にするかを人が決める。</li>
+  <li><b>ファイルが出てくる</b>（S-5）:
+<pre><code>C:\work\lending\statescope\
+├─ system.yaml             <span class="c"># 端末 4 つ: lending（uia）、admin（web）、server（log、stdout）、stock（http）</span>
+├─ screens\lending.yaml    <span class="c"># exists: [btnLend] のように、その画面にしか無いボタンで画面を決める</span>
+├─ screens\admin.yaml
+├─ model\lending.yaml, admin.yaml, server.yaml, constraints.yaml
+├─ scenarios\lend.yaml, return.yaml
+└─ .gitignore              <span class="c"># runs/ secrets/ *.token *.bak</span>
+＋ 対象のコードへの差分の案: src\Lending の XAML に AutomationId を 6 つ、src\Admin に StateProbe の 1 行
+＋ 報告: エージェントの起動コマンド、レビューしてほしい所、確かめられなかったこと</code></pre></li>
+  <li><b>AI が検証して結果を見せる</b>（S-6）: <code>validate</code> → <code>ok</code>、<code>check --launch</code> で <code>MISSING</code> が 2 件 → 差分の案に ID を足す、バグ無しで 2 回 <code>run</code> して合格。</li>
+</ol>
+<h4>出てきたものを、どこに置き・どこで設定するか</h4>
+<table>
+  <tr><th>出てきたもの</th><th>置き場所</th><th>デスクトップ画面では</th><th>人が確かめること</th></tr>
+  <tr><td><code>system.yaml</code></td><td>定義フォルダの直下</td><td>「設定」→「定義フォルダ」の「参照…」で選ぶと、端末の一覧に出る。実行ファイルのパス・URL・ブラウザを<b>この PC の実際の場所</b>に直して「保存」→「検証」</td><td>パスが実在するか。<code>commands</code> は<b>ホストの PC で実行される</b>ので、中身が安全か</td></tr>
+  <tr><td>トークン <code>secrets\agent.token</code></td><td>定義フォルダの <code>secrets\</code>（Git に入れない）</td><td>AI は作らない（秘密）。「設定」→「トークンを作る」。同じファイルを試験 PC にも写す</td><td><code>git status</code> に出ないこと</td></tr>
+  <tr><td>エージェントの起動コマンド（報告の中）</td><td>試験 PC。ログオン時の起動にするなら <a href="#agent">5.4</a></td><td>「端末の今」→「接続」でつながれば OK</td><td><code>--allow</code> が本当のホストの IP だけか</td></tr>
+  <tr><td><code>screens\*.yaml</code></td><td>定義フォルダの <code>screens\</code></td><td>画面では編集しない（テキストエディターで直す）。「端末の今」→「接続」→ 端末を選んで「起動」→「確かめる」で <code>MISSING</code> が無いか</td><td>画面の見分け方が、実際の画面の数と合っているか</td></tr>
+  <tr><td><code>model\*.yaml</code></td><td>定義フォルダの <code>model\</code></td><td>「確かめる」で、今の画面がどの状態に当たるかが出る</td><td><b>いちばん大事なレビュー</b>: 状態・禁止状態・約束の期限が仕様どおりか。AI の思い込みが入りやすい</td></tr>
+  <tr><td><code>scenarios\*.yaml</code></td><td>定義フォルダの <code>scenarios\</code></td><td>「実行」の一覧に出る。選んで「実行」</td><td>入力値が架空か。手順が仕様どおりか</td></tr>
+  <tr><td><code>${env:名前}</code> を使う設定</td><td>—</td><td>「実行」の「実行時の環境変数」欄に <code>名前=値</code>（この PC にだけ保存）</td><td>秘密は環境変数ではなく <code>secrets\</code> と <code>${secret:…}</code> に</td></tr>
+  <tr><td>対象のコードへの差分（AutomationId、プローブ）</td><td>対象のリポジトリ（人がレビューしてマージし、ビルドし直す）</td><td>—</td><td>動きを変えていないか。プローブが秘密・個人の情報を申告していないか</td></tr>
+  <tr><td><code>.gitignore</code></td><td>定義フォルダ</td><td>—</td><td><code>runs/</code>・<code>secrets/</code> が入っているか</td></tr>
+</table>
+<h4>動かすまで（デスクトップ画面で）</h4>
+<ol class="steps">
+  <li><b>設定</b>: 「参照…」で定義フォルダを選ぶ → 端末の一覧とパスを確かめて直す → 「トークンを作る」→「保存」→「検証」で <code>定義は正しく読めました</code>。</li>
+  <li><b>エージェント</b>: 報告にある起動コマンドを試験 PC で実行する（同じ PC なら PowerShell で）。</li>
+  <li><b>端末の今</b>: 「接続」→ 端末ごとに「起動」→「確かめる」。<code>MISSING</code> があれば、AI に結果を見せて直させる。</li>
+  <li><b>実行</b>: シナリオを選んで「実行」。バグの無い状態で 2 回以上合格すること（誤検出が無いこと）を確かめる。</li>
+  <li><b>要確認の仕分け</b>: 要確認が出たら、モデルの書き漏れかバグかを決める。モデルを直したら「今のモデルで再判定」（<a href="#desktop">10 章</a>）。</li>
+</ol>
+<h3>11.2 要確認の仕分け</h3>
+<p>実行後の「要確認」を、バグの疑いかモデルの書き漏れかに分ける。同じ未定義の状態はまとめ、1 回の実行あたりのトークンに上限（既定 50,000）を設ける。<code>claude</code> コマンドが PATH にあること。</p>
+<pre><code><span class="p">PS&gt;</span> statescope triage sample\statescope\runs\&lt;実行ID&gt; --dry-run     <span class="c"># AI に渡す内容と見積もりだけ</span>
+<span class="p">PS&gt;</span> statescope triage sample\statescope\runs\&lt;実行ID&gt;               <span class="c"># claude -p で仕分け → triage.json</span>
+<span class="p">PS&gt;</span> statescope run sample\statescope --triage                       <span class="c"># 実行の後に続けて仕分け</span></code></pre>
+<h3>11.3 MCP サーバー</h3>
+<p>Claude Code から、端末の今の状態、今の画面の確認、実行の一覧、要確認の項目、タイムライン、再判定などを呼べる。登録の例:</p>
+<pre><code><span class="p">PS&gt;</span> claude mcp add statescope -- C:\StateScope\bin\host\statescope.exe mcp --defs C:\work\myapp\statescope</code></pre>
+<p>または、プロジェクトの <code>.mcp.json</code>:</p>
+<pre><code>{ "mcpServers": { "statescope": { "command": "C:/StateScope/bin/host/statescope.exe",
+    "args": ["mcp", "--defs", "C:/work/myapp/statescope"] } } }</code></pre>
+<div class="warn">確認状況: MCP サーバーは標準入出力での応答まで、<code>claude -p</code> の仕分けは偽のコマンドでだけ確かめた。実際の Claude Code に登録しての利用は未確認。MCP で今の状態を読むとエージェントへの接続を使うので、実行中には呼ばない（実行側の接続が切れる）。</div>
+
+<!-- ===================================================== -->
+<h2 id="own">12. 自分のシステムに使う</h2>
+<ol class="steps">
+  <li><strong>端末を洗い出す</strong>: どの PC で、どのアプリ（WPF / WinForms / Web / サーバーのログ / 読み取りの API）が動くか。<code>system.yaml</code> に書く。</li>
+  <li><strong>要素に安定した ID を付ける</strong>: WPF は <code>AutomationProperties.AutomationId</code> か <code>x:Name</code>、WinForms は <code>Name</code>、Web は <code>data-testid</code>。<code>explore</code> → <code>lint-ids</code> で抜けを探す。</li>
+  <li><strong>（任意）プローブを組み込む</strong>: 画面 ID がタイトルや URL で決まらないとき、画面に出ない内部状態（接続状態、サーバーが決めたこと）が要るとき（12.1）。</li>
+  <li><strong>画面の見分け方・状態・禁止状態・制約を書く</strong>: <code>explore</code> の要素ツリーと仕様から AI に下書きさせ（<a href="#ai">11 章</a>）、人がレビューする。</li>
+  <li><strong>確かめる</strong>: <code>validate</code> → <code>check --launch</code> → バグなしで 2 回以上 <code>run</code>（誤検出 0）→ 既知のバグで不合格になること。要確認が出たら、モデルの書き漏れならモデルを直して <code>rejudge</code>、バグなら報告する。</li>
+  <li><strong>夜間に無人で流す</strong>（<a href="#nightly">13 章</a>）。</li>
+</ol>
+<h3>12.1 プローブ</h3>
+<table>
+  <tr><th>対象</th><th>部品</th><th>使い方</th></tr>
+  <tr><td>C# / .NET（netstandard2.0 以上）</td><td><code>probes\csharp\StateScope.Probe.dll</code></td><td>プロジェクトから参照する（<code>&lt;Reference Include="StateScope.Probe"&gt;&lt;HintPath&gt;lib\StateScope.Probe.dll&lt;/HintPath&gt;&lt;/Reference&gt;</code>）。<code>StateProbe.Screen("Board")</code>、<code>StateProbe.Report("hub.state", s)</code>、<code>StateProbe.Event("ticket.issued", ("number", n))</code></td></tr>
+  <tr><td>ブラウザーの JS</td><td>エージェントがページに差し込む <code>window.StateProbe</code></td><td><code>window.StateProbe?.report("admin.waiting", n)</code>（<code>?.</code> でエージェントがいないときに何もしない）</td></tr>
+  <tr><td>Node.js</td><td><code>probes\node\statescope-probe.js</code>（依存なし。対象に写す）</td><td><code>const probe = require("./statescope-probe"); probe.report("shop.paused", true); probe.event("monitor.shop.down", { msg })</code></td></tr>
+  <tr><td>Python（1.31A）</td><td><code>probes\python\statescope_probe.py</code>（標準ライブラリだけ。対象に写す）</td><td><code>import statescope_probe as probe; probe.screen("PLAY"); probe.report("log.saves", n); probe.event("song.ended", title=t)</code></td></tr>
+  <tr><td>そのほかの言語</td><td>部品なし</td><td>名前付きパイプ <code>\\.\pipe\statescope-probe</code> に 1 行 1 件の JSON を書く（<a href="../ai/setup-guide.md">要領書</a>の「Probe wire protocol」）</td></tr>
+</table>
+<p><strong>押せる要素の無い対象を動かす（1.31A）</strong>: Canvas に描くゲームのように UIA で押せるものが無い対象は、シナリオの <code>do: { probe: "key return" }</code> で対象のプローブへ命令を 1 行送り、続く <code>reach</code> で結果を確かめる（<code>uia</code> / <code>log</code> の端末、<code>do</code> に単独で）。対象は命令の受け口を登録する（C#: <code>StateProbe.OnCommand(cmd =&gt; Dispatcher.BeginInvoke(…))</code>、Node: <code>probe.onCommand(fn)</code>、Python: <code>probe.on_command(fn)</code>）。受け口はプローブの背景のスレッドから呼ばれるので、画面を直接いじらず、対象の入力の経路（イベントキューなど）に積むだけにする。知らない命令は無視する。受け口を登録していない対象に送ると、3 秒待って操作の失敗（中断）になる。命令は別のパイプ <code>\\.\pipe\statescope-probe.cmd</code> で届く。疑似のキー入力は使わない。</p>
+<ul>
+  <li>プローブは例外を投げず、待たせず、エージェントがいなければ何もしない。秘密・個人の情報を申告しない（値はそのまま記録される）。</li>
+  <li>申告は、エージェントが起動した（または借りた）プロセスとその子孫からだけ受ける。モデルが参照するキー（<code>要素.属性</code>）と、<code>events</code> に <code>probe:</code> で書いた出来事だけが記録に載る。</li>
+  <li>届いているかはエージェントのログの <code>probe pid=… -&gt; terminal &lt;名前&gt;</code> で確かめる。</li>
+</ul>
+
+<!-- ===================================================== -->
+<h2 id="nightly">13. 夜間の無人実行</h2>
+<p>StateScope は起動の仕組みを持たないので、Windows のタスク スケジューラーからホストの <code>run</code> を起動し、終了コードとレポートを見る。</p>
+<ol class="steps">
+  <li>各試験 PC: エージェントを <code>--keep-awake</code> 付きでログオン時に起動し（<a href="#agent">5.4</a>）、ログオンしたまま、ロック・スクリーンセーバー・ディスプレイの電源オフ・スリープをしない（<a href="#pc">5.5</a>）。</li>
+  <li>ホストの PC に、実行のスクリプトを置く（例 <code>C:\work\nightly.ps1</code>）:
+<pre><code>$defs = 'C:\work\myapp\statescope'
+&amp; C:\StateScope\bin\host\statescope.exe run $defs
+$code = $LASTEXITCODE                       <span class="c"># 0 = 合格、3 = 合格でない、1 = 定義の誤り</span>
+$latest = Get-ChildItem "$defs\runs" -Directory | Where-Object Name -match '^\d{8}-\d{6}$' | Sort-Object Name | Select-Object -Last 1
+"$(Get-Date -Format s) exit=$code run=$($latest.Name)" | Add-Content "$defs\runs\nightly.log"
+exit $code</code></pre></li>
+  <li>タスクに登録する（ホストの PC で、ログオンしているユーザーとして）:
+<pre><code><span class="p">PS&gt;</span> schtasks /Create /TN "StateScope nightly" /SC DAILY /ST 02:00 /TR "powershell -ExecutionPolicy Bypass -File C:\work\nightly.ps1"</code></pre></li>
+  <li>朝、<code>nightly.log</code> と最新の <code>report.html</code> を見る。要確認は <code>statescope triage</code> か デスクトップ画面の仕分けで片付ける。</li>
+</ol>
+<div class="note">ホストとエージェントが同じ PC なら、エージェントも同じログオンのセッションで動いている必要がある。無人実行の運用（複数の PC、長時間）はまだ試していない。</div>
+
+<!-- ===================================================== -->
+<h2 id="trouble">14. 困ったとき</h2>
+<table>
+  <tr><th>症状</th><th>原因と対処</th></tr>
+  <tr><td>実行ファイルが起動しない、「.NET が要る」と出る</td><td>.NET 10 Desktop Runtime / ASP.NET Core Runtime が無い（<a href="#req">3.1</a>）。<code>dotnet --list-runtimes</code> で確かめる</td></tr>
+  <tr><td>起動のたびに SmartScreen の警告</td><td>展開の前に ZIP の「許可する」をしなかった。展開し直すか、フォルダで <code>Get-ChildItem -Recurse | Unblock-File</code></td></tr>
+  <tr><td><code>run</code> が <code>result: aborted</code>、終了コード 3、<code>preflight failed</code></td><td>ホストがエージェントにつながらない。エージェントが動いているか（ログの <code>listening</code>）、<code>address</code> とポート、トークンのファイルが同じか、<code>--allow</code> にホストの IP があるか、ファイアウォール</td></tr>
+  <tr><td>エージェントがすぐ終わる</td><td>ログに <code>cannot read token file</code>（パス違い・16 文字未満）、またはポートが使用中（別のエージェントが動いている）</td></tr>
+  <tr><td><code>desktop is not interactive (locked?)</code></td><td>試験 PC の画面がロックされている（<a href="#pc">5.5</a>）</td></tr>
+  <tr><td>夜のうちに画面がロックされ、朝の実行が <code>desktop is not interactive</code> で止まっている</td><td>エージェントを <code>--keep-awake</code> 付きで起動する（ログに <code>keep-awake on</code> が出る）。付けてもロックされるなら、組織のポリシーの無操作のロック（管理者に相談）</td></tr>
+  <tr><td>UI の操作が 1 回 2 秒かかる、と警告</td><td>スクリーンセーバーが動いている。切る</td></tr>
+  <tr><td>証拠のスクリーンショットの中身が白い</td><td>ディスプレイの電源が切れていた（WPF の中身が描かれない）</td></tr>
+  <tr><td>Firefox の端末で <code>Executable doesn't exist at …ms-playwright…</code></td><td>Playwright の Firefox を入れていない: <code>tools\install-firefox.cmd</code></td></tr>
+  <tr><td>Web の画面の文字が想定と違う言語</td><td>ヘッドレスのブラウザーは OS の言語で表示する。<code>launch.locale: en-US</code> で固定する</td></tr>
+  <tr><td><code>check</code> で MISSING</td><td>要素の指定が当たらない。<code>explore</code> の要素ツリーで実際の AutomationId / CSS を見る。WPF の <code>ListBox</code> は既定で仮想化され、画面外の項目は見えない（<code>VirtualizingPanel.IsVirtualizing="False"</code>）</td></tr>
+  <tr><td>操作の失敗 <code>covered by div.toast "…"</code></td><td>Web のボタンが知らせなどに覆われて押せない。<code>covered</code> 属性で覆われた状態を分け、閉じる操作を先に入れる</td></tr>
+  <tr><td>大きな画面で、画面が変わった直後の読み取りが遅い</td><td>参照要素の探し直しは要素数に比例する。<code>path</code> で探す範囲を絞る</td></tr>
+  <tr><td>プローブの値が記録に無い</td><td>エージェントのログで <code>probe pid=… -&gt; terminal …</code> を見る。<code>no terminal runs this process</code> なら、対象をエージェントが起動していない。モデルがそのキーを参照しているか。Node は <code>allowHalfOpen</code> の無い自作の部品で切れ続けることがある</td></tr>
+  <tr><td>同じ PC で 2 つ目のエージェントのプローブが混ざる</td><td>片方を <code>--probe-pipe</code> で別の名前にする</td></tr>
+  <tr><td>PowerShell で日本語の出力が化ける</td><td>Windows PowerShell 5.1 の既定のコードページ。<code>[Console]::OutputEncoding = [Text.Encoding]::UTF8</code> を先に実行するか、Windows Terminal・PowerShell 7 を使う</td></tr>
+  <tr><td><code>-Bugs</code> を付けて流したのに合格した</td><td>バグが有効になっていない。<code>summary.md</code> の <code>labels: bugs=</code> が空なら、引数が渡っていない（全角の空白・記号の打ち間違いなど）。1.27B より前の <code>run-sample.ps1</code> は知らない引数を黙って無視した。今は <code>planted bugs ON: …</code> が出ることを確かめる</td></tr>
+  <tr><td>初期化コマンドが <code>ok</code> なのに何もしていない</td><td>記録（<code>events.jsonl</code>）の <code>command</code> の <code>exitCode</code>・<code>stdout</code>・<code>stderr</code> を見る（1.30A）。<code>run</code> は <code>cmd /c</code> で実行するので、1 行に <code>&amp;</code> でつなぐと引用符や失敗の扱いで黙って何もしないことがある。<code>.cmd</code> か <code>.ps1</code> のファイルにして、それを <code>run</code> に書く。シナリオごとに起動の設定を変えるだけなら <code>setup.launchWith</code> を使う</td></tr>
+  <tr><td>スクリプトが実行ポリシーで止まる</td><td><code>powershell -ExecutionPolicy Bypass -File …</code>（そのプロセスだけ）</td></tr>
+  <tr><td>ソースからのビルドが失敗する</td><td>エージェントや実行中の <code>statescope</code> がファイルを使っている。先に止める</td></tr>
+</table>
+
+<!-- ===================================================== -->
+<h2 id="limits">15. 既知の制限・安全</h2>
+<ul>
+  <li>確かめたのは 1 台の PC（ホスト・エージェント・サンプルを同じ PC）だけ。LAN の複数の PC、トレイ常駐とログオン時の起動、高い表示倍率は未確認。</li>
+  <li>通信は LAN 内専用で<strong>暗号化しない</strong>（共有トークン ＋ ホストの IP の許可）。信頼できないネットワークにエージェントを出さない（<a href="../../SECURITY.md">SECURITY.md</a>）。</li>
+  <li>ディスプレイの電源が切れている間は、WPF の証拠のスクリーンショットの中身が白い。スクリーンセーバーの間は UI の操作が遅い。</li>
+  <li>非常に大きな画面（数千要素）では、画面が変わった直後の要素の探し直しが遅いことがある（小さな画面でだけ測った）。UIA の <code>all: true</code> は読むたびに探し直すので、<code>path</code> で一覧に絞る。</li>
+  <li>データ源（<code>adapter: http</code>）は認証の無い GET だけで、周期（300〜500ms）より短い途中の状態は読み落とす。</li>
+  <li>再判定で使えるのは記録にある値だけ（古い実行のモデルが参照しなかった値は読んでいない）。</li>
+  <li>自動の探索は、モデルに書いた操作だけを選び、種がたまたま正しい順序を通ったときだけバグを見つける。時間に依る不具合は再現の手順で再現しないことがある。</li>
+  <li>デスクトップ画面の設定の保存は、<code>system.yaml</code> のコメントを残さない。</li>
+  <li>プローブは C#・ブラウザーの JS・Node.js だけ（ほかの言語はパイプの形で自作）。</li>
+  <li>配布物は署名していない。コードと文書の多くは、人の指示とレビューのもとで AI（Claude Code）が書いた。</li>
+</ul>
+
+<footer>
+  StateScope 導入・設定・操作マニュアル。画面写真はサンプルシステムで撮ったもの（データはすべて架空）。<br>
+  License: MIT（<a href="../../LICENSE">LICENSE</a>） · <a href="en.html">English version</a>
+</footer>
+</main>
+</div>
+</body>
+</html>

@@ -1,0 +1,6 @@
+schema: 1
+constraints:
+  # 画面の実行は、試験対象のエージェントに本当につないでいる(画面だけ動いて、別のエージェントにつないでいない)
+  - name: a run from the desktop connects to the agent under test
+    when: { terminal: desktop, enters: Running }
+    then: { terminal: sut-agent, event: hostConnected, within: 5s }

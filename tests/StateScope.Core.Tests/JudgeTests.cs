@@ -566,6 +566,124 @@ public class JudgeTests
         Assert.Equal(Judge.FindingSignature(a), Judge.FindingSignature(b));
     }
 
+    // ---- 1.33A(U-3): 到達の時間切れの文に直前の操作 ----
+
+    private static RunEvent Act(int step, double sec, string term, string op, string key = "", string? text = null, bool ok = true) =>
+        new() { Ev = "action", Rt = T0.AddSeconds(sec), Scenario = "s1", Step = step, Terminal = term, Op = op, Ok = ok, Data = new JsonObject { ["key"] = key, ["text"] = text } };
+
+    private static StepDef ProbeReach(string cmd, string state, string within = "1s") =>
+        new() { On = "game", Do = new ActionDef { Probe = cmd }, Reach = new ReachDef { State = state, Within = within } };
+
+    [Fact]
+    public void Unreached_names_the_action_of_the_same_step_and_no_change_after_it()
+    {
+        var step = ProbeReach("key escape", "Ended");
+        var r = new Rec().Start(step)
+            .Sym(0.1, "game", "SELECT", null, true)
+            .Step(1, 1.0, step)
+            .Add(Act(1, 1.1, "game", "probe", text: "key escape"))
+            .End(3.0);
+
+        var f = Unreached(J(r, GameYaml));
+
+        Assert.Equal("game did not reach Ended within 1s (was Select); after probe \"key escape\" (step 1), no change seen on game; screen END never appeared (seen: SELECT)", f.Message);
+        var la = f.Detail!["lastAction"]!;
+        Assert.Equal(1, la["step"]!.GetValue<int>());
+        Assert.Equal("probe", la["op"]!.GetValue<string>());
+        Assert.Equal("key escape", la["text"]!.GetValue<string>());
+        Assert.False(la["changedAfter"]!.GetValue<bool>());
+        Assert.Equal(1.1, la["offset"]!.GetValue<double>());
+    }
+
+    [Fact]
+    public void Unreached_omits_no_change_when_the_state_changed_after_the_action()
+    {
+        var step = ProbeReach("key return", "Ended");
+        var r = new Rec().Start(step)
+            .Sym(0.1, "game", "SELECT", null, true)
+            .Step(1, 1.0, step)
+            .Add(Act(1, 1.1, "game", "probe", text: "key return"))
+            .Sym(1.5, "game", "END", null, true, ("log.saves", 3), ("score.text", "100"))
+            .End(3.0);
+
+        var f = Unreached(J(r, GameYaml));
+
+        Assert.Contains("; after probe \"key return\" (step 1); closest at +1.5s on screen END: log.saves was 3 (expected = 0)", f.Message);
+        Assert.True(f.Detail!["lastAction"]!["changedAfter"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void Unreached_goes_back_to_the_previous_step_action_and_skips_failed_ones()
+    {
+        var pick = new StepDef { On = "reception", Do = new ActionDef { Click = "btnNew" } };
+        var wait = Reach("reception", "Sent", "1s");
+        var r = new Rec().Start(pick, wait)
+            .Sym(0.1, "reception", "Home", null, true, ("btnNew.enabled", true))
+            .Step(1, 0.5, pick)
+            .Add(Act(1, 0.6, "reception", "click", "btnNew"))
+            .Add(Act(1, 0.7, "reception", "type", "txtName", "x", ok: false))
+            .Sym(0.8, "reception", "Edit", null, true)
+            .Step(2, 2.0, wait)
+            .End(4.0);
+
+        var f = Assert.Single(J(r).Scenarios[0].Steps[2].Findings, x => x.Kind == "unreached");
+
+        // 前のステップの操作の後に画面は変わった(Home → Edit)ので no change は付かない
+        Assert.Equal("reception did not reach Sent within 1s (was Editing); last action click btnNew (step 1, 1.4s before); screen Done never appeared (seen: Edit)", f.Message);
+    }
+
+    [Fact]
+    public void Unreached_without_any_action_has_no_action_clause()
+    {
+        var r = new Rec().Start(Reach("reception", "Sent", "1s"))
+            .Sym(0.1, "reception", "Home", null, true, ("btnNew.enabled", true))
+            .Step(1, 1.0, Reach("reception", "Sent", "1s"))
+            .End(3.0);
+
+        var f = Unreached(J(r));
+
+        Assert.DoesNotContain("action", f.Message);
+        Assert.DoesNotContain("after", f.Message);
+        Assert.Null(f.Detail!["lastAction"]);
+    }
+
+    [Fact]
+    public void Action_clause_cuts_long_values_keeps_secret_references_and_names_other_terminals()
+    {
+        var typeStep = new StepDef { On = "display", Do = new ActionDef { Type = new() { ["txtPass"] = "${secret:pw}" } } };
+        var wait = Reach("reception", "Sent", "1s");
+        var r = new Rec().Start(typeStep, wait)
+            .Step(1, 0.5, typeStep)
+            .Add(Act(1, 0.6, "display", "type", "txtPass", "${secret:pw}"))
+            .Step(2, 1.0, wait)
+            .End(3.0);
+        var f = Assert.Single(J(r).Scenarios[0].Steps[2].Findings, x => x.Kind == "unreached");
+        Assert.Contains("; last action display: type txtPass=\"${secret:pw}\" (step 1, 0.4s before), no change seen on reception", f.Message);
+
+        var longCmd = new string('k', 80);
+        var step = ProbeReach(longCmd, "Ended");
+        var r2 = new Rec().Start(step).Step(1, 0.0, step).Add(Act(1, 0.1, "game", "probe", text: longCmd)).End(2.0);
+        Assert.Contains($"after probe \"{new string('k', 60)}…\" (step 1)", Unreached(J(r2, GameYaml)).Message);
+    }
+
+    [Fact]
+    public void Action_clause_is_left_out_of_the_signature()
+    {
+        Rec Make(string cmd, bool withAction) 
+        {
+            var step = ProbeReach(cmd, "Ended");
+            var r = new Rec().Start(step).Sym(0.1, "game", "SELECT", null, true).Step(1, 1.0, step);
+            if (withAction) r.Add(Act(1, 1.1, "game", "probe", text: cmd));
+            return r.End(3.0);
+        }
+        var a = Unreached(J(Make("key escape", true), GameYaml));
+        var b = Unreached(J(Make("key 1", true), GameYaml));
+        var c = Unreached(J(Make("key escape", false), GameYaml));
+        Assert.NotEqual(a.Message, b.Message);
+        Assert.Equal(Judge.FindingSignature(a), Judge.FindingSignature(b));
+        Assert.Equal(Judge.FindingSignature(a), Judge.FindingSignature(c));
+    }
+
     [Fact]
     public void Mismatches_is_empty_exactly_when_the_state_matches()
     {

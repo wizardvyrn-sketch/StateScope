@@ -34,7 +34,8 @@ interface IAdapter : IDisposable
     /// <summary>渡した定義で要素を探し、当たった数と値を返す(1.4A、statescope check)。</summary>
     Task<InspectResult> InspectAsync(InspectRequest request, ProbeState probe);
     Observation Observe(ProbeState probe);
-    Task ActAsync(string action, string key, string? text);
+    /// <summary>操作する。wait は要素が見つかり押せるようになるまで待つ上限(1.36A、X-5)。待った時間(ms)を返す。</summary>
+    Task<int> ActAsync(string action, string key, string? text, TimeSpan wait);
     Task<JsonNode?> ScreenshotAsync();
     Task<JsonNode?> TreeAsync();
 
@@ -93,6 +94,12 @@ sealed class ProbeState
     {
         lock (_lock) return (_screen, _values.ToDictionary(p => p.Key, p => p.Value?.DeepClone(), StringComparer.Ordinal));
     }
+
+    /// <summary>申告された値のキー(要素.属性)の要素の部分。画面では探さない要素(1.32A、check)。</summary>
+    public static HashSet<string> Elements(IEnumerable<string> keys) =>
+        new(keys.Where(k => k.Contains('.')).Select(k => k[..k.LastIndexOf('.')]), StringComparer.Ordinal);
+
+    public static HashSet<string> Elements(Dictionary<string, JsonNode?> values) => Elements(values.Keys);
 }
 
 /// <summary>
@@ -140,8 +147,21 @@ sealed class TerminalRuntime : IDisposable
 
     public void ApplyProbe(JsonObject msg)
     {
+        _probeSeen = true;
         _probe.Apply(msg);
         _wake.Set();
+    }
+
+    // 1.34A(U-1): 借りた(attach)端末にプローブが来ないときの案内。借りた時点から測り、1 回だけ出す
+    private volatile bool _probeSeen;
+    private DateTimeOffset? _attachedAt;
+    private bool _hinted;
+
+    private void HintIfNoProbe()
+    {
+        if (_attachedAt is not { } at || _hinted || _probeSeen || DateTimeOffset.Now - at < ProbeHint.After) return;
+        _hinted = true;
+        if (ProbeHint.Expected(_config, _last)) AgentLog.Warn(ProbeHint.Message(_config.Name));
     }
 
     /// <summary>
@@ -159,6 +179,7 @@ sealed class TerminalRuntime : IDisposable
             AgentLog.Info($"{_config.Name}: launching with the scenario's args / env ({launch.Env.Count} variable(s))");
         }
         _probe.Clear();
+        _attachedAt = null; // 起動したアプリにはエージェントがパイプの名前を渡すので、プローブは auto で有効(案内は要らない)
         var r = await _adapter.LaunchAsync(launch);
         _wake.Set();
         return r;
@@ -168,6 +189,9 @@ sealed class TerminalRuntime : IDisposable
     {
         _probe.Clear();
         var r = await _adapter.AttachAsync();
+        _probeSeen = false;
+        _hinted = false;
+        _attachedAt = DateTimeOffset.Now; // 1.34A: プローブが来なければ案内する(HintIfNoProbe)
         _wake.Set();
         return r;
     }
@@ -195,7 +219,7 @@ sealed class TerminalRuntime : IDisposable
 
     private int _commandId;
 
-    public async Task<JsonNode?> ActAsync(string action, string key, string? text)
+    public async Task<JsonNode?> ActAsync(string action, string key, string? text, TimeSpan wait)
     {
         if (action == "probe")
         {
@@ -203,9 +227,9 @@ sealed class TerminalRuntime : IDisposable
             _wake.Set();
             return null;
         }
-        await _adapter.ActAsync(action, key, text);
+        int waited = await _adapter.ActAsync(action, key, text, wait);
         _wake.Set();
-        return null;
+        return new JsonObject { ["waitedMs"] = waited };
     }
 
     /// <summary>
@@ -264,6 +288,7 @@ sealed class TerminalRuntime : IDisposable
 
                 var obs = _adapter.Observe(_probe);
                 Emit(obs, _fullRequested);
+                HintIfNoProbe();
             }
             catch (Exception e)
             {

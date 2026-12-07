@@ -115,7 +115,10 @@ public static class Check
                     var data = await clients[d.System.Terminals[t].Agent].RequestAsync(Ops.Inspect, JsonSerializer.SerializeToNode(req, WireJson.Options)!.AsObject(), TimeSpan.FromSeconds(30), ct);
                     var res = data.Deserialize<InspectResult>(WireJson.Options) ?? new InspectResult();
                     var report = LiveCheck.Analyze(d, t, res);
-                    results.Add(new Result(t, report, LiveCheck.Format(report)));
+                    var text = LiveCheck.Format(report);
+                    // 1.34A(U-1): 借りたアプリのプローブは既定で無効(エージェントが起動したときだけ有効)なので、起動のし方を案内する
+                    if (mode == Start.Attach && report.ProbeLikelyMissing) text += $"  hint: {ProbeHint.Message(t)}\n";
+                    results.Add(new Result(t, report, text));
                 }
                 catch (AgentException e)
                 {

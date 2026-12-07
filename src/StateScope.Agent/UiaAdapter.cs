@@ -123,6 +123,21 @@ sealed class UiaAdapter : IAdapter
         Changed?.Invoke();
     }
 
+    /// <summary>
+    /// 主ウィンドウを選ぶ(1.36A、X-2): screens の main の規則、無ければ持ち主の無い窓のうち題名のあるもの、無ければ題名の無いもの。
+    /// 今の主ウィンドウ(current)は、規則に当てはまる・題名がある間は保つ(<see cref="ScreenResolver.MainWindow"/>)。選べなければ IntPtr.Zero。
+    /// </summary>
+    private IntPtr MainOf(List<ProcessHost.Win> wins, IntPtr current)
+    {
+        var infos = wins.Select(w => new WindowInfo(w.Title, w.ClassName, w.Owner != IntPtr.Zero)).ToList();
+        int i = ScreenResolver.MainWindow(infos, _config.Screens.Main, wins.FindIndex(w => w.Handle == current));
+        return i < 0 ? IntPtr.Zero : wins[i].Handle;
+    }
+
+    /// <summary>窓の一覧の短い説明(起動の時間切れの文に使う)。題名は先頭 40 文字。</summary>
+    private static string Describe(List<ProcessHost.Win> wins) =>
+        wins.Count == 0 ? "no window" : string.Join(", ", wins.Select(w => $"'{(w.Title.Length > 40 ? w.Title[..40] + "…" : w.Title)}' {w.ClassName}{(w.Owner != IntPtr.Zero ? " (owned)" : "")}"));
+
     public async Task<JsonNode?> LaunchAsync(LaunchDef? overrideLaunch = null)
     {
         var launch = overrideLaunch ?? _config.Launch ?? throw new InvalidOperationException("no launch settings");
@@ -130,19 +145,22 @@ sealed class UiaAdapter : IAdapter
         var p = _host.Start(launch, hidden: false);
         var limit = Duration.Parse(launch.Ready, TimeSpan.FromSeconds(30));
         var sw = System.Diagnostics.Stopwatch.StartNew();
+        var wins = new List<ProcessHost.Win>();
         while (sw.Elapsed < limit)
         {
             if (p.HasExited) throw new InvalidOperationException($"process exited during start (code {p.ExitCode})");
-            var main = ProcessHost.Windows(p.Id).FirstOrDefault(w => w.Owner == IntPtr.Zero && w.Title.Length > 0);
-            if (main is not null)
+            wins = ProcessHost.Windows(p.Id);
+            // 1.36A(X-2): 題名を問わない(以前は題名のある窓だけを待ち、題名の無い主ウィンドウの対象は起動できなかった、S-8)
+            var main = MainOf(wins, IntPtr.Zero);
+            if (main != IntPtr.Zero)
             {
-                lock (_lock) _main = main.Handle;
-                return new JsonObject { ["pid"] = p.Id, ["startupMs"] = sw.ElapsedMilliseconds };
+                lock (_lock) _main = main;
+                return new JsonObject { ["pid"] = p.Id, ["startupMs"] = sw.ElapsedMilliseconds, ["title"] = ProcessHost.Title(main) };
             }
             await Task.Delay(100);
         }
         _host.Kill();
-        throw new TimeoutException($"main window did not appear within {limit.TotalSeconds}s");
+        throw new TimeoutException($"main window did not appear within {limit.TotalSeconds}s (open: {Describe(wins)})");
     }
 
     public Task<JsonNode?> AttachAsync()
@@ -150,8 +168,8 @@ sealed class UiaAdapter : IAdapter
         var launch = _config.Launch ?? throw new InvalidOperationException("no launch settings");
         lock (_lock) { _elements.Clear(); _resolvedTitle = null; _main = IntPtr.Zero; }
         var p = _host.Adopt(launch);
-        var main = ProcessHost.Windows(p.Id).FirstOrDefault(w => w.Owner == IntPtr.Zero && w.Title.Length > 0);
-        lock (_lock) _main = main?.Handle ?? IntPtr.Zero;
+        var main = MainOf(ProcessHost.Windows(p.Id), IntPtr.Zero);
+        lock (_lock) _main = main;
         return Task.FromResult<JsonNode?>(new JsonObject { ["pid"] = p.Id, ["attached"] = true });
     }
 
@@ -170,16 +188,21 @@ sealed class UiaAdapter : IAdapter
         if (pid is null) return new InspectResult { Process = _host.State };
         var wins = ProcessHost.Windows(pid.Value);
         IntPtr main;
-        lock (_lock) main = _main != IntPtr.Zero && wins.Any(w => w.Handle == _main) ? _main : wins.FirstOrDefault(w => w.Owner == IntPtr.Zero)?.Handle ?? IntPtr.Zero;
-        if (main == IntPtr.Zero) return new InspectResult { Process = "starting", ProbeScreen = probeScreen };
+        lock (_lock) main = MainOf(wins, _main);
+        if (main == IntPtr.Zero)
+            return wins.Count > 0
+                ? new InspectResult { Process = _host.State, Dialog = ScreenResolver.DialogId(_config.Screens.Dialogs, wins[0].Title), ProbeScreen = probeScreen } // 主ウィンドウの規則に当たらない窓だけ
+                : new InspectResult { Process = "starting", ProbeScreen = probeScreen };
         var title = ProcessHost.Title(main);
         var dialog = ScreenResolver.DialogId(_config.Screens.Dialogs, wins.FirstOrDefault(w => w.Handle != main)?.Title);
         var root = _uia.ElementFromHandle(main);
         var matches = new Dictionary<string, ElementMatch>(StringComparer.Ordinal);
         var found = new Dictionary<string, IUIAutomationElement?>(StringComparer.Ordinal);
         var allFound = new Dictionary<string, List<Hit>>(StringComparer.Ordinal);
+        var probeElements = ProbeState.Elements(probeValues);
         foreach (var (name, def) in request.Elements)
         {
+            if (probeElements.Contains(name)) continue; // プローブが申告する要素は探さない(実行と同じ、1.32A)
             try
             {
                 if (def.All)
@@ -219,7 +242,7 @@ sealed class UiaAdapter : IAdapter
             try { values[key] = allFound.TryGetValue(name, out var hits) ? ReadAll(hits, attr, name) : Read(found.GetValueOrDefault(name), attr, name); }
             catch (COMException) { values[key] = null; }
         }
-        return new InspectResult { Process = _host.State, Title = title, Dialog = dialog, ProbeScreen = probeScreen, Values = values, Matches = matches };
+        return new InspectResult { Process = _host.State, Title = title, Dialog = dialog, ProbeScreen = probeScreen, Values = values, Matches = matches, ProbeElements = [.. probeElements.Order(StringComparer.Ordinal)] };
     });
 
     public Observation Observe(ProbeState probe)
@@ -237,12 +260,18 @@ sealed class UiaAdapter : IAdapter
         IntPtr main;
         lock (_lock)
         {
-            if (_main == IntPtr.Zero || !wins.Any(w => w.Handle == _main))
-                _main = wins.FirstOrDefault(w => w.Owner == IntPtr.Zero)?.Handle ?? IntPtr.Zero;
+            var picked = MainOf(wins, _main);
+            if (picked != _main) { _elements.Clear(); _resolvedTitle = null; } // 1.36A: 題名の無い窓から題名のある窓へ乗り換えたときなど
+            _main = picked;
             main = _main;
         }
         if (main == IntPtr.Zero)
         {
+            if (wins.Count > 0)
+            {
+                // 1.36A(X-2): 主ウィンドウの規則(main)に当たらない窓だけがある(起動し直した後の確認窓など)。ダイアログとして記録し、何の窓か分かるようにする
+                return new Observation(probeScreen, ScreenResolver.DialogId(_config.Screens.Dialogs, wins[0].Title), WithProbe(values, probeValues));
+            }
             values["process.state"] = "starting"; // プロセスはあるがウィンドウがまだ無い
             return new Observation(probeScreen, null, WithProbe(values, probeValues));
         }
@@ -503,19 +532,51 @@ sealed class UiaAdapter : IAdapter
         return Masks.Apply(v, masks);
     }
 
-    public Task ActAsync(string action, string key, string? text) => Task.Run(async () =>
+    /// <summary>
+    /// 操作する。1.36A(X-5、[仮案-59]): 要素が見つかり押せる(enabled)ようになるまで、wait まで 100ms ごとに探し直してから操作する
+    /// (起動の直後など、窓は出たがまだ押せない間の操作で中断しない)。待った時間(ms)を返す(待たなければ 0)。
+    /// </summary>
+    public Task<int> ActAsync(string action, string key, string? text, TimeSpan wait) => Task.Run(async () =>
     {
-        int pid = _host.Id ?? throw new InvalidOperationException("application is not running");
-        IntPtr main;
-        lock (_lock) main = _main;
-        if (main == IntPtr.Zero) throw new InvalidOperationException("main window not found");
-        var root = _uia.ElementFromHandle(main);
-        var e = (_config.Screens.Elements.GetValueOrDefault(key) is { All: true } allDef
-                ? (Container(root, allDef) is { } c ? FindAllUnder(c, allDef, key).FirstOrDefault()?.Element : null) // all の要素は最初の1つを操作する
-                : Resolve(root, [key]).GetValueOrDefault(key))
-            ?? throw new InvalidOperationException($"element not found: {key}");
-        if ((int)e.GetCurrentPropertyValue(PidProp) != pid) throw new InvalidOperationException($"element {key} does not belong to the target application");
-        if (!(bool)e.GetCurrentPropertyValue(EnabledProp)) throw new InvalidOperationException($"element not enabled: {key}");
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        int tries = 0;
+        IUIAutomationElement e;
+        while (true)
+        {
+            string why;
+            int? pid = _host.Id;
+            IntPtr main;
+            lock (_lock) main = _main;
+            if (pid is null) why = "application is not running";
+            else if (main == IntPtr.Zero) why = "main window not found";
+            else
+            {
+                IUIAutomationElement? found = null;
+                int foundPid = 0;
+                bool enabled = false;
+                try
+                {
+                    var root = _uia.ElementFromHandle(main);
+                    found = _config.Screens.Elements.GetValueOrDefault(key) is { All: true } allDef
+                        ? (Container(root, allDef) is { } c ? FindAllUnder(c, allDef, key).FirstOrDefault()?.Element : null) // all の要素は最初の1つを操作する
+                        : Resolve(root, [key]).GetValueOrDefault(key);
+                    if (found is not null)
+                    {
+                        foundPid = (int)found.GetCurrentPropertyValue(PidProp);
+                        enabled = (bool)found.GetCurrentPropertyValue(EnabledProp);
+                    }
+                }
+                catch (COMException) { found = null; } // 窓や要素が入れ替わった最中。探し直す
+                if (found is null) why = $"element not found: {key}";
+                else if (foundPid != pid) throw new InvalidOperationException($"element {key} does not belong to the target application");
+                else if (!enabled) why = $"element not enabled: {key}";
+                else { e = found; break; }
+            }
+            if (sw.Elapsed >= wait) throw new InvalidOperationException(tries > 0 ? $"{why} (waited {sw.Elapsed.TotalSeconds:0.0}s)" : why);
+            tries++;
+            await Task.Delay(100);
+        }
+        int waited = tries > 0 ? (int)sw.ElapsedMilliseconds : 0;
 
         switch (action)
         {
@@ -537,6 +598,7 @@ sealed class UiaAdapter : IAdapter
             default:
                 throw new ArgumentException($"unknown action '{action}'");
         }
+        return waited;
     });
 
     /// <summary>

@@ -22,5 +22,7 @@ jobs:
         run: dotnet test StateScope.slnx -c Release --no-build --nologo
       - name: Python probe test
         run: python probes/python/test_statescope_probe.py
+      - name: Node probe test
+        run: node probes/node/test-statescope-probe.js
       - name: Scan tracked files
         run: python -X utf8 deploy/scan.py --tracked .

@@ -18,6 +18,13 @@ public sealed class ScenarioDef
     public bool Skip { get; set; }
 
     /// <summary>
+    /// 不合格が確定したら止める(1.35A、U-2(A)、D-2-1)。途中の判定で不合格の種類の指摘(forbidden / constraint / agreement)が
+    /// 確定したら、そのときの待ちを打ち切り、後ろのステップを行わずに終わる。省略時は true(コマンド行の --stop-on-failure /
+    /// --no-stop-on-failure が優先)。最後まで流したいシナリオだけ false を書く。観測(observe)には効かない。
+    /// </summary>
+    public bool? StopOnFailure { get; set; }
+
+    /// <summary>
     /// 自動の探索(1.8A、ロードマップ C-1): steps の後に、モデルの状態ごとの actions から乱数の種で操作を選んで流す。
     /// 選んだ操作は普通のステップとして記録するので、記録から再現用のシナリオを作れる。
     /// </summary>
@@ -174,4 +181,16 @@ public sealed class ReachDef
 
     /// <summary>このステップだけの追加の期待値(状態の expect に加える)。</summary>
     public Dictionary<string, ExpectValue>? Expect { get; set; }
+
+    /// <summary>
+    /// 早めにあきらめる(1.35A、U-2(B)): 目当ての状態の画面にいるのに期待値が外れたまま、端末の値が1つも変わらずにこの時間たったら、
+    /// within を待たずに到達しなかったことにする。省略時はモデルの settings.reachGiveUpAfter、それも無ければ within まで待つ。
+    /// </summary>
+    public string? GiveUpAfter { get; set; }
+
+    /// <summary>
+    /// 1.36A(X-1、Q-1、[仮案-62]): 故障の注入(restart / kill)の後の到達は、ふつうは注入より後に端末の状態が変わってから満たしたものだけを数える
+    /// (注入の直後の、まだ何も気づいていない前の状態で通らないように)。故障に関係しない端末が「変わらないまま」であることを確かめるときは true。
+    /// </summary>
+    public bool AllowUnchanged { get; set; }
 }

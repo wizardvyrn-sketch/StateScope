@@ -73,7 +73,7 @@ public static class Reporter
         {
             var f = s.Steps.SelectMany(x => x.Findings).Select(x => $"[{x.Kind}] {x.Message}").ToList();
             var text = f.Count == 0 ? "" : string.Join("<br>", f.Take(3).Select(x => x.Replace("|", "\\|"))) + (f.Count > 3 ? $"<br>… {f.Count - 3} more" : "");
-            sb.AppendLine($"| {s.Id} | {V(s.Verdict)}{(s.Completed ? "" : " (aborted)")} | {text} |");
+            sb.AppendLine($"| {s.Id} | {V(s.Verdict)}{(s.StoppedBy is not null ? " (stopped)" : s.Completed ? "" : " (aborted)")} | {text} |");
         }
         if (triage is { Count: > 0 })
         {
@@ -122,7 +122,7 @@ public static class Reporter
         {
             int n = s.Steps.Sum(x => x.Findings.Count);
             var secs = s.End is null ? "" : $"{(s.End.Value - s.Start).TotalSeconds:0.0}s";
-            sb.Append($"<tr><td><a href=\"#{E(s.Id)}\">{E(s.Id)}</a> <span class=\"muted\">{E(s.Title)}</span></td><td><span class=\"v {V(s.Verdict)}\">{V(s.Verdict)}</span>{(s.Completed ? "" : " <span class=\"muted\">aborted</span>")}</td><td>{secs}</td><td>{n}</td></tr>");
+            sb.Append($"<tr><td><a href=\"#{E(s.Id)}\">{E(s.Id)}</a> <span class=\"muted\">{E(s.Title)}</span></td><td><span class=\"v {V(s.Verdict)}\">{V(s.Verdict)}</span>{(s.StoppedBy is { } why ? $" <span class=\"muted\" title=\"{E(why)}\">stopped</span>" : s.Completed ? "" : " <span class=\"muted\">aborted</span>")}</td><td>{secs}</td><td>{n}</td></tr>");
         }
         sb.Append("</table>");
 
@@ -139,6 +139,8 @@ public static class Reporter
         foreach (var s in j.Scenarios)
         {
             sb.Append($"<h2 id=\"{E(s.Id)}\">{E(s.Id)} <span class=\"v {V(s.Verdict)}\">{V(s.Verdict)}</span></h2>");
+            // 1.35A(U-2(A)): 止めたシナリオは理由と「後ろは試していない」ことを出す
+            if (s.StoppedBy is { } stoppedBy) sb.Append($"<p class=\"muted\">stopped when a failure became certain: {E(stoppedBy)}. Later steps were not executed (stopOnFailure).</p>");
             if (timelines.TryGetValue(s.Id, out var tl) && tl.Terminals.Count > 0)
             {
                 sb.Append(ReportDiagrams.TimelineSvg(tl));
@@ -155,7 +157,8 @@ public static class Reporter
             {
                 var cls = st.Verdict is null ? "notrun" : V(st.Verdict);
                 var f = string.Join("<br>", st.Findings.Select((x, n) => $"<span id=\"{E(ReportDiagrams.FindingId(s.Id, st.Index, n + 1))}\"><a href=\"#tl-{E(s.Id)}\" title=\"timeline\">⏱</a> <b>{E(x.Kind)}</b> +{x.Offset:0.00}s {E(x.Message)}{(x.Detail?["mark"] is { } mk ? $" <i>(after mark \"{E(mk.ToString())}\")</i>" : "")}</span>"));
-                sb.Append($"<tr><td>{st.Index}</td><td>{E(st.Label)}</td><td><span class=\"v {cls}\">{V(st.Verdict)}</span></td><td>{f}</td></tr>");
+                var result = st.Verdict is null && s.StoppedBy is not null ? "not run (stopped)" : V(st.Verdict);
+                sb.Append($"<tr><td>{st.Index}</td><td>{E(st.Label)}</td><td><span class=\"v {cls}\">{result}</span></td><td>{f}</td></tr>");
             }
             sb.Append("</table>");
 

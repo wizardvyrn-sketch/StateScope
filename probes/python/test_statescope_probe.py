@@ -4,10 +4,12 @@
 
 Stands up the two pipes the agent serves (reports: inbound, commands: outbound) with _winapi and checks
 that reports arrive while the probe is waiting for a command (the reason for two pipes, spike S-7),
-and that commands reach the handler.
+and that commands reach the handler. 1.34A (U-1): when the probe is on, enabled() / flush() / configure(),
+and that an event reported just before an uncaught exception still arrives (atexit flush, in a child process).
 """
 import os
 import queue
+import subprocess
 import sys
 import threading
 import time
@@ -27,7 +29,8 @@ PIPE_ACCESS_INBOUND, PIPE_ACCESS_OUTBOUND = 1, 2
 class FakeAgent:
     """The agent's two pipes: collects report lines, lets the test write command lines."""
 
-    def __init__(self):
+    def __init__(self, name=NAME):
+        self.name = name
         self.lines = queue.Queue()
         self.cmd_handle = None
         self.cmd_ready = threading.Event()
@@ -38,7 +41,7 @@ class FakeAgent:
         return _winapi.CreateNamedPipe("\\\\.\\pipe\\" + name, mode, 0, 1, 65536, 65536, 0, _winapi.NULL)
 
     def _reports(self):
-        h = self._pipe(NAME, PIPE_ACCESS_INBOUND)
+        h = self._pipe(self.name, PIPE_ACCESS_INBOUND)
         _winapi.ConnectNamedPipe(h, False)
         buf = b""
         while True:
@@ -54,7 +57,7 @@ class FakeAgent:
                 self.lines.put(line.decode("utf-8"))
 
     def _commands(self):
-        h = self._pipe(NAME + ".cmd", PIPE_ACCESS_OUTBOUND)
+        h = self._pipe(self.name + ".cmd", PIPE_ACCESS_OUTBOUND)
         _winapi.ConnectNamedPipe(h, False)
         self.cmd_handle = h
         self.cmd_ready.set()
@@ -78,8 +81,16 @@ class FakeAgent:
 
 @unittest.skipUnless(sys.platform == "win32", "named pipes")
 class ProbeRoundTrip(unittest.TestCase):
+    # one agent for the module's probe (the pipe takes one connection; the probe keeps it)
+    agent = None
+
+    @classmethod
+    def setUpClass(cls):
+        if ProbeRoundTrip.agent is None:
+            ProbeRoundTrip.agent = FakeAgent()
+
     def test_reports_flow_while_waiting_for_commands_and_commands_arrive(self):
-        agent = FakeAgent()
+        agent = self.agent
         commands = queue.Queue()
         probe.on_command(commands.put)
         self.assertTrue(agent.cmd_ready.wait(5), "the probe did not connect to the command pipe")
@@ -100,11 +111,70 @@ class ProbeRoundTrip(unittest.TestCase):
         probe.report("log.saves", 4)                    # still reporting after commands
         agent.expect('"value":4')
 
+    def test_flush_waits_for_written_lines_and_configure_is_refused_once_running(self):
+        agent = self.agent
+        probe.report("flush.check", 1)
+        end = time.time() + 5
+        while not probe.connected() and time.time() < end:
+            time.sleep(0.05)
+        self.assertTrue(probe.connected())
+        for i in range(50):
+            probe.report("flush.n", i)
+        self.assertTrue(probe.flush(2.0))
+        agent.expect('"key":"flush.n","value":49')
+        self.assertFalse(probe.configure(enabled=False))   # threads are running: refused
+        self.assertTrue(probe.enabled())
+
+    def test_event_before_an_uncaught_exception_arrives_through_the_exit_flush(self):
+        name = NAME + "-child"
+        agent = FakeAgent(name)
+        child = (
+            "import sys, time\n"
+            f"sys.path.insert(0, {os.path.dirname(os.path.abspath(__file__))!r})\n"
+            "import statescope_probe as probe\n"
+            "assert probe.enabled()\n"
+            "probe.report('a.b', 1)\n"
+            "end = time.time() + 5\n"
+            "while not probe.connected() and time.time() < end: time.sleep(0.02)\n"
+            # a backlog of ~2 MB: without the exit flush the crash event was lost 2 times in 10 (measured, 1.34A)
+            "for i in range(1000): probe.report('n.v' + str(i), 'x' * 2000)\n"
+            "probe.event('app.crash', where='test')\n"
+            "raise RuntimeError('boom')\n"
+        )
+        env = dict(os.environ, STATESCOPE_PROBE_PIPE=name)
+        env.pop("STATESCOPE_PROBE", None)
+        r = subprocess.run([sys.executable, "-c", child], env=env, capture_output=True, text=True, timeout=20)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("boom", r.stderr)
+        agent.expect('"event":"app.crash"')
+
     def test_values_are_plain_json(self):
         self.assertEqual(probe._value(True), True)
         self.assertEqual(probe._value(3), 3)
         self.assertEqual(probe._value(float("nan")), "nan")
         self.assertEqual(probe._value([1]), "[1]")
+
+
+class WhenOn(unittest.TestCase):
+    """1.34A (U-1): STATESCOPE_PROBE 0 / 1 / auto / unset, with and without STATESCOPE_PROBE_PIPE."""
+
+    def test_rule(self):
+        m, d = probe._mode, probe._decide
+        self.assertFalse(d(m("0"), "pipe-x", "win32"))       # off wins over the agent's pipe
+        self.assertTrue(d(m("1"), "", "win32"))              # on: the default pipe (an app started by hand)
+        self.assertTrue(d(m("auto"), "pipe-x", "win32"))     # auto: on when the agent launched the app
+        self.assertFalse(d(m("auto"), "", "win32"))
+        self.assertTrue(d(m(None), "pipe-x", "win32"))       # unset = auto
+        self.assertFalse(d(m(None), "", "win32"))            # an app started normally does not connect
+        self.assertFalse(d(m("1"), "pipe-x", "linux"))       # named pipes: Windows only
+        self.assertEqual(m(" AUTO "), "auto")
+        self.assertEqual(m("yes"), "auto")
+
+    def test_flush_is_false_at_once_when_off(self):
+        t = time.time()
+        if not probe.enabled():
+            self.assertFalse(probe.flush(1.0))
+        self.assertLess(time.time() - t, 0.5)
 
 
 if __name__ == "__main__":

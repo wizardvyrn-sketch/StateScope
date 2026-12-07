@@ -27,9 +27,19 @@ Command handlers run on the probe's background thread: put the command on the ap
 (an event queue, a thread-safe queue read by the main loop) and do not touch the screen there.
 Ignore unknown commands; the scenario checks the outcome with `reach`.
 
-Disable with STATESCOPE_PROBE=0. Values must be bool, int, float, str or None (anything else is sent
-as its string form). Do not report secrets: values are recorded as sent.
+When it is on (1.34A, U-1; same rule in the C# and Node probes), from STATESCOPE_PROBE:
+    0              off
+    1              on (an app you start by hand, for `run --attach` / `check --attach`)
+    auto / unset   on only when STATESCOPE_PROBE_PIPE is set, i.e. the agent launched the app
+So an app started normally never connects to an agent's pipe. Ask with enabled() before building values
+you would only report. flush(timeout) waits until the queued lines are written; at exit the probe
+flushes by itself for up to 0.5 s while connected (atexit, which also runs after an uncaught exception;
+os._exit skips it). Tests can call configure(enabled=..., pipe=...) before the first report.
+
+Values must be bool, int, float, str or None (anything else is sent as its string form).
+Do not report secrets: values are recorded as sent.
 """
+import atexit
 import collections
 import json
 import math
@@ -38,14 +48,30 @@ import sys
 import threading
 import time
 
-_NAME = (os.environ.get("STATESCOPE_PROBE_PIPE") or "").strip() or "statescope-probe"
+_PIPE_ENV = (os.environ.get("STATESCOPE_PROBE_PIPE") or "").strip()
+_NAME = _PIPE_ENV or "statescope-probe"
 PIPE = "\\\\.\\pipe\\" + _NAME           # the agent sets STATESCOPE_PROBE_PIPE for processes it launches
 COMMAND_PIPE = PIPE + ".cmd"
 MAX_QUEUE = 1000                        # lines waiting for a connection; oldest dropped first
 RETRY_S = 2.0
+EXIT_FLUSH_S = 0.5
 
-_enabled = sys.platform == "win32" and os.environ.get("STATESCOPE_PROBE") != "0"
+
+def _mode(value):
+    """STATESCOPE_PROBE -> "off" | "on" | "auto" (anything else, and unset, is "auto")."""
+    v = (value or "").strip().lower()
+    return "off" if v == "0" else "on" if v == "1" else "auto"
+
+
+def _decide(mode, pipe_env, platform=sys.platform):
+    return platform == "win32" and (mode == "on" or (mode == "auto" and bool(pipe_env)))
+
+
+_enabled = _decide(_mode(os.environ.get("STATESCOPE_PROBE")), _PIPE_ENV)
 _lock = threading.Lock()
+_cond = threading.Condition(_lock)      # notified when a line has been written (flush)
+_inflight = False                       # a line taken off the queue but not written yet
+_connected = False
 _wake = threading.Event()
 _queue = collections.deque(maxlen=MAX_QUEUE)
 _latest = {}                            # key -> line (resent on connect)
@@ -80,6 +106,7 @@ def _enqueue(line):
 
 
 def _send_loop():
+    global _connected, _inflight
     pipe = None
     while True:
         try:
@@ -92,6 +119,7 @@ def _send_loop():
                     time.sleep(RETRY_S)
                     continue
                 with _lock:
+                    _connected = True
                     # screen and values are resent below from the latest; queued events are kept (same as the
                     # Node probe: events queued before the first connection go out, events are dropped on disconnect)
                     events = [l for l in _queue if l.startswith('{"event"')]
@@ -103,8 +131,11 @@ def _send_loop():
             while True:
                 with _lock:
                     if not _queue:
+                        _inflight = False
+                        _cond.notify_all()
                         break
                     l = _queue.popleft()
+                    _inflight = True
                 pipe.write((l + "\n").encode("utf-8"))
         except Exception:
             # A pipe the agent closed raises OSError (often EINVAL, not BrokenPipeError): reconnect.
@@ -118,6 +149,9 @@ def _send_loop():
                 kept = [l for l in _queue if not l.startswith('{"event"')]
                 _queue.clear()
                 _queue.extend(kept)
+                _connected = False
+                _inflight = False
+                _cond.notify_all()
             time.sleep(1.0)
 
 
@@ -209,3 +243,59 @@ def on_command(handler):
                 _receiver.start()
     except Exception:
         pass
+
+
+def enabled():
+    """True when the probe is on (decided once at start from STATESCOPE_PROBE / STATESCOPE_PROBE_PIPE and the OS)."""
+    return _enabled
+
+
+def connected():
+    """True while connected to an agent's pipe (for information; reports never wait for it)."""
+    return _enabled and _connected
+
+
+def flush(timeout=0.5):
+    """Wait until the queued lines are written. True when written; False when off, not connected or timed out.
+
+    Not connected returns False at once: lines are kept for the next connection, events are dropped.
+    """
+    if not _enabled:
+        return False
+    try:
+        with _lock:
+            if not _connected:
+                return False
+        _wake.set()
+        with _cond:
+            return _cond.wait_for(lambda: not _connected or (not _queue and not _inflight), max(0.0, float(timeout))) and _connected
+    except Exception:
+        return False
+
+
+def configure(enabled=None, pipe=None):
+    """For tests: switch the probe on / off or point it at another pipe name. Works only before the first
+    report or command handler starts the background threads; returns False (and changes nothing) after."""
+    global _enabled, PIPE, COMMAND_PIPE
+    with _lock:
+        if _sender is not None or _receiver is not None:
+            return False
+        if pipe is not None:
+            PIPE = "\\\\.\\pipe\\" + str(pipe)
+            COMMAND_PIPE = PIPE + ".cmd"
+        if enabled is not None:
+            _enabled = bool(enabled) and sys.platform == "win32"
+        return True
+
+
+def _flush_at_exit():
+    try:
+        with _lock:
+            busy = _connected and (_queue or _inflight)
+        if busy:
+            flush(EXIT_FLUSH_S)
+    except Exception:
+        pass
+
+
+atexit.register(_flush_at_exit)

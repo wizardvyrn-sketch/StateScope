@@ -131,6 +131,7 @@ AI はまず次の表を埋める。分からない欄は推測で埋めず、�
 ### 5.2 線の形（パイプ）
 
 - 名前付きパイプ `\\.\pipe\statescope-probe`（同じ PC のエージェント）。対象からエージェントへの片方向。エージェントはこのパイプには何も送り返さない。
+- 有効になる条件（1.34A、同梱の 3 つのプローブと同じ規則）: `STATESCOPE_PROBE` が `0` なら無効、`1` なら有効、`auto` か未設定なら `STATESCOPE_PROBE_PIPE` があるとき（エージェントが起動したとき）だけ有効。ふだんの起動ではつながない。有効かを返す口（`enabled`）と、送り切りを待つ口（`flush`、終わるときに最大 0.5 秒）も用意する。
 - 命令（1.31A）は別のパイプ `\\.\pipe\statescope-probe.cmd`（環境変数 `STATESCOPE_PROBE_PIPE` があれば、その名前に `.cmd`）。エージェントは書くだけで、1 行 1 件の `{"cmd":"key return","id":12}`。プローブは命令の受け口を登録したときだけ、読むだけで開いて読み続ける（切れたら 2 秒ごとにつなぎ直す）。**申告と同じパイプを両方向に使わない**: 同期の入出力（Python の標準の `open()` など）では、読み込みが待っている間、同じハンドルの書き込み（申告）が止まる（試作 S-7）。
 - 1 行 1 件の JSON（UTF-8、改行 `\n`）:
   - 画面: `{"screen":"Board"}`（null で取り消し）
@@ -188,7 +189,7 @@ AI はまず次の表を埋める。分からない欄は推測で埋めず、�
 AI は次を順に行い、結果を利用者に見せる。
 
 1. `statescope validate <defs>` が `ok`。
-2. エージェントを起動し、`statescope check <defs> --terminal <名前> --launch` で（Web の奥の画面は `--goto <パス>` を足す。ログインの後の画面はログイン済みのブラウザーに対して）、要素の MISSING / MULTIPLE / INVALID と、状態ごとの外れた条件を見る。
+2. エージェントを起動し、`statescope check <defs> --terminal <名前> --launch` で（Web の奥の画面は `--goto <パス>` を足す。ログインの後の画面はログイン済みのブラウザーに対して）、要素の MISSING / MULTIPLE / INVALID と、状態ごとの外れた条件を見る。プローブが申告するキーは `probe value` と出て問題にならない（1.32A）。プローブがつながっているのに `not reported by the probe yet` が付く MISSING は、その値をまだ一度も送っていない（起動時に全部の値を一度送る）。
 3. プローブを入れたら、エージェントのログ（`%LOCALAPPDATA%\StateScope\agent.log`）に `probe pid=… -> terminal <名前>` が出ること、`probe connected` が起動のたびに 1 回だけであること（つなぎ直しが繰り返されていないこと）を見る。`no terminal runs this process` が出たら、起動の仕方（エージェントが起動したプロセスの子孫か）を見直す。
 4. 記録（`runs/<ID>/events.jsonl`）に、申告した値（`"web-shop.paused":true` など）と出来事（`"ev":"probe.event"`）があることを見る。
 5. バグなしで全シナリオを流し、合格すること（誤検出 0）。2 回以上流す。

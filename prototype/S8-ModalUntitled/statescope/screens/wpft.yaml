@@ -1,0 +1,9 @@
+schema: 1
+terminal: wpft
+screens:
+  - { id: Main, exists: [counter] }
+dialogs:
+  - { id: Untitled, title: '^$' }
+elements:
+  msgYes: { id: "6" }
+  msgOk:  { name: "OK" }

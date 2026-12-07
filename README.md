@@ -14,7 +14,7 @@ StateScope makes debugging and regression-testing **multi-client systems** (seve
   - "needs review" items expose gaps between the specification and the implementation;
   - checks that needed several people watching several screens run unattended, with evidence attached.
 
-> **Status: 1.31A — pre-release.** Works end to end on the bundled sample system (WPF + WinForms + web + server) and was evaluated on two open-source web applications. Tested on the development PC, plus a sample run from the package on one more PC; many design choices are still tentative and the tool has not yet been used on a real project. Interfaces and file formats may change without notice. Version history: [docs/Version.md](docs/Version.md).
+> **Status: 1.36A — pre-release.** Works end to end on the bundled sample system (WPF + WinForms + web + server), was evaluated on two open-source web applications, and was tried on an open-source native (Qt) multi-client system. Tested on the development PC, plus a sample run from the package on one more PC; many design choices are still tentative and the tool has not yet been used on a real project. Interfaces and file formats may change without notice. Version history: [docs/Version.md](docs/Version.md).
 
 ## What it does
 
@@ -100,7 +100,7 @@ powershell -ExecutionPolicy Bypass -File deploy/build.ps1
 - Observing manual tests: actions outside the watched screens trigger constraints only if the model ties them to an internal event. Data-source terminals (`adapter: http`) read only unauthenticated GET endpoints and poll, so very short intermediate states can be missed.
 - Rejudging a past run can only use values that were recorded.
 - Automatic exploration only picks actions written in the model and finds a bug only if a seed happens to walk the right order; a replay can differ from the original run when timing matters.
-- Probes exist for C#, browser JavaScript, Node.js and Python; the Python probe was checked only against a simulated agent in its own test. Other languages must implement the pipe protocol themselves (described in the AI setup guide), and none has been tried.
+- Probes exist for C#, browser JavaScript, Node.js and Python; the Python and Node probes were checked only against a simulated agent in their own tests. Since 1.34A the C#, Node and Python probes are on only when the agent launched the app (or `STATESCOPE_PROBE=1`): start an app by hand with `STATESCOPE_PROBE=1` to use it with `--attach`. Other languages must implement the pipe protocol themselves (described in the AI setup guide), and none has been tried.
 - AI triage through `claude -p` was checked only with `--dry-run` (the prompt, not the quality of the answers), and the MCP server has not been used from an actual Claude Code session yet.
 - The specification and development records are in Japanese; the manual is in English and Japanese, the AI setup guide in English.
 - Most of the code and documents were written with an AI coding assistant (Claude Code) under human direction and review.
@@ -141,7 +141,7 @@ MIT — see [LICENSE](LICENSE). Third-party packages keep their own licenses: [T
   - 「要確認」が、仕様と実装のすき間を見せる。
   - 何人もで何台もの画面を見張っていた確認を、証拠付きで無人で流せる。
 
-> **状態: 1.31A — 公開前の試行版。** 同梱のサンプルシステム（WPF・WinForms・Web・サーバー）で端から端まで動き、OSS の Web アプリ 2 つで評価した。確かめたのは開発に使う PC と、配布物でサンプルを流したもう 1 台の PC だけで、多くの決定は仮案のまま、実案件での運用はまだ。形式や使い方は予告なく変わる。版の履歴は [docs/Version.md](docs/Version.md)。
+> **状態: 1.36A — 公開前の試行版。** 同梱のサンプルシステム（WPF・WinForms・Web・サーバー）で端から端まで動き、OSS の Web アプリ 2 つで評価し、OSS のネイティブ（Qt）のクライアント複数のシステムで試した。確かめたのは開発に使う PC と、配布物でサンプルを流したもう 1 台の PC だけで、多くの決定は仮案のまま、実案件での運用はまだ。形式や使い方は予告なく変わる。版の履歴は [docs/Version.md](docs/Version.md)。
 
 ### できること
 
@@ -208,7 +208,7 @@ UI の操作を台本にした試験（Selenium・Playwright のスクリプト�
 - 手動試験の見張り: 見張っている画面の外の操作は、モデルが内部の出来事に結び付けたときだけ制約のきっかけになる。データ源の端末（`adapter: http`）は認証の無い GET だけを周期的に読むので、ごく短い途中の状態は読み落とす。
 - 過去の実行の再判定に使えるのは、記録にある値だけ。
 - 自動の探索は、モデルに書いた操作だけを選び、種がたまたま正しい順序を通ったときだけバグを見つける。タイミングに依るバグは、再現の手順で再現しないことがある。
-- プローブは C#・ブラウザーの JavaScript・Node.js・Python。Python のプローブは、自身のテストで模擬のエージェントに対してだけ確かめた。ほかの言語はパイプの形（AI 向けの要領書に記載）に沿って自作する必要があり、まだ誰も試していない。
+- プローブは C#・ブラウザーの JavaScript・Node.js・Python。Python と Node のプローブは、自身のテストで模擬のエージェントに対してだけ確かめた。1.34A から C#・Node・Python のプローブは、エージェントが起動したとき（か `STATESCOPE_PROBE=1`）だけ有効。手で起動したアプリを `--attach` で使うときは `STATESCOPE_PROBE=1` で起動する。ほかの言語はパイプの形（AI 向けの要領書に記載）に沿って自作する必要があり、まだ誰も試していない。
 - `claude -p` による AI の仕分けは `--dry-run`（プロンプトの確認）だけで、答えの質は確かめていない。MCP サーバーは、実際の Claude Code からはまだ使っていない。
 - 仕様書と開発の記録は日本語。マニュアルは日本語と英語、AI 向けの要領書は英語。
 - コードと文書の多くは、人の指示とレビューのもとで AI のコーディング支援（Claude Code）が書いた。

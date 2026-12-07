@@ -1,0 +1,8 @@
+schema: 1
+scenario: d-modal-type-wpf
+setup: { launch: [wpft] }
+steps:
+  - { on: wpft, reach: { state: Ready, within: 5s } }
+  - { on: wpft, do: { type: { amount: "999" } }, note: "TextChanged shows a MessageBox (setter blocks)" }
+  - { on: wpft, reach: { state: Asking, within: 3s } }
+  - { on: wpft, do: { click: msgOk }, reach: { state: Warned, within: 3s } }

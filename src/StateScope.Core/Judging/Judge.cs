@@ -47,6 +47,12 @@ public sealed record ScenarioVerdict
     public Dictionary<string, int>? ConstraintTriggers { get; init; }
 
     /// <summary>
+    /// 不合格が確定して止めた理由(1.35A、U-2(A)、記録の scenario.stop の文)。止めていなければ null。
+    /// 止めたシナリオの後ろのステップは行っていない(Verdict が null のステップ)。
+    /// </summary>
+    public string? StoppedBy { get; init; }
+
+    /// <summary>
     /// 途中の判定(<see cref="Judge.Interim"/>)で、まだ満たされず期限も来ていない制約(1.11A、G-5)。実行の側はシナリオの終わりにこれが空になるまで待つ。
     /// 終わってからの判定では null。verdicts.json には書かない。
     /// </summary>
@@ -80,6 +86,7 @@ public static partial class Judge
     public static readonly TimeSpan DefaultEventLag = TimeSpan.FromMilliseconds(500);
     public static readonly TimeSpan DefaultTransient = TimeSpan.FromMilliseconds(300);
     public static readonly TimeSpan DefaultDeadlineWait = TimeSpan.FromSeconds(30);
+    public static readonly TimeSpan DefaultStartupGrace = TimeSpan.FromSeconds(10);
 
     /// <summary>
     /// 途中の判定(1.7A、機能案 P-3): 実行中・観測中の記録を、その時点までで判定する。まだ終わっていないシナリオは now で終わったものとして
@@ -196,9 +203,25 @@ public static partial class Judge
         Finding F(string kind, string? term, DateTimeOffset at, string msg, JsonObject? detail = null) =>
             new() { Kind = kind, Terminal = term, At = at, Message = msg, Detail = detail, Offset = Math.Round((at - t0).TotalSeconds, 3) };
 
+        // 1.35A(U-2(A)): 不合格が確定して止めた時点(記録の scenario.stop)
+        var stoppedAt = tr.Events.FirstOrDefault(e => e.Ev == "scenario.stop")?.Rt;
+
         // 故障の注入(1.8A): 注入してから起動し直すまでの間、その端末のプロセスの禁止状態(crashed / exited)は意図したもの
         var faults = FaultWindows(tr.Events, endRt);
         bool Faulted(string term, DateTimeOffset t) => faults.TryGetValue(term, out var ws) && ws.Any(w => t >= w.From && t <= w.To);
+
+        // 1.36A(X-1): 端末の局面。起動中(starting)= 画面を持つ端末のプロセスが動き出してから、最初の画面を認識するまで(上限 startupGrace、[仮案-60])。
+        // 起動中は未定義の状態・一致の規則・制約の相手にしない(窓が出るまでの空の値を比べない、Q-2)
+        var grace = Duration.Parse(model.Settings?.StartupGrace, DefaultStartupGrace);
+        var startingWins = tr.Snaps.ToDictionary(
+            p => p.Key,
+            p => StartingWindows(p.Value, model.Terminals.TryGetValue(p.Key, out var stm) && stm.States.Values.Any(d => d.Screen is not null), grace, endRt),
+            StringComparer.Ordinal);
+        bool Starting(string term, DateTimeOffset t) => startingWins.TryGetValue(term, out var ws) && ws.Any(w => t >= w.From && t < w.To);
+        // 停止中(stopping)= 後片付けの開始(teardown.start)から。ここから後は新しい制約のきっかけ・未定義の状態・一致の規則の食い違いを数えない
+        // (端末を順に閉じるので、閉じた端末の切断が開いている端末への制約を起こす、Q-3、[仮案-61])。禁止状態は見続ける
+        var teardownAt = tr.Events.FirstOrDefault(e => e.Ev == "teardown.start")?.Rt;
+        var activeEnd = teardownAt is { } tdEnd && tdEnd < endRt ? tdEnd : endRt;
 
         // 1) 状態の時系列から: 禁止状態(一瞬でも)、未定義の状態(settle 以上続いたもの)
         var matched = new Dictionary<string, List<(DateTimeOffset Rt, TermState S, string? State)>>(StringComparer.Ordinal);
@@ -212,8 +235,37 @@ public static partial class Judge
             DateTimeOffset? undefSince = null;
             TermState? undefState = null;
             string? lastState = null; // 状態ごとの禁止(in、1.17A)のため、直前に当てはまった状態
+            // 1.36A: 起動中が上限(startupGrace)で終わった時点。記号が来なくても、その時点から未定義の状態を数え始める
+            var graceEnds = startingWins.TryGetValue(term, out var sws) ? sws.Where(w => w.ByGrace).Select(w => w.To).ToList() : [];
+            int ge = 0;
+            (TermState S, bool Undefined)? prev = null;
+            void Track(DateTimeOffset at, TermState st, bool undef)
+            {
+                if (teardownAt is { } td && at >= td)
+                {
+                    // 後片付けに入った: 続いていた未定義の状態は後片付けの開始で区切る。新しく数え始めない
+                    if (undefSince is not null && td - undefSince.Value >= settle) findings.Add(Undefined(term, undefSince.Value, td, undefState!));
+                    undefSince = null;
+                    return;
+                }
+                if (undef && undefSince is null) { undefSince = at; undefState = st; }
+                else if (!undef && undefSince is not null)
+                {
+                    if (at - undefSince.Value >= settle) findings.Add(Undefined(term, undefSince.Value, at, undefState!));
+                    undefSince = null;
+                }
+                else if (undef && undefState is not null && !SameState(undefState, st) && at - undefSince!.Value < settle)
+                {
+                    undefState = st; // 落ち着く前の中身の変化は、最後の中身を代表にする
+                }
+            }
             foreach (var (rt, s, carried) in snaps)
             {
+                while (ge < graceEnds.Count && graceEnds[ge] <= rt)
+                {
+                    if (prev is { } p0 && graceEnds[ge] < rt) Track(graceEnds[ge], p0.S, p0.Undefined);
+                    ge++;
+                }
                 string? state = tm is null ? null : Evaluator.MatchState(tm, s);
                 seq.Add((rt, s, state));
                 if (tm is null) continue;
@@ -246,18 +298,15 @@ public static partial class Judge
 
                 // 状態を1つも持たない端末(ログ転送など、禁止状態だけを書いた端末)は未定義の状態を問わない
                 bool undefined = tm.States.Count > 0 && state is null && hits.Count == 0 && !Evaluator.IsInactive(s) && s.Values.Count > 0;
-                if (undefined && undefSince is null) { undefSince = rt; undefState = s; }
-                else if (!undefined && undefSince is not null)
-                {
-                    if (rt - undefSince.Value >= settle) findings.Add(Undefined(term, undefSince.Value, rt, undefState!));
-                    undefSince = null;
-                }
-                else if (undefined && undefState is not null && !SameState(undefState, s) && rt - undefSince!.Value < settle)
-                {
-                    undefState = s; // 落ち着く前の中身の変化は、最後の中身を代表にする
-                }
+                prev = (s, undefined);
+                Track(rt, s, undefined && !Starting(term, rt));
             }
-            if (undefSince is not null && endRt - undefSince.Value >= settle) findings.Add(Undefined(term, undefSince.Value, endRt, undefState!));
+            while (ge < graceEnds.Count && graceEnds[ge] < activeEnd)
+            {
+                if (prev is { } p1 && tm is not null) Track(graceEnds[ge], p1.S, p1.Undefined);
+                ge++;
+            }
+            if (undefSince is not null && activeEnd - undefSince.Value >= settle) findings.Add(Undefined(term, undefSince.Value, activeEnd, undefState!));
             matched[term] = seq;
         }
 
@@ -286,12 +335,15 @@ public static partial class Judge
             var within = Duration.Parse(c.Then.Within, TimeSpan.Zero);
             matched.TryGetValue(c.Then.Terminal, out var thenSeq);
             thenSeq ??= new();
-            foreach (var (t, whenSide, trigger) in Triggers(c, matched, occurrences, transient, endRt))
+            foreach (var (t, received, whenSide, trigger) in Triggers(c, matched, occurrences, transient, endRt))
             {
+                // 1.36A(Q-3): 後片付けで起きたきっかけは数えない。ログの出来事は行の時刻(ミリ秒まで)でさかのぼるので、受け取った時点で比べる
+                // (後片付けで閉じた端末の切断の行が、後片付けの開始より 1ms 未満だけ前の時刻になった、試用 E の記録)
+                if (teardownAt is not null && received >= teardownAt) continue;
                 var deadline = t + within;
-                // [仮案-14] then の端末がそのシナリオで動いていない(起動していない・閉じている)なら、この制約は当てはめない
+                // [仮案-14] then の端末がそのシナリオで動いていない(起動していない・閉じている)なら、この制約は当てはめない。1.36A: 起動中も同じ
                 var thenAtTrigger = LastAtOrBefore(thenSeq, t);
-                if (thenSeq.Count == 0 || thenAtTrigger is null || Evaluator.IsInactive(thenAtTrigger.Value.S)) continue;
+                if (thenSeq.Count == 0 || thenAtTrigger is null || Evaluator.IsInactive(thenAtTrigger.Value.S) || Starting(c.Then.Terminal, t)) continue;
                 triggerCounts[c.Name] = triggerCounts.GetValueOrDefault(c.Name) + 1;
                 var value = c.Data is null ? null : whenSide.Get(c.Data.Value);
                 bool ok = c.Then.Event is not null
@@ -308,6 +360,8 @@ public static partial class Judge
                 }
                 string what = c.Then.Event is not null ? $"report event {c.Then.Event}" : $"reach {ThenWhat(c.Then, c.Data)}";
                 var detail = new JsonObject { ["constraint"] = c.Name, ["trigger"] = trigger, ["value"] = value?.DeepClone(), ["deadline"] = deadline };
+                if (until > endRt && stoppedAt is not null)
+                    continue; // 1.35A(U-2(A)): 不合格で止めたので待たなかった。止めたシナリオの「後ろは試していない」に含め、要確認にしない
                 if (until > endRt)
                     // 1.11A(G-5、[仮案-48]): 期限の前に記録が終わった(待ちの上限、中断、観測の停止)。守られなかったとは決められないので要確認
                     findings.Add(F("constraint-open", c.Then.Terminal, t,
@@ -325,21 +379,26 @@ public static partial class Judge
             var (tb, kb) = SplitRef(ag.B);
             if (!matched.TryGetValue(ta, out var sa) || !matched.TryGetValue(tb, out var sb)) continue;
             var agSettle = Duration.Parse(ag.Settle, TimeSpan.FromSeconds(2));
-            var times = sa.Select(x => x.Rt).Concat(sb.Select(x => x.Rt)).Distinct().Order().ToList();
+            // 1.36A: 起動中の終わり・後片付けの開始の時点でも見直す(記号が来なくても局面が変わる)
+            var phaseTimes = new[] { ta, tb }.SelectMany(x => startingWins.GetValueOrDefault(x) ?? []).Select(w => w.To);
+            var times = sa.Select(x => x.Rt).Concat(sb.Select(x => x.Rt)).Concat(phaseTimes).Where(x => x < activeEnd).Append(activeEnd).Distinct().Order().ToList();
             DateTimeOffset? since = null;
             string? va = null, vb = null;
-            foreach (var t in times.Append(endRt))
+            foreach (var t in times.Append(endRt).Distinct())
             {
                 var xa = LastAtOrBefore(sa, t);
                 var xb = LastAtOrBefore(sb, t);
-                bool active = t < endRt && xa is not null && xb is not null && !Evaluator.IsInactive(xa.Value.S) && !Evaluator.IsInactive(xb.Value.S);
+                bool active = t < activeEnd && xa is not null && xb is not null && !Evaluator.IsInactive(xa.Value.S) && !Evaluator.IsInactive(xb.Value.S)
+                    && !Starting(ta, t) && !Starting(tb, t);
                 bool differ = active && !Agree(xa!.Value.S.Get(ka), xb!.Value.S.Get(kb), ag.IgnoreOrder);
                 if (differ && since is null) { since = t; va = ExpectValue.Text(xa!.Value.S.Get(ka)); vb = ExpectValue.Text(xb!.Value.S.Get(kb)); }
                 else if (!differ && since is not null)
                 {
                     if (t - since.Value >= agSettle)
                     {
-                        string until = t >= endRt ? (now is not null && endRt >= now.Value ? " (still differing)" : " (until the scenario ended)") : "";
+                        string until = t >= activeEnd
+                            ? (now is not null && endRt >= now.Value && activeEnd >= endRt ? " (still differing)" : activeEnd < endRt ? " (until teardown)" : " (until the scenario ended)")
+                            : "";
                         findings.Add(F("agreement", tb, since.Value,
                             $"agreement '{ag.Name}' violated: {ag.A} and {ag.B} differed for {(t - since.Value).TotalSeconds:0.0}s{until} ({ag.A}=[{va}], {ag.B}=[{vb}])",
                             new JsonObject { ["agreement"] = ag.Name, ["a"] = va, ["b"] = vb, ["seconds"] = Math.Round((t - since.Value).TotalSeconds, 3) }));
@@ -379,15 +438,45 @@ public static partial class Judge
                     var rterm = step.Reach.Terminal ?? step.On ?? "";
                     if (!model.Terminals.TryGetValue(rterm, out var tm) || !tm.States.TryGetValue(step.Reach.State, out var sdef))
                         sf.Add(F("unknown-state", rterm, from, $"model has no state '{rterm}.{step.Reach.State}'"));
-                    else
+                    else if (StepOutcome(tr.Events, idx) != "stopped") // 1.35A(U-2(A)): 止めたステップは待ち切っていないので到達を判定しない
                     {
                         var deadline = from + Duration.Parse(step.Reach.Within, TimeSpan.FromSeconds(5));
+                        // 1.35A(U-2(B)): 実行があきらめた時点(記録の reach.giveup)までで判定する
+                        var giveUp = tr.Events.FirstOrDefault(e => e.Ev == "reach.giveup" && e.Step == idx && e.Terminal == rterm && e.Rt < deadline);
+                        if (giveUp is not null) deadline = giveUp.Rt;
                         matched.TryGetValue(rterm, out var seq);
-                        if (!Satisfied(seq ?? new(), from, deadline, s => Evaluator.Matches(sdef, s.S, step.Reach.Expect)) && !(now is not null && deadline > now))
+                        // 1.36A(X-1、Q-1、[仮案-62]): 故障の注入(このステップか、前の到達の後のステップ)の後は、注入より後に状態が変わってから満たしたものだけ
+                        DateTimeOffset? faultAt = null, changedAt = null;
+                        if (!step.Reach.AllowUnchanged)
+                        {
+                            int prevReach = marks.Where(m => m.Key < idx && RecordJson.FromNode<StepDef>(m.Value.Data?["def"])?.Reach is not null).Select(m => m.Key).DefaultIfEmpty(0).Max();
+                            faultAt = tr.Events.Where(e => e.Ev == "fault" && e.Ok == true && e.Step is int fs && fs > prevReach && fs <= idx).Select(e => (DateTimeOffset?)e.Rt).Max();
+                            if (faultAt is not null) changedAt = FirstChangeAfter(seq ?? new(), faultAt.Value);
+                        }
+                        bool reached = faultAt is null
+                            ? Satisfied(seq ?? new(), from, deadline, s => Evaluator.Matches(sdef, s.S, step.Reach.Expect))
+                            : changedAt is not null && changedAt <= deadline && Satisfied(seq ?? new(), from, deadline, s => s.Rt >= changedAt && Evaluator.Matches(sdef, s.S, step.Reach.Expect));
+                        if (!reached && !(now is not null && deadline > now))
                         {
                             var last = LastAtOrBefore(seq ?? new(), deadline);
-                            var (why, detail) = Unreached(seq ?? new(), from, deadline, sdef, step.Reach.Expect, t0, last?.S.ToJson());
-                            sf.Add(F("unreached", rterm, from, $"{rterm} did not reach {step.Reach.State} within {step.Reach.Within} (was {last?.State ?? "undefined"}){why}", detail));
+                            var (why, detail) = Unreached(seq ?? new(), from, deadline, sdef, step.Reach.Expect, t0, last?.S.ToJson(), faultAt is null ? null : changedAt ?? deadline);
+                            var (act, actDetail) = LastActionClause(tr.Events, idx, from, deadline, rterm, seq ?? new(), t0);
+                            if (actDetail is not null) (detail ??= new JsonObject())["lastAction"] = actDetail;
+                            var inv = System.Globalization.CultureInfo.InvariantCulture;
+                            var head = giveUp is null
+                                ? $"{rterm} did not reach {step.Reach.State} within {step.Reach.Within} (was {last?.State ?? "undefined"})"
+                                : $"{rterm} gave up on {step.Reach.State} after {(string?)giveUp.Data?["after"]} without change (waited {(deadline - from).TotalSeconds.ToString("0.0", inv)}s from +{(from - t0).TotalSeconds.ToString("0.0", inv)}s, was {last?.State ?? "undefined"})";
+                            if (giveUp is not null) (detail ??= new JsonObject())["gaveUp"] = new JsonObject { ["after"] = (string?)giveUp.Data?["after"], ["offset"] = Math.Round((giveUp.Rt - t0).TotalSeconds, 3) };
+                            string fault = "";
+                            if (faultAt is not null)
+                            {
+                                var fo = (faultAt.Value - t0).TotalSeconds.ToString("0.0", inv);
+                                fault = changedAt is null || changedAt > deadline
+                                    ? $"; {rterm} did not change after the fault at +{fo}s (a state from before the fault does not count; write allowUnchanged: true if it should stay)"
+                                    : $"; only states after the fault at +{fo}s count";
+                                (detail ??= new JsonObject())["afterFault"] = Math.Round((faultAt.Value - t0).TotalSeconds, 3);
+                            }
+                            sf.Add(F("unreached", rterm, from, head + fault + act + why, detail));
                         }
                     }
                 }
@@ -426,8 +515,49 @@ public static partial class Judge
             Start = t0,
             End = tr.End?.Rt,
             ConstraintTriggers = triggerCounts,
+            StoppedBy = tr.Events.FirstOrDefault(e => e.Ev == "scenario.stop")?.Message,
             Open = now is null ? null : open,
         };
+    }
+
+    /// <summary>起動中の区間 [From, To)(1.36A)。ByGrace は、画面を認識しないまま上限で終わったもの。</summary>
+    internal readonly record struct PhaseWindow(DateTimeOffset From, DateTimeOffset To, bool ByGrace);
+
+    /// <summary>
+    /// 起動中の区間(1.36A、X-1、[仮案-60]): 画面を持つ端末で、動いていない(<see cref="Evaluator.IsInactive"/>)状態から動いている状態に変わり、
+    /// まだ画面を認識していない時点から、画面かダイアログを認識するまで(上限 grace)。また止まったら(閉じた・落ちた)そこで終わる。
+    /// ダイアログで終えるのは、主ウィンドウの規則(screens の main)に当たらない窓(起動し直した後の確認窓など)を隠さないため。記録の記号だけから決まる(rejudge で同じ)。
+    /// </summary>
+    internal static List<PhaseWindow> StartingWindows(List<(DateTimeOffset Rt, TermState S, bool Carried)> snaps, bool screenBased, TimeSpan grace, DateTimeOffset endRt)
+    {
+        var list = new List<PhaseWindow>();
+        if (!screenBased) return list;
+        bool wasInactive = true;
+        DateTimeOffset? open = null;
+        foreach (var (rt, s, _) in snaps)
+        {
+            bool inactive = Evaluator.IsInactive(s);
+            if (open is { } o)
+            {
+                if (rt - o >= grace) { list.Add(new(o, o + grace, true)); open = null; }
+                else if (s.Screen is not null || s.Dialog is not null || inactive) { list.Add(new(o, rt, false)); open = null; }
+            }
+            if (open is null && !inactive && wasInactive && s.Screen is null && s.Dialog is null) open = rt;
+            wasInactive = inactive;
+        }
+        if (open is { } last) list.Add(new(last, last + grace < endRt ? last + grace : endRt, last + grace < endRt));
+        return list;
+    }
+
+    /// <summary>t より後に、端末の状態が初めて変わった時点(1.36A、Q-1)。変わらなければ null。</summary>
+    private static DateTimeOffset? FirstChangeAfter(List<(DateTimeOffset Rt, TermState S, string? State)> seq, DateTimeOffset t)
+    {
+        for (int i = 0; i < seq.Count; i++)
+        {
+            if (seq[i].Rt <= t) continue;
+            if (i == 0 || !SameState(seq[i - 1].S, seq[i].S)) return seq[i].Rt;
+        }
+        return null;
     }
 
     /// <summary>故障の注入の区間(端末 → [注入, 次に起動した時点 + 1 秒])。起動し直さなければシナリオの終わりまで。</summary>
@@ -468,11 +598,13 @@ public static partial class Judge
     /// 返す文は指摘の文の後ろに付ける("; " で始まる)。detail は期限の時点の状態に closest / screensSeen を足したもの。
     /// </summary>
     private static (string Why, JsonObject? Detail) Unreached(List<(DateTimeOffset Rt, TermState S, string? State)> seq, DateTimeOffset from, DateTimeOffset deadline,
-        StateDef def, IReadOnlyDictionary<string, ExpectValue>? extra, DateTimeOffset t0, JsonObject? last)
+        StateDef def, IReadOnlyDictionary<string, ExpectValue>? extra, DateTimeOffset t0, JsonObject? last, DateTimeOffset? notBefore = null)
     {
         var window = new List<(DateTimeOffset Rt, TermState S, string? State)>();
         if (LastAtOrBefore(seq, from) is { } before) window.Add(before);
         window.AddRange(seq.Where(x => x.Rt > from && x.Rt <= deadline));
+        // 1.36A: 故障の後の到達では、故障より後に変わってからの状態だけを「一番近かった時点」の候補にする(前の状態は数えないので)
+        if (notBefore is { } nb) window = window.Where(x => x.Rt >= nb).ToList();
         var detail = last ?? new JsonObject();
         var seen = window.Select(x => x.S.Screen).Where(x => x is not null).Distinct(StringComparer.Ordinal).ToList();
         detail["screensSeen"] = new JsonArray(seen.Select(x => (JsonNode?)JsonValue.Create(x)).ToArray());
@@ -502,6 +634,60 @@ public static partial class Judge
         var at = offset.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
         return ($"; closest at +{at}s{where}: {text}", detail);
     }
+
+    /// <summary>
+    /// 到達の時間切れの「直前の操作」(1.33A、U-3、D-3-1 / D-3-2): そのステップで成功した最後の操作。無ければ同じシナリオの前のステップの最後の操作。
+    /// 操作の後、期限までに到達を待つ端末の状態(モデルが読んでいる値)が変わらなければ「no change seen」を添える。
+    /// 返す文は "; " で始まり、指摘の文の "(was …)" の直後に置く(FindingSignature は "; " より前だけを比べるので、手順を縮めても同じ不具合とみなされる)。
+    /// </summary>
+    private static (string Text, JsonObject? Detail) LastActionClause(List<RunEvent> events, int idx, DateTimeOffset from, DateTimeOffset deadline,
+        string rterm, List<(DateTimeOffset Rt, TermState S, string? State)> seq, DateTimeOffset t0)
+    {
+        var acts = events.Where(e => e.Ev == "action" && e.Ok == true && e.Step is not null && e.Rt <= deadline).ToList();
+        var act = acts.LastOrDefault(e => e.Step == idx) ?? acts.LastOrDefault(e => e.Step < idx);
+        if (act is null) return ("", null);
+
+        var at = LastAtOrBefore(seq, act.Rt);
+        bool changed = seq.Any(x => x.Rt > act.Rt && x.Rt <= deadline && (at is null || !SameState(at.Value.S, x.S)));
+        var what = ActionText(act.Op, (string?)act.Data?["key"], (string?)act.Data?["text"]);
+        if (act.Terminal is not null && act.Terminal != rterm) what = $"{act.Terminal}: {what}";
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        var text = act.Step == idx
+            ? $"; after {what} (step {act.Step})"
+            : $"; last action {what} (step {act.Step}, {(from - act.Rt).TotalSeconds.ToString("0.0", inv)}s before)";
+        if (!changed) text += $", no change seen on {rterm}";
+        var detail = new JsonObject
+        {
+            ["step"] = act.Step,
+            ["terminal"] = act.Terminal,
+            ["op"] = act.Op,
+            ["key"] = (string?)act.Data?["key"],
+            ["text"] = (string?)act.Data?["text"],
+            ["offset"] = Math.Round((act.Rt - t0).TotalSeconds, 3),
+            ["changedAfter"] = changed,
+        };
+        return (text, detail);
+    }
+
+    /// <summary>記録した操作の書き方(Label と同じ形)。値は記録のまま(${secret:…} は置き換えない)で 60 字で切る。</summary>
+    private static string ActionText(string? op, string? key, string? text)
+    {
+        static string Cut(string? v) => v is null ? "" : v.Length <= 60 ? v : v[..60] + "…";
+        return op switch
+        {
+            "probe" => $"probe \"{Cut(text)}\"",
+            "click" => $"click {key}",
+            "type" => $"type {key}=\"{Cut(text)}\"",
+            "select" => $"select {key}={Cut(text)}",
+            "goto" => $"goto {Cut(text)}",
+            "reload" => "reload",
+            _ => $"{op} {key}".TrimEnd(),
+        };
+    }
+
+    /// <summary>記録の step.end の outcome(1.35A: stopped / gave-up も入る)。無ければ null。</summary>
+    private static string? StepOutcome(List<RunEvent> events, int idx) =>
+        (string?)events.LastOrDefault(e => e.Ev == "step.end" && e.Step == idx)?.Data?["outcome"];
 
     private static (DateTimeOffset Rt, TermState S, string? State)? LastAtOrBefore(List<(DateTimeOffset Rt, TermState S, string? State)> seq, DateTimeOffset t)
     {
@@ -631,14 +817,14 @@ public static partial class Judge
         return list;
     }
 
-    /// <summary>制約のきっかけの時点: 状態に入った / 値が変わった / 出来事が起きた。</summary>
-    private static IEnumerable<(DateTimeOffset T, Side Side, string Trigger)> Triggers(ConstraintDef c,
+    /// <summary>制約のきっかけの時点: 状態に入った / 値が変わった / 出来事が起きた。Received はホストが受け取った時点(出来事は時刻をさかのぼって付けるので T より遅い、1.36A)。</summary>
+    private static IEnumerable<(DateTimeOffset T, DateTimeOffset Received, Side Side, string Trigger)> Triggers(ConstraintDef c,
         Dictionary<string, List<(DateTimeOffset Rt, TermState S, string? State)>> matched, List<Occurrence> occurrences, TimeSpan transient, DateTimeOffset endRt)
     {
         if (c.When.Event is not null)
         {
             foreach (var o in occurrences.Where(o => o.Term == c.When.Terminal && o.Name == c.When.Event))
-                yield return (o.At, Side.Of(o), $"event {o.Term}.{o.Name}{FieldsText(o.Fields)}");
+                yield return (o.At, o.Rt, Side.Of(o), $"event {o.Term}.{o.Name}{FieldsText(o.Fields)}");
             yield break;
         }
         if (!matched.TryGetValue(c.When.Terminal, out var seq)) yield break;
@@ -656,7 +842,7 @@ public static partial class Judge
                 var now = ExpectValue.Items(seq[i].S.Get(listKey));
                 if (stable is not null)
                     foreach (var item in adds ? Minus(now, stable) : Minus(stable, now))
-                        yield return (seq[i].Rt, new Side(seq[i].S, null, listKey, item), $"{c.When.Terminal}.{listKey} {(adds ? "added" : "removed")} \"{item}\"");
+                        yield return (seq[i].Rt, seq[i].Rt, new Side(seq[i].S, null, listKey, item), $"{c.When.Terminal}.{listKey} {(adds ? "added" : "removed")} \"{item}\"");
                 stable = now;
             }
             yield break;
@@ -667,7 +853,7 @@ public static partial class Judge
             {
                 // 同じ状態に入り直したことは数えない([仮案-22])
                 if (seq[i].State != c.When.Enters || (i > 0 && seq[i - 1].State == c.When.Enters)) continue;
-                yield return (seq[i].Rt, Side.Of(seq[i].S), $"{c.When.Terminal} entered {c.When.Enters}");
+                yield return (seq[i].Rt, seq[i].Rt, Side.Of(seq[i].S), $"{c.When.Terminal} entered {c.When.Enters}");
             }
             yield break;
         }
@@ -691,7 +877,7 @@ public static partial class Judge
             if (lasted && !string.IsNullOrEmpty(now)) // 空の値は「出ていない」: 基準にもしない(読み込み中の空のあとの最初の値は変化ではない)
             {
                 if (haveStable && now != stableText)
-                    yield return (seq[i].Rt, Side.Of(seq[i].S), $"{c.When.Terminal}.{key} changed to \"{now}\"");
+                    yield return (seq[i].Rt, seq[i].Rt, Side.Of(seq[i].S), $"{c.When.Terminal}.{key} changed to \"{now}\"");
                 stableText = now;
                 haveStable = true;
             }

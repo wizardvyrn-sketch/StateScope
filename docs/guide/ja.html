@@ -393,7 +393,7 @@ steps:
   <tr><td><code>--name &lt;name&gt;</code></td><td>PC 名（小文字）</td><td>記録に残るエージェントの名前。PC 名を記録に残したくなければ <code>pc1</code> のように付ける</td></tr>
   <tr><td><code>--log &lt;path&gt;</code></td><td><code>%LOCALAPPDATA%\StateScope\agent.log</code></td><td>ログ（画面の値は書かない）</td></tr>
   <tr><td><code>--no-tray</code></td><td>—</td><td>タスクトレイに出さない（コンソールやスクリプトから使うとき）。付けなければトレイに常駐する</td></tr>
-  <tr><td><code>--allow-attach</code></td><td>許さない</td><td>開発者が自分で起動した対象アプリを借りて操作することを許す（<code>run --attach</code>、<a href="#more">9 章</a>）</td></tr>
+  <tr><td><code>--allow-attach</code></td><td>許さない</td><td>開発者が自分で起動した対象アプリを借りて操作することを許す（<code>run --attach</code>、<a href="#more">9 章</a>）。1.34A から同梱のプローブはエージェントが起動したときだけ有効なので、プローブを使うアプリは <code>STATESCOPE_PROBE=1</code> を付けて自分で起動する</td></tr>
   <tr><td><code>--keep-awake</code></td><td>出さない</td><td>エージェントが動いている間、無操作によるディスプレイの電源オフ・スリープと、それに続く画面のロックを止める（OS に「ディスプレイが要る」と伝える。動画の再生と同じ仕組み）。<strong>試験 PC・夜間の実行では付ける</strong>。疑似のキー入力やマウスの移動はしないので、試験の判定を乱さない。組織のポリシーで決まった無操作のロックは止まらない（<a href="#pc">5.5</a>）</td></tr>
   <tr><td><code>--probe-pipe &lt;name&gt;</code></td><td><code>statescope-probe</code></td><td>プローブの名前付きパイプ。同じ PC でエージェントを 2 つ動かすときだけ変える（起動したアプリには環境変数 <code>STATESCOPE_PROBE_PIPE</code> で伝わる）</td></tr>
 </table>
@@ -598,6 +598,8 @@ steps:
   - { on: reception, do: { probe: new } }   <span class="c"># 対象のプローブへ命令を 1 行（押せる要素の無い対象。12.1）</span>
   - { wait: 2s, note: 端末間の制約の期限まで待つ }</code></pre>
 <p>ステップの中は <code>wait</code> → <code>onlyIn</code>（その状態のときだけ行う）→ <code>do</code>（<code>type</code> → <code>select</code> → <code>click</code>）→ <code>parallel</code> → <code>quiet</code> → <code>reach</code> → <code>capture</code> → <code>hold</code> の順。故障の注入は <code>do: { restart: server }</code> / <code>do: { kill: display }</code>（<code>faults</code> で許したもの）。<code>launchWith</code>（1.30A）は、端末ごとに <code>args</code>（system.yaml の <code>args</code> を置き換える）と <code>env</code>（system.yaml の <code>env</code> に重ね、同じ名前はシナリオが勝つ）を書く。<code>${defs}</code> と <code>${env:NAME}</code> が使える。実行ファイル・作業フォルダ・URL は変えられない。故障の注入の起動し直しにも効き、借りた端末（<code>--attach</code>）には効かない。自動操作の台本や乱数の種をシナリオごとに変えたいとき、ファイルを差し替える代わりに使う。操作は UIA のパターンかブラウザーの中で行い、疑似のキー入力は使わない。</p>
+<p>1.36A: 起動の直後のように窓は出たがまだボタンが押せない間は、操作が自動で待つ（要素が押せるまで最大 3 秒、モデルの <code>settings.actWait</code>）ので、起動の後に <code>wait</code> を書かなくてよい。題名の無い主ウィンドウも起動できる（画面は <code>exists</code> で見分ける）。故障の注入（<code>restart</code> / <code>kill</code>）の後の最初の <code>reach</code> は、注入より後に状態が変わってからでないと到達にならない（まだ気づいていない端末が前の状態のまま通らないように。変わらないことを確かめる端末には <code>allowUnchanged: true</code>）。起動し直した GUI の窓が出るまでの間（最大 10 秒、<code>settings.startupGrace</code>）と、後片付けの間は、未定義の状態・一致の規則・制約を数えない。</p>
+<p>1.35A: 不合格が確定したシナリオは約 1 秒で止まり、出力に <code>[stopped: 理由]</code> と行っていないステップ（<code>not executed (stopped)</code>）が出る（シナリオの <code>stopOnFailure</code>、既定 true。最後まで流すときはシナリオに <code>stopOnFailure: false</code> か <code>run --no-stop-on-failure</code>）。曲の終わりなど長く待つ <code>reach</code> には <code>giveUpAfter: 3s</code> を付けると、目当ての画面で期待値が外れたまま 3 秒変化が無ければ待つのをやめる（モデルの <code>settings.reachGiveUpAfter</code> で既定にもできる）。到達の時間切れの文には、直前の操作と、その後に変化が無かったか（<code>after probe "key escape" (step 7), no change seen on game</code>）が付く（1.33A）。</p>
 
 <h3>6.6 定義を検証する</h3>
 <pre><code><span class="p">PS&gt;</span> statescope validate sample\statescope
@@ -874,7 +876,7 @@ exit $code</code></pre></li>
   <tr><td>証拠のスクリーンショットの中身が白い</td><td>ディスプレイの電源が切れていた（WPF の中身が描かれない）</td></tr>
   <tr><td>Firefox の端末で <code>Executable doesn't exist at …ms-playwright…</code></td><td>Playwright の Firefox を入れていない: <code>tools\install-firefox.cmd</code></td></tr>
   <tr><td>Web の画面の文字が想定と違う言語</td><td>ヘッドレスのブラウザーは OS の言語で表示する。<code>launch.locale: en-US</code> で固定する</td></tr>
-  <tr><td><code>check</code> で MISSING</td><td>要素の指定が当たらない。<code>explore</code> の要素ツリーで実際の AutomationId / CSS を見る。WPF の <code>ListBox</code> は既定で仮想化され、画面外の項目は見えない（<code>VirtualizingPanel.IsVirtualizing="False"</code>）</td></tr>
+  <tr><td><code>check</code> で MISSING</td><td>要素の指定が当たらない。<code>explore</code> の要素ツリーで実際の AutomationId / CSS を見る。WPF の <code>ListBox</code> は既定で仮想化され、画面外の項目は見えない（<code>VirtualizingPanel.IsVirtualizing="False"</code>）。値をプローブが申告するキーは画面では探さず <code>probe value</code> と出る（1.32A）。プローブがつながっているのに MISSING に <code>not reported by the probe yet</code> と付くときは、プローブがその値をまだ一度も送っていない（値は変わったときだけ送る。起動時に一度送る）</td></tr>
   <tr><td>操作の失敗 <code>covered by div.toast "…"</code></td><td>Web のボタンが知らせなどに覆われて押せない。<code>covered</code> 属性で覆われた状態を分け、閉じる操作を先に入れる</td></tr>
   <tr><td>大きな画面で、画面が変わった直後の読み取りが遅い</td><td>参照要素の探し直しは要素数に比例する。<code>path</code> で探す範囲を絞る</td></tr>
   <tr><td>プローブの値が記録に無い</td><td>エージェントのログで <code>probe pid=… -&gt; terminal …</code> を見る。<code>no terminal runs this process</code> なら、対象をエージェントが起動していない。モデルがそのキーを参照しているか。Node は <code>allowHalfOpen</code> の無い自作の部品で切れ続けることがある</td></tr>

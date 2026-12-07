@@ -120,7 +120,7 @@ sealed class HttpAdapter : IAdapter
         });
     }
 
-    public Task ActAsync(string action, string key, string? text) => throw new InvalidOperationException("http terminals cannot be operated");
+    public Task<int> ActAsync(string action, string key, string? text, TimeSpan wait) => throw new InvalidOperationException("http terminals cannot be operated");
     public Task<JsonNode?> ScreenshotAsync() => Task.FromResult<JsonNode?>(null);
     public Task<JsonNode?> TreeAsync() => Task.FromResult<JsonNode?>(null);
     public List<string> DrainTransientDialogs() => [];

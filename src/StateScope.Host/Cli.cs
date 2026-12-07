@@ -26,7 +26,7 @@ public static class Cli
     private static readonly Command[] Commands =
     [
         new("validate", "<defs>", "check definition files (schema and cross references)"),
-        new("run", "<defs> [--scenario id,...] [--attach term,...] [--watch] [--no-interim] [--seed n] [--episodes n] [--shrink [runs]] [--out dir] [--triage] [--ai-command claude]", "run scenarios against the agents and judge them; findings that are already certain are printed while running (--watch: run again on every save; --seed / --episodes: explore scenarios; --shrink: cut a failing explore run down to a short replay)"),
+        new("run", "<defs> [--scenario id,...] [--attach term,...] [--watch] [--no-interim] [--stop-on-failure | --no-stop-on-failure] [--seed n] [--episodes n] [--shrink [runs]] [--out dir] [--triage] [--ai-command claude]", "run scenarios against the agents and judge them; findings that are already certain are printed while running (--watch: run again on every save; --seed / --episodes: explore scenarios; --shrink: cut a failing explore run down to a short replay; a scenario stops about 1 s after a failure becomes certain unless it says stopOnFailure: false or you pass --no-stop-on-failure)"),
         new("observe", "<defs> [--seconds 60] [--reset cmd,...] [--launch term,...] [--attach term,...] [--settle 2s] [--no-interim] [--out dir]", "record and judge what people do, without a scenario (K-4 ③); defaults from system.yaml 'observe'; prints findings as they become certain; type a line + Enter to mark a test step"),
         new("check", "<defs> [--terminal name,...] [--launch | --attach] [--goto url-or-path]", "check the screens' element selectors and the model's states against what is on screen now (--goto: move web terminals there first)"),
         new("rejudge", "<runDir> [--defs dir] [--write]", "judge a past run again with the current model and show the difference"),
@@ -113,6 +113,13 @@ public static class Cli
         return ExitOk;
     }
 
+    /// <summary>1.35A(U-2(A)): --stop-on-failure / --no-stop-on-failure(シナリオの指定より優先)。どちらも無ければ null。</summary>
+    public static bool? StopOnFailureOption(Args a)
+    {
+        if (a.Flag("--stop-on-failure") && a.Flag("--no-stop-on-failure")) throw new UsageException("use either --stop-on-failure or --no-stop-on-failure");
+        return a.Flag("--stop-on-failure") ? true : a.Flag("--no-stop-on-failure") ? false : null;
+    }
+
     private static int RunScenarios(Args a, TextWriter stdout, TextWriter stderr, bool observe)
     {
         RunOptions Options(DefinitionSet d) => new()
@@ -127,6 +134,7 @@ public static class Cli
             ObserveSettle = Duration.Parse(a.Option("--settle") ?? d.System.Observe?.Settle, TimeSpan.FromSeconds(2)),
             Attach = a.List("--attach"),
             InterimEvery = a.Flag("--no-interim") ? null : TimeSpan.FromSeconds(1),
+            StopOnFailure = StopOnFailureOption(a),
             // 試験者の印(1.7A): 観測の間、コンソールに打った行を印にする(入力が別のところから来るときは読まない)
             MarkInput = observe && !Console.IsInputRedirected ? Console.In : null,
             Bell = observe && !Console.IsOutputRedirected,

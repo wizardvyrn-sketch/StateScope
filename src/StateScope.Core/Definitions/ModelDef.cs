@@ -43,6 +43,23 @@ public sealed class ModelSettings
     /// 満たされるか期限が来たら、上限より前でも終わる。上限で打ち切ると、その制約は要確認(constraint-open)。"0s" で待たない。既定 30s([仮案-48])。
     /// </summary>
     public string? DeadlineWait { get; set; }
+
+    /// <summary>
+    /// 到達の giveUpAfter の既定(1.35A、U-2(B))。既定は無し(within まで待つ)。値が遅れて揃う画面では早く止まりすぎるので opt-in。
+    /// </summary>
+    public string? ReachGiveUpAfter { get; set; }
+
+    /// <summary>
+    /// 操作の前の待ちの上限(1.36A、X-5、[仮案-59]): 操作する要素が見つかり押せる(enabled)ようになるまで、この時間まで待ってから操作する。
+    /// 起動の直後など、窓は出たがまだ押せない間に操作して中断するのを防ぐ(固定の wait を書かずにすむ)。"0s" で待たない。既定 3s(Web の端末の操作と同じ)。
+    /// </summary>
+    public string? ActWait { get; set; }
+
+    /// <summary>
+    /// 起動中とみなす長さの上限(1.36A、X-1、[仮案-60])。画面を持つ端末は、プロセスが動き出してから最初の画面を認識するまでを「起動中」とし、
+    /// 未定義の状態・一致の規則・制約の相手として扱わない。画面を認識しないままこの時間がたったら起動中を終える(その後は未定義として出る)。既定 10s。
+    /// </summary>
+    public string? StartupGrace { get; set; }
 }
 
 public sealed class TerminalModel

@@ -1,0 +1,28 @@
+schema: 1
+scenario: desktop-fail-stop
+title: 仕込んだバグで不合格が確定したら、そのシナリオを止め、理由と「後ろは試していない」が出る(1.35A、U-2(A))
+# 試験対象の Runner が途中の判定で止める(stopOnFailure の既定 true)ところを、画面の出力で確かめる。
+# 単体テストは判定(記録 → 結果)だけを見るので、Runner が実際に待ちを打ち切ることはここでしか見えない。
+# バグ: サンプルの double-register(1 回の登録で同じ番号を 2 件入れる = 表示端末の禁止状態「重複した番号」)。
+# 表示に 1 件だけ出るのを待つステップの途中で確定するので、最後の待ちのステップは行わない(not executed)。
+# (flash-dialog は登録の完了の後、最後の待ちの途中で確定するので、行わないステップが残らず、ここには向かない)
+# サンプルの system.yaml は ${env:SAMPLE_BUGS} を流す側(= この画面のプロセス)の環境から読むので、画面の起動に env を重ねる。
+setup:
+  reset: [clean]
+  launch: [sut-agent, desktop]
+  launchWith:
+    desktop: { env: { SAMPLE_BUGS: double-register } }
+steps:
+  - { on: desktop, reach: { state: RunIdle, within: 20s } }
+  - { on: desktop, do: { click: NoneButton }, reach: { state: RunIdle, within: 3s, expect: { pickRegister.checked: false } } }
+  - { on: desktop, do: { click: pickRegister }, reach: { state: RunIdle, within: 3s, expect: { pickRegister.checked: true } } }
+  - { on: desktop, do: { click: RunButton }, reach: { state: Running, within: 5s } }
+  - on: desktop
+    reach:
+      state: RunDone
+      within: 90s
+      expect: { BannerLabel.text: "RESULT // FAIL", StatusText.text: "STATUS // IDLE" }
+  # 止めた理由(最初に確定した不合格の文)と、行っていないステップ(最後の待ち)が出る
+  - { on: desktop, reach: { state: RunDone, within: 3s, expect: { ConsoleBox.value: { contains: "[stopped: display: forbidden state 'duplicated numbers']" } } } }
+  - { on: desktop, reach: { state: RunDone, within: 3s, expect: { ConsoleBox.value: { contains: "not executed (stopped)" } } } }
+  - { on: desktop, reach: { state: RunDone, within: 3s, expect: { rowIds.items: [register], rowStatus.items: [FAIL] } } }

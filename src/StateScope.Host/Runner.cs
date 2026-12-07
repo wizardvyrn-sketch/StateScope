@@ -43,6 +43,12 @@ public sealed record RunOptions
     /// <summary>途中の判定の間隔(1.7A、機能案 P-3)。null で途中の判定をしない。</summary>
     public TimeSpan? InterimEvery { get; init; } = TimeSpan.FromSeconds(1);
 
+    /// <summary>
+    /// 不合格が確定したら止めるか(1.35A、U-2(A))。null でシナリオの stopOnFailure(省略時 true)。コマンド行の
+    /// --stop-on-failure / --no-stop-on-failure。観測には効かない。
+    /// </summary>
+    public bool? StopOnFailure { get; init; }
+
     /// <summary>観測の間、試験者の印を読む入力(1行 = 1つの印。1.7A、機能案 P-7)。CLI はコンソールの入力を渡す。</summary>
     public TextReader? MarkInput { get; init; }
 
@@ -70,6 +76,9 @@ public sealed record ExploreOutcome(ScenarioDef Repro, string ReproFile, Scenari
 /// </summary>
 public sealed partial class Runner : IAsyncDisposable
 {
+    /// <summary>操作の前の待ちの上限の既定(1.36A、X-5、[仮案-59])。Web の端末の操作の上限と同じ。</summary>
+    public static readonly TimeSpan DefaultActWait = TimeSpan.FromSeconds(3);
+
     private readonly RunOptions _o;
     private readonly DefinitionSet _defs;
     private readonly TextWriter _out;
@@ -93,6 +102,13 @@ public sealed partial class Runner : IAsyncDisposable
     private readonly object _outLock = new();
     private bool _interimPrinted;
     private DateTimeOffset _lastSymbolAt = DateTimeOffset.MinValue;
+    private readonly Dictionary<string, DateTimeOffset> _lastChangeAt = new(StringComparer.Ordinal); // 端末の状態が最後に変わった時点(1.35A、giveUpAfter)
+    private DateTimeOffset? _faultAt; // 1.36A(Q-1): 最後の故障の注入。次の到達はこれより後の変化だけを数える(到達を待ったら消す)
+    private CancellationTokenSource? _stopCts;  // 1.35A(U-2(A)): 不合格が確定したらシナリオの待ちを打ち切る
+    private volatile bool _stopped;
+
+    /// <summary>待ちに使う取り消し: 実行の取り消しか、不合格の確定で止めたとき(1.35A)。操作の要求には使わない(途中で切らない)。</summary>
+    private CancellationToken Wct(CancellationToken ct) => _stopCts?.Token ?? ct;
 
     /// <summary>探索のシナリオの結果(流した順)。</summary>
     public List<ExploreOutcome> Explored { get; } = new();
@@ -377,9 +393,11 @@ public sealed partial class Runner
                 lock (_lock)
                 {
                     if (!_live.TryGetValue(s.Terminal, out var st)) _live[s.Terminal] = st = new TermState();
+                    var before = st.ToJson().ToJsonString();
                     st.Apply(s);
                     snapshot = st.Clone();
                     _lastSymbolAt = DateTimeOffset.Now;
+                    if (st.ToJson().ToJsonString() != before) _lastChangeAt[s.Terminal] = _lastSymbolAt;
                     Write("symbol", symbol: s, term: s.Terminal);
                 }
                 WatchForEvidence(s.Terminal, snapshot);
@@ -416,6 +434,7 @@ public sealed partial class Runner
         _launchWith = s.Setup.LaunchWith;
         _step = null;
         _evidenceCount = 0;
+        _faultAt = null; // 1.36A: 故障の後の到達の規則はシナリオの中だけ(判定と同じ)
         lock (_lock) { _evidenceTaken.Clear(); _undefinedSince.Clear(); _lastState.Clear(); }
         var vars = new Dictionary<string, string>(StringComparer.Ordinal);
         var sw = Stopwatch.StartNew();
@@ -425,7 +444,15 @@ public sealed partial class Runner
         var launched = new List<string>();
         var generated = new List<StepDef>();
         using var interimCts = new CancellationTokenSource();
-        var interim = _o.InterimEvery is { } every ? MonitorAsync(s.Scenario, every, interimCts.Token) : Task.CompletedTask;
+        // 1.35A(U-2(A)、D-2-1): 不合格が確定したら止める(既定 true)。観測には効かせない(人が操作している最中に打ち切らない)
+        bool stopOnFailure = _o.Observe is null && (_o.StopOnFailure ?? s.StopOnFailure ?? true);
+        _stopped = false;
+        using var stopCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _stopCts = stopCts;
+        // 途中の判定を出さない(--no-interim)ときも、止めるためだけに 1 秒ごとの途中の判定を回す(出力はしない)
+        var interim = _o.InterimEvery is not null || stopOnFailure
+            ? MonitorAsync(s.Scenario, _o.InterimEvery ?? TimeSpan.FromSeconds(1), print: _o.InterimEvery is not null, stop: stopOnFailure, interimCts.Token)
+            : Task.CompletedTask;
 
         try
         {
@@ -479,7 +506,7 @@ public sealed partial class Runner
                 Write("step.start", data: new JsonObject { ["def"] = RecordJson.ToObject(step) });
                 string outcome = await RunStepAsync(step, vars, ct);
                 Write("step.end", data: new JsonObject { ["outcome"] = outcome });
-                if (outcome is "action-failed" or "agent-lost" || (outcome == "timeout" && !step.ContinueOnFailure)) aborted = true;
+                if (outcome is "action-failed" or "agent-lost" or "stopped" || (outcome is "timeout" or "gave-up" && !step.ContinueOnFailure) || _stopped) aborted = true;
             }
             if (s.Explore is not null && !aborted && !ct.IsCancellationRequested)
                 aborted = await ExploreAsync(s, generated, vars, ct);
@@ -489,6 +516,8 @@ public sealed partial class Runner
         }
         finally
         {
+            _stopCts = null;
+            Write("teardown.start", data: new JsonObject { ["close"] = new JsonArray(launched.Select(t => (JsonNode?)t).ToArray()) }); // 1.35A: ここから後は後片付け(U-4 の下準備)
             Task[] pending;
             lock (_lock) pending = _evidenceTasks.ToArray();
             await Task.WhenAll(pending);
@@ -526,9 +555,12 @@ public sealed partial class Runner
             lock (_outLock)
             {
                 // 途中の指摘を出したときは、結果を新しい行に出す
-                _out.WriteLine($"{(_interimPrinted ? $"\n  {s.Scenario}:" : "")} {j?.Verdict.ToString().ToLowerInvariant()} ({sw.Elapsed.TotalSeconds:0.0}s){(j?.Completed == false ? " [aborted]" : "")}");
+                var tail = j?.StoppedBy is { } why ? $" [stopped: {why}]" : j?.Completed == false ? " [aborted]" : "";
+                _out.WriteLine($"{(_interimPrinted ? $"\n  {s.Scenario}:" : "")} {j?.Verdict.ToString().ToLowerInvariant()} ({sw.Elapsed.TotalSeconds:0.0}s){tail}");
                 foreach (var f in j?.Steps.SelectMany(x => x.Findings) ?? []) _out.WriteLine($"      - [{f.Kind}] +{f.Offset:0.0}s {f.Message}{MarkText(f)}");
                 if (reproNote is not null) _out.WriteLine(reproNote);
+                if (j?.StoppedBy is not null && j.Steps.Where(x => x.Verdict is null).Select(x => x.Index).ToList() is { Count: > 0 } notRun)
+                    _out.WriteLine($"      steps {string.Join(", ", notRun)}: not executed (stopped)");
             }
             _scenario = null;
             _launchWith = null;
@@ -588,6 +620,7 @@ public sealed partial class Runner
             string outcome = await RunStepAsync(choice.Step, vars, ct);
             Write("step.end", data: new JsonObject { ["outcome"] = outcome });
             if (outcome is "action-failed" or "agent-lost") { reason = outcome; aborted = true; break; }
+            if (_stopped) { reason = "failure"; break; }   // 1.35A: シナリオの stopOnFailure(途中の判定)で止めた
             if (ex.StopOnFailure && Judge.Interim(_rec!.Snapshot(), _defs.Model, _defs.ModelHash, DateTimeOffset.Now).Scenarios.LastOrDefault() is { Verdict: Verdict.Fail } sv && sv.Id == s.Scenario)
             { reason = "failure"; break; }
         }
@@ -652,7 +685,7 @@ public sealed partial class Runner
     /// 新しく確定した指摘をすぐ出す。期限前の制約・到達は保留なので、出した指摘は終わってからの判定にも出る。
     /// 観測では開始の印の後から出す(印の前の指摘は「開始の時点で既にあった」になるため)。回数と最長の時間を記録に残す。
     /// </summary>
-    private async Task MonitorAsync(string scenario, TimeSpan every, CancellationToken ct)
+    private async Task MonitorAsync(string scenario, TimeSpan every, bool print, bool stop, CancellationToken ct)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         int checks = 0;
@@ -671,6 +704,14 @@ public sealed partial class Runner
             foreach (var f in sv.Steps.SelectMany(x => x.Findings))
             {
                 if (!seen.Add(Judge.FindingKey(f))) continue;
+                if (stop && !_stopped && f.Kind is "forbidden" or "constraint" or "agreement")
+                {
+                    // 1.35A(U-2(A)): 不合格が確定した。理由を記録に残してから、待ちを打ち切る(判定は記録から同じ結果になる)
+                    _stopped = true;
+                    Write("scenario.stop", message: f.Message, data: new JsonObject { ["kind"] = f.Kind, ["signature"] = Judge.FindingSignature(f), ["offset"] = f.Offset });
+                    try { _stopCts?.Cancel(); } catch (ObjectDisposedException) { }
+                }
+                if (!print) continue;
                 lock (_outLock)
                 {
                     _out.WriteLine();
@@ -703,7 +744,14 @@ public sealed partial class Runner
 
     private async Task<string> RunStepAsync(StepDef step, Dictionary<string, string> vars, CancellationToken ct)
     {
-        if (step.Wait is not null) await Task.Delay(Duration.Parse(step.Wait, TimeSpan.Zero), ct);
+        try { return await RunStepCoreAsync(step, vars, ct); }
+        catch (OperationCanceledException) when (_stopped && !ct.IsCancellationRequested) { return "stopped"; } // 1.35A: 待ちの途中で止めた
+    }
+
+    private async Task<string> RunStepCoreAsync(StepDef step, Dictionary<string, string> vars, CancellationToken ct)
+    {
+        if (_stopped) return "stopped";
+        if (step.Wait is not null) await Task.Delay(Duration.Parse(step.Wait, TimeSpan.Zero), Wct(ct));
 
         if (step.OnlyIn is not null && step.On is not null)
         {
@@ -744,8 +792,14 @@ public sealed partial class Runner
                 }
                 try
                 {
-                    await AgentOf(step.On).RequestAsync(Ops.Act, new JsonObject { ["term"] = step.On, ["action"] = action, ["key"] = key, ["text"] = sent }, TimeSpan.FromSeconds(15), ct);
-                    Write("action", term: step.On, op: action, ok: true, data: new JsonObject { ["key"] = key, ["text"] = text });
+                    // 1.36A(X-5): 要素が押せるようになるまで settings.actWait まで待たせる。待った時間は記録に残す
+                    var actWait = Duration.Parse(_defs.Model.Settings?.ActWait, DefaultActWait);
+                    var r = await AgentOf(step.On).RequestAsync(Ops.Act,
+                        new JsonObject { ["term"] = step.On, ["action"] = action, ["key"] = key, ["text"] = sent, ["waitMs"] = (int)actWait.TotalMilliseconds },
+                        TimeSpan.FromSeconds(15) + actWait, ct);
+                    var data = new JsonObject { ["key"] = key, ["text"] = text };
+                    if (r?["waitedMs"] is { } waited && waited.GetValue<int>() > 0) data["waitedMs"] = waited.GetValue<int>();
+                    Write("action", term: step.On, op: action, ok: true, data: data);
                 }
                 catch (AgentException e)
                 {
@@ -760,7 +814,7 @@ public sealed partial class Runner
         {
             // 同時の操作(1.8A、ロードマップ C-4): 中のステップを待たずに一度に出し、すべて終わってから先へ
             var results = await Task.WhenAll(par.Select(sub => RunStepAsync(sub, vars, ct)));
-            if (results.FirstOrDefault(x => x is "action-failed" or "agent-lost") is { } bad) return bad;
+            if (results.FirstOrDefault(x => x is "action-failed" or "agent-lost" or "stopped") is { } bad) return bad;
         }
 
         if (step.Quiet is not null)
@@ -773,7 +827,7 @@ public sealed partial class Runner
                 var last = _lastSymbolAt > start ? _lastSymbolAt : start;
                 var left = quiet - (DateTimeOffset.Now - last);
                 if (left <= TimeSpan.Zero) break;
-                await Task.Delay(left < TimeSpan.FromMilliseconds(100) ? left : TimeSpan.FromMilliseconds(100), ct);
+                await Task.Delay(left < TimeSpan.FromMilliseconds(100) ? left : TimeSpan.FromMilliseconds(100), Wct(ct));
             }
         }
 
@@ -783,9 +837,11 @@ public sealed partial class Runner
             var term = step.Reach.Terminal ?? step.On!;
             var def = _defs.Model.Terminals[term].States[step.Reach.State];
             var within = Duration.Parse(step.Reach.Within, TimeSpan.FromSeconds(5));
-            bool reached = await WaitForAsync(() => Live(term) is { } s && Evaluator.Matches(def, s, step.Reach.Expect), within, ct);
-            outcome = reached ? "reached" : "timeout";
-            if (!reached) Evidence(term, $"unreached-{step.Reach.State}");
+            var changedAfter = step.Reach.AllowUnchanged ? null : _faultAt;
+            _faultAt = null;
+            outcome = await WaitReachAsync(term, step.Reach, def, within, ct, changedAfter);
+            if (outcome is "timeout" or "gave-up") Evidence(term, $"unreached-{step.Reach.State}");
+            if (outcome == "stopped") return outcome;
         }
 
         if (step.Capture is not null)
@@ -802,8 +858,8 @@ public sealed partial class Runner
         }
 
         // 1.20A(G-12): 保持。到達しなかったステップ(中断する)では待たない
-        if (step.Hold is not null && outcome != "timeout")
-            await Task.Delay(Duration.Parse(step.Hold, TimeSpan.Zero), ct);
+        if (step.Hold is not null && outcome is not ("timeout" or "gave-up"))
+            await Task.Delay(Duration.Parse(step.Hold, TimeSpan.Zero), Wct(ct));
         return outcome;
     }
 
@@ -821,6 +877,7 @@ public sealed partial class Runner
         }
         try
         {
+            _faultAt = DateTimeOffset.Now;
             Write("fault", term: term, op: kind, ok: true);
             await AgentOf(term).RequestAsync(kind == "kill" ? Ops.Kill : Ops.Close, new JsonObject { ["term"] = term }, TimeSpan.FromSeconds(15), ct);
             var r = await AgentOf(term).RequestAsync(Ops.Launch, LaunchArgs(term), TimeSpan.FromSeconds(90), ct);
@@ -840,6 +897,51 @@ public sealed partial class Runner
     private TermState? Live(string term)
     {
         lock (_lock) return _live.TryGetValue(term, out var s) ? s.Clone() : null;
+    }
+
+    /// <summary>
+    /// 到達を待つ(1.35A): 満たした → "reached"、期限 → "timeout"、早めにあきらめた(<see cref="ReachWatch"/>、giveUpAfter)→ "gave-up"、
+    /// 不合格の確定で止めた → "stopped"。あきらめたときは、時点と外れた条件を記録(reach.giveup)に残す。判定はその時点までで到達を判定する。
+    /// </summary>
+    private async Task<string> WaitReachAsync(string term, ReachDef reach, StateDef def, TimeSpan within, CancellationToken ct, DateTimeOffset? changedAfter = null)
+    {
+        var (giveUp, giveUpText) = ReachWatch.GiveUpAfter(reach, _defs.Model.Settings);
+        var from = DateTimeOffset.Now;
+        var sw = Stopwatch.StartNew();
+        var wct = Wct(ct);
+        while (true)
+        {
+            var changed = _changed.Task;
+            TermState? cur;
+            DateTimeOffset lastChange;
+            lock (_lock)
+            {
+                cur = _live.TryGetValue(term, out var st) ? st.Clone() : null;
+                lastChange = _lastChangeAt.GetValueOrDefault(term, DateTimeOffset.MinValue);
+            }
+            var now = DateTimeOffset.Now;
+            var quietSince = lastChange > from ? lastChange : from;
+            var status = ReachWatch.Evaluate(def, reach.Expect, cur, quietSince, now, giveUp, out var mismatches);
+            // 1.36A(Q-1): 故障の注入の後は、注入より後に状態が変わってから満たしたものだけ(判定の Judge と同じ規則)
+            if (status == ReachStatus.Reached && (changedAfter is null || lastChange > changedAfter)) return "reached";
+            if (status == ReachStatus.GaveUp)
+            {
+                Write("reach.giveup", term: term, data: new JsonObject
+                {
+                    ["state"] = reach.State,
+                    ["after"] = giveUpText,
+                    ["quietMs"] = Math.Round((now - quietSince).TotalMilliseconds),
+                    ["mismatches"] = new JsonArray(mismatches.Select(m => (JsonNode?)m.ToJson()).ToArray()),
+                });
+                return "gave-up";
+            }
+            if (_stopped) return "stopped";
+            if (ct.IsCancellationRequested) return "timeout"; // 実行の取り消し(Ctrl+C): 今までどおり到達しなかった扱いで中断へ
+            var left = within - sw.Elapsed;
+            if (left <= TimeSpan.Zero) return "timeout";
+            var tick = TimeSpan.FromMilliseconds(100);
+            await Task.WhenAny(changed, Task.Delay(left < tick ? left : tick, wct));
+        }
     }
 
     private async Task<bool> WaitForAsync(Func<bool> condition, TimeSpan limit, CancellationToken ct)

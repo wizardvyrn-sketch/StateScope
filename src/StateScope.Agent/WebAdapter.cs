@@ -211,8 +211,10 @@ sealed class WebAdapter : IAdapter
         var page = _page;
         var (probeScreen, probeValues) = _jsProbe.Snapshot();
         if (page is null || _state != "running") return new InspectResult { Process = _state };
-        var css = request.Elements.Where(p => p.Value.Css is not null).ToDictionary(p => p.Key, p => p.Value.Css!);
-        var counts = await page.EvaluateAsync<JsonElement>(CountScript, new { names = request.Elements.Keys.ToList(), css });
+        var probeElements = ProbeState.Elements(probeValues);
+        var elements = request.Elements.Where(p => !probeElements.Contains(p.Key)).ToDictionary(); // プローブが申告する要素は探さない(1.32A)
+        var css = elements.Where(p => p.Value.Css is not null).ToDictionary(p => p.Key, p => p.Value.Css!);
+        var counts = await page.EvaluateAsync<JsonElement>(CountScript, new { names = elements.Keys.ToList(), css });
         var matches = new Dictionary<string, ElementMatch>(StringComparer.Ordinal);
         foreach (var p in counts.EnumerateObject().Where(p => !p.Name.StartsWith('$')))
             matches[p.Name] = new ElementMatch
@@ -222,8 +224,8 @@ sealed class WebAdapter : IAdapter
             };
         // 書き方の誤りがある CSS は値の読み取りから外す(querySelector が例外を出し、全部の値が読めなくなるため)
         var okCss = css.Where(c => matches.GetValueOrDefault(c.Key)?.Error is null).ToDictionary(c => c.Key, c => c.Value);
-        var keys = request.Keys.Where(k => k.Contains('.') && matches.GetValueOrDefault(k[..k.LastIndexOf('.')])?.Error is null).ToList();
-        var all = request.Elements.Where(p => p.Value.All).Select(p => p.Key).ToList();
+        var keys = request.Keys.Where(k => k.Contains('.') && !probeElements.Contains(k[..k.LastIndexOf('.')]) && matches.GetValueOrDefault(k[..k.LastIndexOf('.')])?.Error is null).ToList();
+        var all = elements.Where(p => p.Value.All).Select(p => p.Key).ToList();
         var r = await page.EvaluateAsync<JsonElement>(ReaderScript, new { keys, css = okCss, all });
         var values = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
         foreach (var p in r.GetProperty("values").EnumerateObject().Where(p => !p.Name.StartsWith('$')))
@@ -238,6 +240,7 @@ sealed class WebAdapter : IAdapter
             ProbeScreen = probeScreen,
             Values = values,
             Matches = matches,
+            ProbeElements = [.. probeElements.Order(StringComparer.Ordinal)],
         };
     }
 
@@ -295,7 +298,11 @@ sealed class WebAdapter : IAdapter
         return _config.Screens.Elements.GetValueOrDefault(name)?.Mask is { } m ? _masks.Concat(m).ToList() : _masks;
     }
 
-    public async Task ActAsync(string action, string key, string? text)
+    /// <summary>
+    /// 操作する。要素が操作できるようになるまで Playwright に待たせる(上限 wait、1.36A で settings.actWait から。0 でも 100ms は待つ)。
+    /// Playwright は待った時間を返さないので、待った時間は 0 を返す。
+    /// </summary>
+    public async Task<int> ActAsync(string action, string key, string? text, TimeSpan wait)
     {
         var page = _page ?? throw new InvalidOperationException("browser is not running");
         if (action is "goto" or "reload")
@@ -316,17 +323,18 @@ sealed class WebAdapter : IAdapter
                 throw new InvalidOperationException($"{action}: the page did not load within 10s");
             }
             Changed?.Invoke();
-            return;
+            return 0;
         }
+        float limit = (float)Math.Max(wait.TotalMilliseconds, 100);
         var sel = _css.GetValueOrDefault(key) ?? $"[data-testid=\"{key}\"], #{key}";
         var loc = page.Locator(sel).First;
         try
         {
             switch (action)
             {
-                case "click": await loc.ClickAsync(new LocatorClickOptions { Timeout = 3000 }); break;
-                case "type": await loc.FillAsync(text ?? "", new LocatorFillOptions { Timeout = 3000 }); break;
-                case "select": await loc.SelectOptionAsync(new SelectOptionValue { Label = text }, new LocatorSelectOptionOptions { Timeout = 3000 }); break;
+                case "click": await loc.ClickAsync(new LocatorClickOptions { Timeout = limit }); break;
+                case "type": await loc.FillAsync(text ?? "", new LocatorFillOptions { Timeout = limit }); break;
+                case "select": await loc.SelectOptionAsync(new SelectOptionValue { Label = text }, new LocatorSelectOptionOptions { Timeout = limit }); break;
                 default: throw new ArgumentException($"unknown action '{action}'");
             }
         }
@@ -335,6 +343,7 @@ sealed class WebAdapter : IAdapter
             var why = await WhyAsync(page, sel);
             throw new InvalidOperationException($"element not found or not operable: {key}" + (why.Length > 0 ? $" ({why})" : ""));
         }
+        return 0;
     }
 
     /// <summary>1.25A(G-13): 操作が終わらなかった理由。分からなければ空(理由を調べる失敗で、元の誤りを隠さない)。</summary>

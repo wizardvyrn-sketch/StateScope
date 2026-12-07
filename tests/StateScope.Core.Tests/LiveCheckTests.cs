@@ -85,6 +85,71 @@ public class LiveCheckTests
     }
 
     [Fact]
+    public void Values_reported_by_the_probe_are_not_missing()
+    {
+        // 1.32A(T-6): プローブが申告する要素は、エージェントが画面で探さない(Matches に無い)。問題に数えない
+        var res = Display(0, "接続中");
+        res.Matches.Remove("lblStatus");
+        res = res with { ProbeElements = ["lblStatus"] };
+        var r = LiveCheck.Analyze(Sample(), "display", res);
+        var e = r.Elements.Single(x => x.Name == "lblStatus");
+        Assert.True(e.ByProbe);
+        Assert.Null(e.Problem);
+        Assert.Equal("probe value", e.How);
+        Assert.Equal("Empty", r.MatchedState);
+        Assert.Equal(0, r.Problems);
+        var text = LiveCheck.Format(r);
+        Assert.Contains("reported by the probe", text);
+        Assert.Contains("result: ok", text);
+    }
+
+    [Fact]
+    public void Missing_element_with_a_probe_connected_says_the_probe_has_not_reported_it()
+    {
+        // プローブは lstWaiting だけを申告し、lblStatus はまだ送っていない(画面にも無い)
+        var res = Display(0, null) with { ProbeElements = ["lstWaiting"] };
+        res.Matches.Remove("lstWaiting");
+        var r = LiveCheck.Analyze(Sample(), "display", res);
+        Assert.True(r.ProbeConnected);
+        Assert.Equal("missing", r.Elements.Single(x => x.Name == "lblStatus").Problem);
+        Assert.Contains("not reported by the probe yet", LiveCheck.Format(r));
+        // プローブが無ければ注は付けない
+        Assert.DoesNotContain("not reported by the probe", LiveCheck.Format(LiveCheck.Analyze(Sample(), "display", Display(0, null))));
+    }
+
+    [Fact]
+    public void No_probe_and_a_missing_element_without_a_selector_suggests_the_probe_is_off()
+    {
+        // 1.34A(U-1): 表示端末の lblStatus は探し方を書いていない(既定の AutomationId)。プローブも無く、画面でも見つからない
+        var r = LiveCheck.Analyze(Sample(), "display", Display(0, null));
+        Assert.False(r.ProbeConnected);
+        Assert.True(r.ProbeLikelyMissing);
+        // 見つかれば(値があれば)案内しない。プローブがつながっていても案内しない
+        Assert.False(LiveCheck.Analyze(Sample(), "display", Display(0, "接続中")).ProbeLikelyMissing);
+        var withProbe = Display(0, null) with { ProbeElements = ["lstWaiting"] };
+        withProbe.Matches.Remove("lstWaiting");
+        Assert.False(LiveCheck.Analyze(Sample(), "display", withProbe).ProbeLikelyMissing);
+        Assert.Equal("no probe connected for 'display'; an app started by hand needs STATESCOPE_PROBE=1", ProbeHint.Message("display"));
+    }
+
+    [Fact]
+    public void Probe_hint_rule_for_an_attached_terminal()
+    {
+        TerminalConfig C(string adapter, List<string> watch, List<string>? events = null, Dictionary<string, ElementDef>? els = null) => new()
+        {
+            Name = "game", Adapter = adapter, Watch = watch, ProbeEvents = events ?? [],
+            Screens = new ScreensDef { Elements = els ?? new() },
+        };
+        var none = new Dictionary<string, JsonNode?>();
+        Assert.True(ProbeHint.Expected(C("uia", ["session.phase"]), none));                                    // 探し方なし・値なし
+        Assert.False(ProbeHint.Expected(C("uia", ["session.phase"]), new Dictionary<string, JsonNode?> { ["session.phase"] = "PLAY" })); // 値がある
+        Assert.False(ProbeHint.Expected(C("uia", ["btn.enabled"], els: new() { ["btn"] = new ElementDef() }), none)); // 探し方を書いた要素
+        Assert.False(ProbeHint.Expected(C("uia", ["process.state"]), none));                                    // エージェントが読む値
+        Assert.True(ProbeHint.Expected(C("log", [], ["song.ended"]), none));                                    // 出来事はプローブからだけ
+        Assert.False(ProbeHint.Expected(C("web", ["session.phase"], ["x"]), none));                             // web はプローブの形が違う
+    }
+
+    [Fact]
     public void Unrecognized_screen_explains_each_rule()
     {
         var r = LiveCheck.Analyze(Sample(), "display", Display(0, "接続中", title: "別の窓"));

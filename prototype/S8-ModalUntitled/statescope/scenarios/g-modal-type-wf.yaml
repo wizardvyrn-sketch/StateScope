@@ -1,0 +1,8 @@
+schema: 1
+scenario: g-modal-type-wf
+setup: { launch: [wf] }
+steps:
+  - { on: wf, wait: 1500ms }
+  - { on: wf, do: { type: { wfAmount: "999" } } }
+  - { on: wf, reach: { state: Asking, within: 3s } }
+  - { on: wf, do: { click: msgOk }, reach: { state: Warned, within: 3s } }

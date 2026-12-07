@@ -17,7 +17,14 @@
 //   probe.event("order.saved", { id: order.id });
 //   probe.onCommand((cmd) => setImmediate(() => app.handle(cmd)));   // 1.31A: commands from scenarios
 //
-// Disable with STATESCOPE_PROBE=0. Values must be boolean, finite number, string or null
+// When it is on (1.34A, U-1; same rule as the C# and Python probes), from STATESCOPE_PROBE:
+//   0 = off; 1 = on (an app started by hand, for run --attach / check --attach);
+//   auto or unset = on only when STATESCOPE_PROBE_PIPE is set (the agent launched the app).
+// probe.enabled / probe.connected tell the state; await probe.flush(ms) waits until the queued lines
+// are written (no automatic flush at exit in Node: call it from your uncaughtException handler).
+// Tests can call probe.configure({ enabled, pipe }) before the first report.
+//
+// Values must be boolean, finite number, string or null
 // (anything else is sent as its string form). Do not report secrets: values are recorded as sent.
 "use strict";
 
@@ -25,12 +32,22 @@ const net = require("net");
 
 // The pipe name comes from STATESCOPE_PROBE_PIPE when set: the agent sets it for the processes it
 // launches, so two agents on one PC do not take each other's reports (1.12A).
-const PIPE = "\\\\.\\pipe\\" + ((process.env.STATESCOPE_PROBE_PIPE || "").trim() || "statescope-probe");
+const PIPE_ENV = (process.env.STATESCOPE_PROBE_PIPE || "").trim();
+let PIPE = "\\\\.\\pipe\\" + (PIPE_ENV || "statescope-probe");
 const MAX_QUEUE = 1000;              // lines waiting for a connection; oldest dropped first
 const MAX_BUFFERED = 1024 * 1024;    // bytes the socket may buffer before lines are dropped
 const RETRY_MS = 2000;
 
-const enabled = process.platform === "win32" && process.env.STATESCOPE_PROBE !== "0";
+/** STATESCOPE_PROBE -> "off" | "on" | "auto" (anything else, and unset, is "auto"). */
+function mode(v) {
+    const s = String(v ?? "").trim().toLowerCase();
+    return s === "0" ? "off" : s === "1" ? "on" : "auto";
+}
+function decide(m, pipeEnv, platform) {
+    return platform === "win32" && (m === "on" || (m === "auto" && !!pipeEnv));
+}
+let enabled = decide(mode(process.env.STATESCOPE_PROBE), PIPE_ENV, process.platform);
+let started = false;                 // a report or a command handler started the connection
 const latest = new Map();            // key -> line (resent on connect)
 let screenLine = null;
 let queue = [];
@@ -47,6 +64,7 @@ function value(v) {
 }
 
 function enqueue(line) {
+    started = true;
     if (queue.length >= MAX_QUEUE) queue.shift();
     queue.push(line);
     pump();
@@ -96,6 +114,7 @@ let cmdRetry = null;
 
 function connectCommands() {
     if (cmdSock || cmdRetry || !commandHandler) return;
+    started = true;
     const s = net.connect({ path: PIPE + ".cmd" });
     cmdSock = s;
     s.unref();
@@ -123,6 +142,25 @@ function connectCommands() {
     });
 }
 
+/** Resolves true once the queued lines have left the socket; false when off, not connected or timed out. */
+function flush(ms = 500) {
+    try {
+        if (!enabled || !connected || !sock) return Promise.resolve(false);
+        pump();
+        return new Promise((resolve) => {
+            let done = false;
+            const timer = setTimeout(() => finish(false), Math.max(0, Number(ms) || 0));
+            if (timer.unref) timer.unref();
+            function finish(v) { if (!done) { done = true; clearTimeout(timer); resolve(v); } }
+            const s = sock;
+            // write("") calls back once everything written before it has been handed to the pipe
+            s.write("", () => finish(connected && sock === s && queue.length === 0));
+        });
+    } catch {
+        return Promise.resolve(false);
+    }
+}
+
 function guard(fn) {
     return (...args) => {
         if (!enabled) return;
@@ -131,6 +169,23 @@ function guard(fn) {
 }
 
 module.exports = {
+    /** True when the probe is on (decided at start from STATESCOPE_PROBE / STATESCOPE_PROBE_PIPE and the OS). */
+    get enabled() { return enabled; },
+    /** True while connected to an agent's pipe. */
+    get connected() { return enabled && connected; },
+    flush,
+    /** For tests: switch on / off or use another pipe name, only before the first report or handler. Returns false after. */
+    configure(opts) {
+        try {
+            if (started) return false;
+            if (opts && opts.pipe != null) PIPE = "\\\\.\\pipe\\" + String(opts.pipe);
+            if (opts && opts.enabled != null) enabled = !!opts.enabled && process.platform === "win32";
+            return true;
+        } catch { return false; }
+    },
+    /** @internal the rule, for tests */
+    _mode: mode,
+    _decide: decide,
     /** Report the current screen ID (wins over the screen rules). null withdraws it. */
     screen: guard((id) => {
         const line = JSON.stringify({ screen: id == null ? null : String(id) });

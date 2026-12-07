@@ -115,6 +115,9 @@ public sealed record InspectResult
 
     /// <summary>要素ごとの、当たった数と誤り(CSS の書き方の誤りなど)。</summary>
     public Dictionary<string, ElementMatch> Matches { get; init; } = new(StringComparer.Ordinal);
+
+    /// <summary>プローブが値を申告している要素の名前(1.32A、T-6)。エージェントはこれらを画面で探さない。</summary>
+    public List<string> ProbeElements { get; init; } = [];
 }
 
 public sealed record ElementMatch

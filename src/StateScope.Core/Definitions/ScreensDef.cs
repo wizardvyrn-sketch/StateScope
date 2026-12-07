@@ -10,6 +10,12 @@ public sealed class ScreensDef
     /// <summary>この定義を使う論理端末。</summary>
     public string Terminal { get; set; } = "";
 
+    /// <summary>
+    /// 主ウィンドウの選び方(1.36A、X-2、uia)。書かなければ、対象のプロセスの持ち主の無い表示中の窓のうち、題名のあるもの、無ければ題名の無いもの。
+    /// 書くと、当てはまる窓だけを主ウィンドウにする(起動し直した後の確認窓など、当てはまらない窓はダイアログとして記録する)。
+    /// </summary>
+    public MainWindowRule? Main { get; set; }
+
     /// <summary>画面判定ルール。上から順に調べ、最初に当てはまったものを画面 ID にする。プローブの申告が優先。</summary>
     public List<ScreenRule> Screens { get; set; } = new();
 
@@ -38,6 +44,16 @@ public sealed class ScreenRule
 
     /// <summary>存在しなければならない要素。</summary>
     public List<string> Exists { get; set; } = new();
+}
+
+/// <summary>主ウィンドウの見分け方(1.36A、X-2)。書いた条件をすべて満たす窓。</summary>
+public sealed class MainWindowRule
+{
+    /// <summary>窓の題名の正規表現(題名の無い窓は空文字で比べる)。</summary>
+    public string? Title { get; set; }
+
+    /// <summary>窓のクラス名の正規表現(WPF は <c>HwndWrapper\[…</c>、WinForms は <c>WindowsForms10\.Window</c>…)。</summary>
+    public string? Class { get; set; }
 }
 
 public sealed class DialogRule

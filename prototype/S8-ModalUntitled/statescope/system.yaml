@@ -1,0 +1,19 @@
+# S-8 spike: untitled windows, modal input waits, late readiness (throwaway; see prototype/review/spike-S-8-*.md)
+schema: 1
+name: s8-modal-untitled
+tokenFile: secrets/agent.token
+agents:
+  local: { address: "127.0.0.1:7731" }
+terminals:
+  wpf:       # main window without a title
+    agent: local
+    adapter: uia
+    launch: { path: ../Target/bin/Debug/net10.0-windows/S8Target.exe, args: "--init-ms 1000", ready: 5s }
+  wpft:      # same app with a title
+    agent: local
+    adapter: uia
+    launch: { path: ../Target/bin/Debug/net10.0-windows/S8Target.exe, args: "--title \"S8 Main\" --init-ms 1000", ready: 5s }
+  wf:        # WinForms variant
+    agent: local
+    adapter: uia
+    launch: { path: ../Target/bin/Debug/net10.0-windows/S8Target.exe, args: "--winforms --title \"S8 Form\" --init-ms 1000", ready: 5s }

@@ -1,0 +1,8 @@
+schema: 1
+scenario: c-owned-dialog
+setup: { launch: [wpft] }
+steps:
+  - { on: wpft, reach: { state: Ready, within: 5s } }
+  - { on: wpft, do: { click: openDialog }, reach: { state: Asking, within: 3s } }
+  - { on: wpft, do: { type: { dlgName: x } }, note: "element inside the untitled owned dialog" }
+  - { on: wpft, do: { click: dlgOk }, reach: { state: DialogOk, within: 3s } }

@@ -68,7 +68,7 @@ Fill this table. Unknown cells: ask the user or find out with `statescope explor
 
 | Target | Adapter | Screen ID | Elements | Watch out |
 |---|---|---|---|---|
-| WPF / WinForms / Win32 | `uia` | `title:` regex; if titles don't change, `exists: [<button only that page has>]`; else probe `screen` | AutomationId (WPF `AutomationProperties.AutomationId` or `x:Name`; WinForms `Name`); `name:` as fallback; `path:` to narrow | Elements inside dialogs are not read (dialogs only get an ID from their title). Virtualised `ListBox` hides off-screen items. Row texts in templates: same `x:Name` per row + `all: true` + `path:` to the list. |
+| WPF / WinForms / Win32 | `uia` | `title:` regex; if titles don't change, `exists: [<button only that page has>]`; else probe `screen` | AutomationId (WPF `AutomationProperties.AutomationId` or `x:Name`; WinForms `Name`); `name:` as fallback; `path:` to narrow | Elements inside dialogs that have an owner (WPF `Owner` + `ShowDialog`, `MessageBox` with an owner) are found and operable like main-window elements; dialogs without an owner are not (1.36A). Untitled main windows are fine (1.36A): describe screens with `exists:`; add `main: { class: … }` when another window (a "restore settings?" prompt after a crash) can appear instead of the main window, so it is recorded as a dialog. Virtualised `ListBox` hides off-screen items. Row texts in templates: same `x:Name` per row + `all: true` + `path:` to the list. |
 | Canvas / game without operable elements | `uia` (or `log`) | probe `screen` | probe values | Drive it with probe commands: `do: { probe: "key return" }` + `reach` (1.31A); the target puts commands on its own input queue. Don't build a timed autopilot inside the target. |
 | Web page / SPA | `web` | `url:` regex + `exists:` | `data-testid` / `id` by default; else `css:`. `all: true` = all matches (`:has()` filters rows) | Wording follows the browser language: avoid text selectors or fix `launch.locale: en-US`. `items` of a non-`all` element are the **children** of the first match. Toasts can cover buttons (`covered`). Deep pages: `do: { goto: /path }`. |
 | Server / daemon | `log` | none | none; log lines → `events` (`log:`), internal state → probe | stdout logs: `log: { stdout: true }` (agent-launched only). Start is complete when `launch.url` answers. |
@@ -94,7 +94,7 @@ Probe rules (every language):
 | P-1 | Never throw. Wrap every reporting path; Node: always handle the socket `error` event. |
 | P-2 | Never block. Calls only enqueue; sending happens in the background. |
 | P-3 | Never keep the process alive (Node: `unref()` sockets and timers; C#: background thread). |
-| P-4 | No agent → do nothing silently; reconnect every 2 s. |
+| P-4 | No agent → do nothing silently; reconnect every 2 s. **On only when the agent launched the app** (1.34A): `STATESCOPE_PROBE` = `0` off, `1` on, `auto`/unset = on only when `STATESCOPE_PROBE_PIPE` is set. A normal start never connects to any pipe. Apps you start by hand for `--attach` need `STATESCOPE_PROBE=1` (the agent logs `no probe connected for '<term>'; an app started by hand needs STATESCOPE_PROBE=1`). Bundled probes expose `enabled` (skip building values when off) and `flush` (the Python / C# probes flush up to 0.5 s at exit by themselves). |
 | P-5 | Do not change behaviour: no recomputation, no extra DB reads; report values the app already has, after it decided. |
 | P-6 | Bounded queue (1000, drop oldest). Events produced while disconnected are dropped. |
 | P-7 | No secrets or personal data (values are recorded unmasked). |
@@ -134,6 +134,9 @@ Modelling rules:
 - **Forbidden states**: error dialogs, crashes (`process: crashed`), error log lines, duplicates (`duplicates: true`), forbidden events. If an "error-looking" display is also used in normal operation, scope it with `in: [<states>]` or use the server's error log instead.
 - **Constraints over waits**: express cross-terminal timing as constraints (`when`/`then`/`within`), not as `wait` steps. If the other terminal may show any screen, use `then.expect` (screen-independent) instead of `then.reaches`.
 - **Agreements** for "these two never disagree" (screen vs. API, screen vs. probe), with `settle` covering propagation. Slow-to-converge pages → agreement with a long `settle`, not a tight constraint.
+- **Long waits** (1.35A): a `reach` with a long `within` (waiting for the end of a song, a long job) should get `giveUpAfter: 3s` — it stops waiting once the target screen shows the wrong values and nothing changes for 3 s (or set `settings.reachGiveUpAfter`). Scenarios stop about 1 s after a failure becomes certain (`stopOnFailure`, default true); write `stopOnFailure: false` only for a scenario whose later steps must run anyway.
+- **Faults** (1.36A): the first `reach` after `restart` / `kill` only counts states after the terminal changed following the fault (a terminal that has not noticed yet cannot pass on its old state). For a terminal the fault must not affect, write `allowUnchanged: true` on that reach.
+- **Startup and readiness** (1.36A): no `wait: 1s` after launch — actions wait until their element exists and is enabled (`settings.actWait`, default 3 s). While a GUI has no recognised screen yet after (re)start (up to `settings.startupGrace`, 10 s), undefined states, agreements and constraints toward it are not judged; teardown is not judged either.
 - **Timing**: `within` longer than the other side's update period. Scenario end waits for open deadlines (up to `settings.deadlineWait`, default 30 s); no need to add a trailing reach.
 - **Holding a change**: if the target detects changes periodically, keep state-changing actions long enough with `hold:` on that step/action (e.g. monitor interval 2 s → `hold: 3s`).
 - **Transient values** (list rebuilt, page reload) are smoothed by `transientSettle` (300 ms); triggers use settled values.
@@ -145,7 +148,7 @@ Modelling rules:
 Run in this order and show each result:
 
 1. `statescope validate <defs>` → `ok`. Fix every error (file:line:column).
-2. Start the agent (`StateScope.Agent.exe --token-file <defs>/secrets/agent.token --no-tray`; token from `statescope token new <defs>/secrets/agent.token`). Then `statescope check <defs> --terminal <name> --launch` (web deep pages: `--goto /path`). Fix every `MISSING` / `MULTIPLE` / `INVALID` and read which state conditions fail.
+2. Start the agent (`StateScope.Agent.exe --token-file <defs>/secrets/agent.token --no-tray`; token from `statescope token new <defs>/secrets/agent.token`). Then `statescope check <defs> --terminal <name> --launch` (web deep pages: `--goto /path`). Fix every `MISSING` / `MULTIPLE` / `INVALID` and read which state conditions fail. Keys reported by a probe show as `probe value` and are not problems; `not reported by the probe yet` means the probe never sent that key (report every value once at start).
 3. Probes: the agent log (`%LOCALAPPDATA%\StateScope\agent.log` or `--log`) shows `probe pid=… -> terminal <name>` and `probe connected` once per start (repeated reconnects = broken part). `no terminal runs this process` = the target was not started by the agent (or its descendants).
 4. The record `runs/<id>/events.jsonl` contains the probe values (`"shop.paused":true`) and events (`"ev":"probe.event"`).
 5. Baseline: all scenarios pass without bugs, **at least twice** (no false positives).
@@ -311,7 +314,7 @@ Order inside a step: `wait` → `onlyIn` → `do` (`type` → `select` → `clic
 
 ## 5. Probe wire protocol (for new languages)
 
-- Windows named pipe `\\.\pipe\statescope-probe` on the same PC (name overridable: the agent passes `STATESCOPE_PROBE_PIPE` to apps it launches — read that variable first). One-way: target → agent; the agent never writes back on this pipe. Open write-only, or don't close when the read side ends (Node needs `allowHalfOpen: true`).
+- Windows named pipe `\\.\pipe\statescope-probe` on the same PC (name overridable: the agent passes `STATESCOPE_PROBE_PIPE` to apps it launches — read that variable first). Be on only when `STATESCOPE_PROBE=1`, or when it is unset/`auto` and `STATESCOPE_PROBE_PIPE` is set; off for `0` (same rule as the bundled probes, 1.34A). One-way: target → agent; the agent never writes back on this pipe. Open write-only, or don't close when the read side ends (Node needs `allowHalfOpen: true`).
 - Commands (1.31A): a second pipe `<name>.cmd` (e.g. `\\.\pipe\statescope-probe.cmd`) that the agent only writes to, one `{"cmd":"key return","id":12}` per line. Connect to it (read-only) only when the target registers a command handler; reconnect every 2 s. **Never use one pipe both ways**: with synchronous I/O (Python's `open()`), a pending read blocks writes on the same handle and reports stop.
 - One JSON object per line, UTF-8, `\n`:
   - screen: `{"screen":"Board"}` (`null` withdraws)

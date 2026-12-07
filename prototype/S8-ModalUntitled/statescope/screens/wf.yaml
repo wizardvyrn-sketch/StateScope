@@ -1,0 +1,9 @@
+schema: 1
+terminal: wf
+screens:
+  - { id: Main, title: '^S8 Form$' }
+dialogs:
+  - { id: Untitled, title: '^$' }
+elements:
+  msgYes: { id: "6" }
+  msgOk:  { name: "OK" }

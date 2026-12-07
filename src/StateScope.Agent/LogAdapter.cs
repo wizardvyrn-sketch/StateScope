@@ -169,7 +169,7 @@ sealed class LogAdapter : IAdapter
         return new LogLine { Terminal = _config.Name, Time = t, Level = level, Message = msg };
     }
 
-    public Task ActAsync(string action, string key, string? text) => throw new InvalidOperationException("log terminals cannot be operated");
+    public Task<int> ActAsync(string action, string key, string? text, TimeSpan wait) => throw new InvalidOperationException("log terminals cannot be operated");
     public Task<JsonNode?> ScreenshotAsync() => Task.FromResult<JsonNode?>(null);
     public Task<JsonNode?> TreeAsync() => Task.FromResult<JsonNode?>(null);
     public List<string> DrainTransientDialogs() => [];

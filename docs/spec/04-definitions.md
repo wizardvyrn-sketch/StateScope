@@ -76,6 +76,7 @@ observe:                                   # 1.4A: 観測(statescope observe)の
 ```yaml
 schema: 1
 terminal: reception
+# main: { title: "^受付", class: "^HwndWrapper" }   # 1.36A(X-2、uia): 主ウィンドウの見分け方。書かなければ持ち主の無い窓のうち題名のあるもの、無ければ題名の無いもの
 screens:                                   # 上から順に、最初に当てはまったもの
   - { id: Home, title: "^受付 - ホーム$" }
   - { id: Admin, url: "/$", exists: [btnCallNext] }
@@ -93,11 +94,15 @@ elements:                                  # 書かない要素は、キーを�
 masks: [datetime, guid]                    # 既定。[] で無効
 ```
 
+主ウィンドウの見分け方 `main`（1.36A、X-2、`uia` の端末だけ）: `title`（窓の題名の正規表現。題名の無い窓は空文字で比べる）と `class`（窓のクラス名の正規表現）の、書いたものをすべて満たす持ち主の無い窓だけを主ウィンドウにする。書かなければ、持ち主の無い窓のうち題名のあるもの、無ければ題名の無いもの（03 §3.1.1）。起動し直した後の確認窓のように、主ウィンドウの代わりに出る窓をダイアログとして記録させたいときに書く（当てはまらない窓しか無い間は、記号の `dialog` にその窓の ID が入る）。題名の無い主ウィンドウは、書かなくても選ばれる（1.35A までは起動できなかった）。画面の規則は `exists` で書く（`title` は空の題名に当たる `^$` でもよい）。
+
 ## 4.3 model/*.yaml（`ModelDef`）
 
 ```yaml
 schema: 1
 settings: { undefinedSettle: 500ms, eventLag: 500ms, transientSettle: 300ms, deadlineWait: 30s }   # 仮案-09、仮案-36（1.5A）、仮案-38（1.6A）、仮案-48（1.11A: シナリオの終わりに期限の残る制約を待つ上限。0s で待たない）
+# settings: { reachGiveUpAfter: 3s }   # 1.35A(U-2(B)): 到達の giveUpAfter の既定。既定は無し(within まで待つ)
+# settings: { actWait: 3s, startupGrace: 10s }   # 1.36A: 操作の前に要素が押せるまで待つ上限(X-5、仮案-59)、起動中とみなす上限(X-1、仮案-60)。値は既定
 terminals:
   reception:
     states:                                # 上から順に、最初に当てはまったもの
@@ -171,6 +176,7 @@ schema: 1
 scenario: cancel             # 省略時はファイル名
 title: 受付を取り消す
 skip: false                  # true で一括実行から外す
+stopOnFailure: true          # 1.35A(U-2(A)): 既定 true。不合格が確定したら約 1 秒で止める。最後まで流すなら false
 setup:
   reset: [reset-db]          # 先に実行
   launch: [server, display, admin, reception]   # 順に起動。終わりに逆順に閉じる
@@ -193,6 +199,8 @@ steps:
   - { on: admin, do: { goto: /dashboard/1 } }                 # 1.23A(P-6): Web の端末で決まった URL へ行く(パスなら今のページから解決)
   - { on: admin, do: { reload: true } }                       # 1.23A: ページを読み直す
   - { on: game, do: { probe: "key return" }, reach: { state: Playing, within: 3s } }   # 1.31A(T-2): 対象のプローブへ命令を 1 行(uia / log の端末)
+  - { on: game, reach: { state: Result, within: 3m, giveUpAfter: 3s } }   # 1.35A(U-2(B)): 目当ての画面で外れたまま 3 秒変化が無ければ待たない
+  - { on: display, reach: { state: Listing, within: 5s, allowUnchanged: true } }   # 1.36A(Q-1): 故障の後でも、注入の前からの状態のままでよい(故障に関係しない端末)
   - { on: reception, do: { click: btnNew }, hold: 3s }        # 1.20A: この後 3 秒は次のステップに進まない(その間も記録と判定は続く)
   - { do: { restart: server }, quiet: 1s }                   # 1.8A: 故障の注入(restart / kill。system.yaml の faults で許可したもの)
   - parallel:                                                # 1.8A: 同時に出す(中は on / do / wait / note だけ)
@@ -214,7 +222,19 @@ explore:                     # 1.8A: steps の後に自動の探索を流す(06 
 
 ステップの中の順序: `wait` → `onlyIn`（1.8A、`on` の端末がこの状態でなければ、このステップを飛ばす。記録の `skip`）→ `do` → `parallel` → `quiet` → `reach` → `capture` → `hold`（1.20A、G-12。このステップを終えた後、その時間は次のステップに進まない。到達しなかったステップでは待たない。`parallel` の中には書けない）。`do` は `type` → `select` → `click` の順に、書いたものすべてを行う（1.8A。以前は1つだけ）。1.23A（機能案 P-6）: `goto`（URL、または今のページからの相対のパス。`${変数}` は使えるが `${secret:}` は使えない（履歴やサーバーのログに残るため））と `reload: true` は、Web の端末だけ・`do` に単独で書く。行き先は `launch.url` と同じオリジン（スキーム・ホスト・ポート）だけ [仮案-50]。ページの読み込み（`load`）まで待ち、10 秒で失敗（操作の失敗 → 中断）。記録の `action` は `op: goto`（`data.text` = 書いたままの行き先）/ `op: reload`。1.31A（運用試行の改善案 T-2）: `probe: <1 行>` は、対象のプローブの命令の受け口へその文を送る（`uia` / `log` の端末だけ、`do` に単独で書く）。押せる要素の無い対象（Canvas に描くゲームなど）を動かすため。`${変数}` と `${secret:}` は `type` と同じく置き換える（記録の `action` は `op: probe`、`data.text` は置き換える前の形）。対象がどう受け取ったかは、続く `reach` で確かめる（エージェントは書けたら成功とする [仮案-58]）。プローブが受け口を登録していなければ操作の失敗（中断）。故障の注入（`restart` / `kill`）は単独で書き、`on` は要らない。`quiet`（1.8A）は、状態記号が来なくなってからその時間待つ（最大 5 秒。行き先の状態が決まっていない操作の後に使う）。
 
+不合格で止める `stopOnFailure`（1.35A、運用試行の改善案 U-2(A)、D-2-1）: 途中の判定（1 秒ごと、06 §6.1）で不合格の種類の指摘（`forbidden` / `constraint` / `agreement`）が 1 つでも確定したら、そのときのステップの待ち（`wait` / `quiet` / `reach` / `hold`）を打ち切り、後ろのステップと探索を行わずに後片付けへ進む。期限前の到達・制約は保留なので、それだけでは止まらない。**既定は true**（1.34A までは最後まで流していた。動きの変更）。シナリオに `false` を書くか、コマンド行の `--no-stop-on-failure` で今までどおり最後まで流す（`--stop-on-failure` / `--no-stop-on-failure` はシナリオより優先）。観測（`observe`）には効かない（人が操作している最中に打ち切らない）。探索の `explore.stopOnFailure`（探索の手順を選ぶのをやめる）は今までどおりで、シナリオの `stopOnFailure` は steps と探索の両方に効く。止めたときは出力・レポート・記録（`scenario.stop`）に理由を出し、後ろのステップは `not executed (stopped)` と出す（後ろは試していないことが分かるように）。
+
+早めにあきらめる `reach.giveUpAfter`（1.35A、U-2(B)、D-2-2 / D-2-3）: 次をすべて満たして `giveUpAfter` の間続いたら、`within` を待たずに到達しなかったことにする（指摘は同じ `unreached`、文は `gave up on …`、05 §5.2）: (1) 端末の今の画面が目当ての状態の `screen` と同じ、(2) 状態の `expect`（と `reach.expect`）のどれかが外れている、(3) **その端末の状態（読んでいる値すべて・画面・ダイアログ）が 1 つも変わっていない**（端末全体で見る。外れていないキーが動いていれば、まだ処理の途中とみなす。測り始めは待ちの開始と最後の変化の遅い方）。画面が違う間・値が動いている間・状態に `screen` が無いときはあきらめない。既定はモデルの `settings.reachGiveUpAfter`、それも無ければあきらめない（変化の無いまま遅れて正しい値が来る対象で早く止まりすぎないよう opt-in）。長い `within`（曲の終わりを待つ 3 分など）の到達に付けるとよい。規則は `Core/Judging/ReachWatch`（純粋関数）で、実行があきらめた時点を記録（`reach.giveup`）に残し、判定はその時点までで到達を判定する（rejudge でも同じ判定）。
+
+操作の前の待ち `settings.actWait`（1.36A、X-5、[仮案-59]）: `do` の `click` / `type` / `select` は、要素が見つかり押せる（enabled）ようになるまで、この時間まで待ってから操作する（既定 3s。Web の端末は 1.35A までも Playwright が 3 秒待っていたので、その上限をこの値にする）。起動の直後のように、窓は出たがまだ押せない間の操作で中断しない（S-8 では窓が出たのが 0.65 秒、押せるのが 1.0 秒だった）。待った時間は記録の `action` の `data.waitedMs`。上限で押せなければ今までどおり操作の失敗（中断）で、文に `(waited 3.0s)` を付ける。`"0s"` で待たない。
+
+故障の後の到達（1.36A、X-1、Q-1、[仮案-62]）: 故障の注入（`restart` / `kill`）の後の最初の到達（注入したステップ自身の `reach`、または注入の後で最初に `reach` を持つステップ）は、**注入より後に端末の状態が変わってから**満たしたものだけを数える。注入の直後、まだ何も気づいていない端末が前の状態のまま到達を通してしまう（試用 E: サーバーの再起動の 23ms 後に、切断に気づく前の状態で「再接続した」が通り、再接続は一度も確かめていなかった）のを防ぐ。故障に関係しない端末が変わらないことを確かめるときは `reach.allowUnchanged: true`。実行の待ちと判定（05 §5.2）が同じ規則を使う。
+
 ## 4.5 検証（`statescope validate`）
+
+1.36A: `settings.actWait` / `settings.startupGrace` が時間の書き方であること、`screens` の `main` の正規表現、`main` に `title` か `class` があること、`main` が `uia` の端末にだけあること。
+
+1.35A: `reach.giveUpAfter` が正の時間で `within` より短いこと、`settings.reachGiveUpAfter` が時間の書き方であること。
 
 1.31A: `do.probe` が単独であること（click / type / select / goto / reload と混ぜない）、空でないこと、`on` の端末が `uia` か `log` であること。1.30A: `setup.launchWith` の端末が同じシナリオの `setup.launch` にあること、端末が `uia` か `log` で `launch.path` を持つこと、`args` か `env` のどちらかがあること。
 
@@ -224,4 +244,6 @@ explore:                     # 1.8A: steps の後に自動の探索を流す(06 
 
 - 第一版では、期待値に変数（`${num}`）は使えない（`do` の文字列だけ）。
 - [仮案-09] 未定義の状態の落ち着き時間 500ms。
+- [仮案-59] 操作の前の待ちの上限 `actWait` の既定 3s（1.36A、X-5）。Web の端末の上限と揃えた。代案: 1s（遅い対象で中断が残る）/ 10s（本物の「押せない」不具合の中断が遅れる）。確かめ方: 夜間の実行で `waitedMs` の分布を見る。
+- [仮案-62] 故障の後の最初の到達は、注入より後の変化を要る（1.36A、Q-1）。故障に関係しない端末には `allowUnchanged: true` を書かせる。代案: 注入した端末と、制約でつながる端末だけに効かせる（書き手が書かずにすむが、どの端末が影響を受けるかの推測が外れると見かけの合格が残る）/ 変化が無くても一定の時間（1 秒など）たてば認める（気づくのが遅い対象で見かけの合格が残る。試用 E の切断の検知は 90ms だったが、TCP のタイムアウトなら数十秒）。
 - [仮案-50] `goto` の行き先は `launch.url` と同じオリジンだけ（代案: どこへでも / system.yaml に許すオリジンの一覧）。

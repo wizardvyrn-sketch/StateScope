@@ -3,6 +3,9 @@ using StateScope.Core.Definitions;
 
 namespace StateScope.Core.Judging;
 
+/// <summary>トップレベルの窓1つ(主ウィンドウの選び方に使う形、1.36A)。Owned は持ち主(Owner)のある窓。</summary>
+public sealed record WindowInfo(string Title, string ClassName, bool Owned);
+
 /// <summary>画面判定ルールとダイアログの名前づけ(エージェントが使う純粋関数、2.3-2)。</summary>
 public static class ScreenResolver
 {
@@ -18,6 +21,29 @@ public static class ScreenResolver
         }
         return null;
     }
+
+    /// <summary>
+    /// 主ウィンドウを選ぶ(1.36A、X-2、[仮案-63])。<paramref name="wins"/> は対象のプロセスの表示中のトップレベルの窓(補助ウィンドウを除いたもの、
+    /// EnumWindows の順)、<paramref name="current"/> は今の主ウィンドウの位置(無ければ -1)。返すのは位置、選べなければ -1。
+    /// 規則があれば、当てはまる持ち主の無い窓だけ(今の主ウィンドウが当てはまる間はそれを保つ)。
+    /// 規則が無ければ、持ち主の無い窓のうち題名のあるもの、無ければ題名の無いもの。今の主ウィンドウは、題名があるか、
+    /// 題名のある候補が無い間は保つ(題名の無い窓で始まり、後から題名のある窓が出たら乗り換える。ほかの題名のある窓が手前に出ても乗り換えない)。
+    /// </summary>
+    public static int MainWindow(IReadOnlyList<WindowInfo> wins, MainWindowRule? rule, int current = -1)
+    {
+        bool Ok(int i) => !wins[i].Owned && (rule is null || Fits(rule, wins[i]));
+        var candidates = Enumerable.Range(0, wins.Count).Where(Ok).ToList();
+        if (current >= 0 && current < wins.Count && Ok(current))
+        {
+            if (rule is not null || wins[current].Title.Length > 0 || !candidates.Any(i => wins[i].Title.Length > 0)) return current;
+        }
+        if (rule is not null) return candidates.Count > 0 ? candidates[0] : -1;
+        foreach (var i in candidates) if (wins[i].Title.Length > 0) return i;
+        return candidates.Count > 0 ? candidates[0] : -1;
+    }
+
+    private static bool Fits(MainWindowRule r, WindowInfo w) =>
+        (r.Title is null || Regex.IsMatch(w.Title, r.Title)) && (r.Class is null || Regex.IsMatch(w.ClassName, r.Class));
 
     /// <summary>ダイアログの ID。名前づけに当てはまらなければタイトルそのもの。</summary>
     public static string? DialogId(IReadOnlyList<DialogRule> rules, string? title)

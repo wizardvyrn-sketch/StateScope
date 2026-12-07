@@ -1,0 +1,9 @@
+schema: 1
+terminal: wpf
+screens:
+  - { id: Main, exists: [counter] }
+dialogs:
+  - { id: Untitled, title: '^$' }
+elements:
+  msgYes: { id: "6" }
+  msgOk:  { name: "OK" }

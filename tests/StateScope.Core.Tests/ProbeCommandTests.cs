@@ -53,4 +53,28 @@ public class ProbeCommandTests
         Assert.Contains($"{Step(1)}: probe needs a command line", errors);
         Assert.Contains(errors, e => e.Contains("secret 'no-such-secret' not found"));
     }
+
+    // ---- 1.34A(U-1): プローブが有効になる条件(Python・Node と同じ規則) ----
+
+    [Theory]
+    [InlineData("0", "pipe-x", true, false)]   // 無効がエージェントのパイプより優先
+    [InlineData("1", null, true, true)]        // 手で起動したアプリ(既定のパイプ)
+    [InlineData("auto", "pipe-x", true, true)] // エージェントが起動した
+    [InlineData("auto", null, true, false)]
+    [InlineData(null, "pipe-x", true, true)]   // 未設定 = auto
+    [InlineData(null, "", true, false)]        // ふだんの起動はつながない
+    [InlineData(" yes ", null, true, false)]   // 知らない値 = auto
+    [InlineData("1", "pipe-x", false, false)]  // Windows だけ
+    public void The_csharp_probe_is_on_by_the_same_rule_as_the_other_probes(string? probe, string? pipe, bool windows, bool on) =>
+        Assert.Equal(on, StateProbe.Decide(StateProbe.Mode(probe), pipe, windows));
+
+    [Fact]
+    public void Flush_returns_false_at_once_when_the_probe_is_off_or_not_connected()
+    {
+        // テストのプロセスには STATESCOPE_PROBE_PIPE が無いので auto で無効(1 にしていても、エージェントがいないので未接続)
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        Assert.False(StateProbe.Flush(TimeSpan.FromSeconds(2)));
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(1));
+        Assert.False(StateProbe.Connected);
+    }
 }

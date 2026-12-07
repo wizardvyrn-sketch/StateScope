@@ -19,10 +19,91 @@ namespace StateScope.Probe;
 /// 送信は背景のスレッドが行う。同じマシンのエージェントへ名前付きパイプ <c>statescope-probe</c> で、1行1件の JSON を送る
 /// (環境変数 <c>STATESCOPE_PROBE_PIPE</c> があればその名前。エージェントが起動したアプリには、エージェントが自分のパイプの名前を入れる。1.12A)。
 /// つながったら、それまでに申告した最新の画面と値をまとめて送り直す(エージェントが後から起動しても届く)。
+/// <para>
+/// 有効になる条件(1.34A、U-1。Python・Node のプローブと同じ規則): 環境変数 <c>STATESCOPE_PROBE</c> が
+/// <c>0</c> なら無効、<c>1</c> なら有効(手で起動したアプリを <c>run --attach</c> / <c>check --attach</c> で使うとき)、
+/// <c>auto</c> か未設定なら <c>STATESCOPE_PROBE_PIPE</c> があるとき(エージェントが起動したとき)だけ有効。
+/// ふだんの起動ではどのパイプにもつながない。値を作るのに手間がかかるときは <see cref="Enabled"/> で省ける。
+/// 終わるとき(ProcessExit・未処理の例外)は、つながっていて送り残しがあれば最大 0.5 秒だけ送り切りを待つ。
+/// </para>
 /// </summary>
 public static class StateProbe
 {
     public const string PipeName = "statescope-probe";
+
+    /// <summary>有効か(1.34A)。起動時に環境変数と OS で決まり、動作中は変わらない。</summary>
+    public static readonly bool Enabled = ReadEnabled();
+
+    /// <summary>エージェントのパイプにつながっているか(参考。申告はつながりを待たない)。</summary>
+    public static bool Connected => Enabled && _connected;
+
+    private static volatile bool _connected;
+    private static bool _busy; // 書き出し中(Lock で守る)
+    private static readonly TimeSpan ExitFlush = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>STATESCOPE_PROBE の値 → "off" / "on" / "auto"(それ以外の値と未設定は auto)。</summary>
+    internal static string Mode(string? value)
+    {
+        var v = (value ?? "").Trim();
+        return v == "0" ? "off" : v == "1" ? "on" : "auto";
+    }
+
+    internal static bool Decide(string mode, string? pipeEnv, bool windows) =>
+        windows && (mode == "on" || (mode == "auto" && !string.IsNullOrWhiteSpace(pipeEnv)));
+
+    private static bool ReadEnabled()
+    {
+        try
+        {
+            return Decide(Mode(Environment.GetEnvironmentVariable("STATESCOPE_PROBE")), Environment.GetEnvironmentVariable("STATESCOPE_PROBE_PIPE"),
+                System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Windows));
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 待ち行列の行がパイプに書き込まれるまで待つ(1.34A)。書けたら true。無効・未接続・時間切れなら false
+    /// (未接続ならすぐ false: 値はつながったときに送り直し、出来事は捨てる決まりなので、待っても届かない)。
+    /// </summary>
+    public static bool Flush(TimeSpan timeout)
+    {
+        try
+        {
+            if (!Enabled || !_connected) return false;
+            Signal.Set();
+            var end = DateTime.UtcNow + timeout;
+            lock (Lock)
+            {
+                while (_connected && (Pending.Count > 0 || _busy))
+                {
+                    var left = end - DateTime.UtcNow;
+                    if (left <= TimeSpan.Zero) return false;
+                    Monitor.Wait(Lock, left);
+                }
+                return _connected;
+            }
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static void FlushAtExit()
+    {
+        try
+        {
+            bool busy;
+            lock (Lock) busy = _connected && (Pending.Count > 0 || _busy);
+            if (busy) Flush(ExitFlush);
+        }
+        catch
+        {
+        }
+    }
 
     /// <summary>実際につなぐパイプの名前: 環境変数 STATESCOPE_PROBE_PIPE、無ければ <see cref="PipeName"/>(1.12A)。</summary>
     public static readonly string ActivePipeName = ReadPipeName();
@@ -114,6 +195,7 @@ public static class StateProbe
     {
         try
         {
+            if (!Enabled) return;
             lock (Lock)
             {
                 _onCommand = handler;
@@ -199,6 +281,7 @@ public static class StateProbe
 
     private static void Enqueue(string line)
     {
+        if (!Enabled) return;
         lock (Lock)
         {
             if (Pending.Count >= MaxQueue) Pending.Dequeue(); // あふれたら古いものから捨てる(最新はつながったときに送り直す)
@@ -207,6 +290,9 @@ public static class StateProbe
             {
                 _thread = new Thread(Loop) { IsBackground = true, Name = "StateScope.Probe" };
                 _thread.Start();
+                // 1.34A: 終わるときに送り残しを最大 0.5 秒だけ送る(つながっているときだけ)
+                AppDomain.CurrentDomain.ProcessExit += (_, _) => FlushAtExit();
+                AppDomain.CurrentDomain.UnhandledException += (_, _) => FlushAtExit();
             }
         }
         Signal.Set();
@@ -223,6 +309,7 @@ public static class StateProbe
                 Signal.WaitOne(2000);
                 if (pipe == null || !pipe.IsConnected)
                 {
+                    _connected = false;
                     writer = null;
                     pipe?.Dispose();
                     pipe = new NamedPipeClientStream(".", ActivePipeName, PipeDirection.Out, PipeOptions.Asynchronous);
@@ -247,6 +334,7 @@ public static class StateProbe
                     }
                     foreach (var l in resend) writer.WriteLine(l);
                     writer.Flush();
+                    _connected = true;
                 }
 
                 while (true)
@@ -256,16 +344,28 @@ public static class StateProbe
                     {
                         if (Pending.Count == 0) break;
                         line = Pending.Dequeue();
+                        _busy = true;
                     }
                     writer!.WriteLine(line);
                 }
                 writer!.Flush();
+                lock (Lock)
+                {
+                    _busy = false;
+                    Monitor.PulseAll(Lock); // Flush の待ちを起こす
+                }
             }
             catch
             {
                 try { pipe?.Dispose(); } catch { }
                 pipe = null;
                 writer = null;
+                lock (Lock)
+                {
+                    _connected = false;
+                    _busy = false;
+                    Monitor.PulseAll(Lock);
+                }
                 Thread.Sleep(1000);
             }
         }

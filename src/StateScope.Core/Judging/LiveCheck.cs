@@ -66,20 +66,24 @@ public static class LiveCheck
             relevant.Add((u.Owner, [u.Key]));
 
         var elements = new List<ElementCheck>();
-        foreach (var name in r.Matches.Keys.Union(sd.Elements.Keys).Distinct().Order(StringComparer.Ordinal))
+        var byProbe = new HashSet<string>(r.ProbeElements, StringComparer.Ordinal);
+        foreach (var name in r.Matches.Keys.Union(sd.Elements.Keys).Union(byProbe).Distinct().Order(StringComparer.Ordinal))
         {
             var m = r.Matches.GetValueOrDefault(name) ?? new ElementMatch();
             var usedBy = relevant.Where(x => x.Keys.Any(k => Element(k) == name)).Select(x => x.Owner).Distinct().ToList();
             var attrs = relevant.SelectMany(x => x.Keys).Where(k => Element(k) == name).Select(Attr).Distinct().ToList();
             // all: true の要素(1.19A / 1.26A)は、複数が普通で、空の一覧(0 個)も正しい値。items / count / exists 以外の属性を読むときだけ 0 個が問題
             bool all = sd.Elements.GetValueOrDefault(name)?.All == true;
+            // プローブが値を申告している要素は画面で探さないので、数を問題にしない(1.32A、T-6)
             string? problem =
+                byProbe.Contains(name) ? null :
                 m.Error is not null ? "invalid" :
                 usedBy.Count == 0 ? null :
                 m.Count == 0 && attrs.Any(a => a != "exists" && !(all && a is "items" or "count")) ? "missing" :
                 m.Count > 1 && !all ? "multiple" : null;
             var shown = r.Values.Where(p => Element(p.Key) == name).ToDictionary(p => Attr(p.Key), p => p.Value, StringComparer.Ordinal);
-            elements.Add(new ElementCheck(name, How(sd.Elements.GetValueOrDefault(name), name, adapter), m.Count, m.Error, usedBy, problem, shown));
+            var how = byProbe.Contains(name) ? "probe value" : How(sd.Elements.GetValueOrDefault(name), name, adapter);
+            elements.Add(new ElementCheck(name, how, m.Count, m.Error, usedBy, problem, shown, byProbe.Contains(name)));
         }
 
         return new CheckReport
@@ -92,6 +96,10 @@ public static class LiveCheck
             Dialog = r.Dialog,
             Screen = screen,
             ScreenByProbe = r.ProbeScreen is not null,
+            ProbeConnected = r.ProbeScreen is not null || byProbe.Count > 0,
+            // 1.34A(U-1): プローブがつながっていないのに、探し方を書いていない要素が見つからない(プローブの値の見込み)
+            ProbeLikelyMissing = r.ProbeScreen is null && byProbe.Count == 0 && adapter is "uia" or "log"
+                && elements.Any(e => e.Problem == "missing" && e.Name != "process" && !sd.Elements.ContainsKey(e.Name)),
             MatchedState = tm is null ? null : Evaluator.MatchState(tm, state),
             Modeled = tm is { States.Count: > 0 },
             Rules = rules,
@@ -183,7 +191,10 @@ public static class LiveCheck
         foreach (var e in used)
         {
             var label = e.Problem?.ToUpperInvariant() ?? "ok";
-            var count = e.Error is not null ? $"error: {e.Error}" : $"{e.Count} match{(e.Count == 1 ? "" : "es")}{(e.Count > 1 && !e.How.EndsWith(" (all)") ? " (the first one is used)" : "")}";
+            var count = e.ByProbe ? "reported by the probe" :
+                e.Error is not null ? $"error: {e.Error}" :
+                $"{e.Count} match{(e.Count == 1 ? "" : "es")}{(e.Count > 1 && !e.How.EndsWith(" (all)") ? " (the first one is used)" : "")}" +
+                (e.Problem == "missing" && c.ProbeConnected ? " (not found on screen, not reported by the probe yet)" : "");
             var vals = string.Join(" ", e.Values.Where(v => v.Key != "exists" || e.Values.Count == 1).Select(v => $"{v.Key}={Show(v.Value)}"));
             sb.AppendLine($"    {label,-8} {e.Name,-16} {e.How,-44} {count}{(vals.Length > 0 ? "  " + vals : "")}");
         }
@@ -212,6 +223,15 @@ public sealed record CheckReport
     public string? Dialog { get; init; }
     public string? Screen { get; init; }
     public bool ScreenByProbe { get; init; }
+
+    /// <summary>プローブがつながっている(画面か値を申告している、1.32A)。</summary>
+    public bool ProbeConnected { get; init; }
+
+    /// <summary>
+    /// プローブがつながっておらず、探し方を書いていない要素が見つからない(1.34A、U-1)。手で起動したアプリを借りた(check --attach)ときは、
+    /// <c>STATESCOPE_PROBE=1</c> で起動し直すよう案内する(<see cref="Protocol.ProbeHint"/>)。
+    /// </summary>
+    public bool ProbeLikelyMissing { get; init; }
     public string? MatchedState { get; init; }
     public bool Modeled { get; init; }
     public required List<RuleCheck> Rules { get; init; }
@@ -229,5 +249,8 @@ public sealed record RuleCheck(string Id, List<string> Failures);
 
 public sealed record StateCheck(string Name, string? Screen, bool OnThisScreen, List<string> Failures);
 
-/// <summary>要素1つの結果。Problem: invalid(指定の書き方の誤り)/ missing(今の画面で使うのに見つからない)/ multiple(複数に当たる)/ null。</summary>
-public sealed record ElementCheck(string Name, string How, int Count, string? Error, List<string> UsedBy, string? Problem, Dictionary<string, JsonNode?> Values);
+/// <summary>
+/// 要素1つの結果。Problem: invalid(指定の書き方の誤り)/ missing(今の画面で使うのに見つからない)/ multiple(複数に当たる)/ null。
+/// ByProbe: 値をプローブが申告している(画面では探さない、1.32A)。
+/// </summary>
+public sealed record ElementCheck(string Name, string How, int Count, string? Error, List<string> UsedBy, string? Problem, Dictionary<string, JsonNode?> Values, bool ByProbe = false);

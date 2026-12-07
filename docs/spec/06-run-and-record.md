@@ -1,6 +1,8 @@
 # 06 シナリオ実行、記録、再判定、レポート
 
-## 6.1 実行（`statescope run <defs> [--scenario a,b] [--attach a,b] [--watch] [--seed n] [--episodes n] [--shrink [回数]] [--out dir] [--triage]`）
+## 6.1 実行（`statescope run <defs> [--scenario a,b] [--attach a,b] [--watch] [--stop-on-failure | --no-stop-on-failure] [--seed n] [--episodes n] [--shrink [回数]] [--out dir] [--triage]`）
+
+1.35A（U-2(A)）: 不合格が確定したシナリオは、途中の判定（1 秒ごと）で確定してから約 1 秒で止まる（シナリオの `stopOnFailure`、既定 true。04 §4.4）。止めたときは、途中の判定が確定した指摘の文を記録の `scenario.stop`（`msg` = 文、`data` = `kind` / `signature` / `offset`）に書いてから、そのときの待ちを打ち切る（操作の要求は途中で切らない）。そのステップの `step.end` は `outcome: stopped`。後ろのステップ・探索・期限の残る制約の待ちは行わず、後片付けへ進む。出力は `<シナリオ>: fail (3.1s) [stopped: <文>]` と `steps 6, 7: not executed (stopped)`。`--no-interim` でも、止めるためだけに途中の判定を回す（出力はしない）。観測には効かない。`--stop-on-failure` と `--no-stop-on-failure` を両方書くと誤り。
 
 1. 定義を読み、検証する（誤りがあれば実行しない）。
 2. `runs/<実行ID>/` を作り、定義一式を `defs/` に写す（どのモデルで実行したかを残す）。
@@ -41,6 +43,7 @@
 - 記録も判定もしない。今の定義ファイルを読み、端末ごとにエージェントの op `inspect` に**探し方ごと**渡す（エージェントを設定し直さずに、直した定義をすぐ確かめられる）。エージェントは、要素ごとに当たった数（Web は `querySelectorAll`、UIA は子孫の検索）と、CSS の書き方の誤りと、値を返す。
 - 分析は Core の `LiveCheck`（純粋関数）: 画面（プローブの申告 > 画面の規則）を決め、画面が決まらなければ規則ごとの外れ（タイトル・URL・存在の要素）を出す。モデルの状態ごとに、どの条件が外れたかを出す。
 - 「今の画面で使う要素」: その画面の状態（と画面を問わない状態）の条件、禁止状態、画面の規則の存在の要素、シナリオがその画面で操作する要素と到達の追加の条件（同じ端末で直前に到達を待った状態の画面とみなす）[仮案-34]。これらについて **MISSING**（0 件。ただし `exists` だけを見る要素は 0 件でよい）、**MULTIPLE**（2 件以上。先頭を使う）、（1.26A: `all: true` の要素は、複数が普通なので MULTIPLE にせず、`items` / `count` / `exists` だけを見るなら 0 件（空の一覧）も MISSING にしない。探し方の欄に `(all)` を付ける）、**INVALID**（指定の書き方の誤り。CSS の閉じ括弧が無いもの（`a[type=submit`）はブラウザーが補うので誤りにしない）を問題にする。どの状態にも当たらないことも問題にする。終了コード: 問題が無ければ 0、あれば 3。
+- 1.32A（試用の改善案 T-6）: プローブが値を申告している要素（`要素.属性` のキーの要素の部分）は、エージェントが UIA / Web で探さず、`inspect` の結果の `probeElements` に名前を返す（実行のときの読み方と同じ。値はプローブのものを使う）。`check` はこれらを探し方の欄で `probe value` と出し、問題に数えない。プローブがつながっていて（画面か値を申告している）、まだ値を申告していないキーの要素が見つからないときは、MISSING のまま `(not found on screen, not reported by the probe yet)` と注を付ける（プローブは値が変わったときだけ送るので、一度も送っていない値は読めない）。
 - エージェントに端末が1つも設定されていなければ、先に設定する。`--launch` / `--attach` のときは、端末が設定に無ければ設定し直す（前に起動したアプリは閉じる）[仮案-31]。`--launch` で起動したものは終わりに閉じる。
 - `check` は今の画面しか見ない。奥の画面は、人が操作するか、デスクトップの「端末の今」で進めてから確かめる。1.24A（P-6 の残り）: `--goto <URL かパス>` で、確かめる前に対象の Web の端末をその URL へ動かす（`--launch` の後でもよい。行き先の決まりはシナリオの `goto` と同じ、[仮案-50]）。動かすのは対象のうち Web の端末だけ（サーバーなどほかの端末は一緒に起動して、そのまま確かめる）。対象に Web の端末が無ければ使い方の誤り。新しく起動したブラウザーはログインしていないので、ログインの後の画面は、ログイン済みのブラウザー（「端末の今」で起動して進めたもの）に対して `--goto` する。
 - MCP のツール `check_screen` も同じ処理（起動はしない）。
@@ -66,8 +69,11 @@
 | `preflight`, `clock`, `agent.lost`, `agent.reconnected`, `gap` | 接続、事前診断、時計のずれ、切断、連番の飛び |
 | `scenario.start` / `scenario.end` | シナリオの定義（そのまま）、中断したか、所要時間 |
 | `command`, `launch`, `close` | 初期化コマンド、起動（pid、ブラウザの版）、終了。1.30A（T-3）: `command` に `exitCode`（HTTP なら `status`）、`stdout`、`stderr`（それぞれ最後の 2,000 文字。空なら書かない）。`launch` に、シナリオの `launchWith` を使ったときは `launchWith`（`args` = 書いたままの形、`env` = 名前の一覧。値は書かない） |
-| `step.start` / `step.end` | ステップの定義、実行中の結果（reached / timeout / done / action-failed / agent-lost） |
-| `action`, `capture` | 操作（要素、文字列、成否）、変数の値 |
+| `step.start` / `step.end` | ステップの定義、実行中の結果（reached / timeout / done / action-failed / agent-lost。1.35A: gave-up = giveUpAfter であきらめた、stopped = 不合格の確定で止めた） |
+| `reach.giveup`（1.35A） | 到達を早めにあきらめた時点（`term`、`data` = `state` / `after` / `quietMs` / `mismatches`）。判定はこの時点までで到達を判定する |
+| `scenario.stop`（1.35A） | 不合格が確定して止めた（`msg` = 最初に確定した不合格の指摘の文、`data` = `kind` / `signature` / `offset`） |
+| `teardown.start`（1.35A） | 後片付け（起動した端末を閉じる）の始まり（`data.close` = 閉じる端末）。1.36A から判定が使う: この後は新しい制約のきっかけ・未定義の状態・一致の規則の食い違いを数えない（05 §5.1.1） |
+| `action`, `capture` | 操作（要素、文字列、成否）、変数の値。1.36A: `action` の `data.waitedMs` = 要素が押せるようになるまで待った時間（待ったときだけ、`settings.actWait`）。`launch` の `data.title` = 選んだ主ウィンドウの題名（uia） |
 | `symbol` | 状態記号（3.1） |
 | `log` | ログ転送の1行（端末、レベル、メッセージ、元の時刻 `data.t`、それを時計のずれでホストの時刻に直した `data.at`（1.6A）） |
 | `probe.event` | プローブの出来事（1.5A）。`msg` = 出来事の名前、`data.data` = 値、`data.t` = 端末の時刻、`data.at` = ホストの時刻に直したもの（1.6A）。ログの出来事は記録せず、判定のときに `log` の行から作る |
@@ -75,7 +81,7 @@
 | `deadlines.wait` | シナリオの終わりの、期限の残る制約の待ち（1.11A）。`seconds` = 待った時間、`waitedFor` = 待ち始めたときの制約の数、`capped` = 上限で打ち切ったか、`open` = 打ち切ったときに残っていた制約の名前 |
 | `interim` | 途中の判定のまとめ（1.7A）。`checks` = 判定した回数、`maxMs` = 最長の時間、`findings` = 途中で出した指摘の数 |
 | `explore.start` / `explore.choice` / `explore.end` | 探索（1.8A）: 種と手数の上限 / 選んだ操作の網羅の鍵（`data.keys`、`端末.状態:名前` か `fault:…`）/ 終わった理由（`steps` / `stuck` / `failure` / `action-failed`）と手数 |
-| `fault` | 故障の注入（1.8A）。`term`、`op` = restart / kill、成否 |
+| `fault` | 故障の注入（1.8A）。`term`、`op` = restart / kill、成否。1.36A: 成功した注入の時刻は、次の到達の判定に使う（注入より後の変化だけを数える、05 §5.2） |
 | `skip` | `onlyIn` の状態でなかったので飛ばしたステップ（1.8A）。`data.onlyIn`、`data.state`（その時の状態） |
 | `cpu` | エージェントの CPU 使用率（1コア = 100%） |
 | `evidence` | 証拠のファイル、要素ツリーの取得にかかった時間 |
@@ -97,6 +103,7 @@
 ## 6.6 未決事項・仮案
 
 - [仮案-21] 証拠の数の上限（シナリオごとに 6 件）。
+- 1.36A: 操作の要求のホストの待ちは 15 秒 + `actWait`（エージェントが要素を待つ分を足す）。故障の注入の後の最初の到達は、注入より後にその端末の状態が変わるまで満たしても到達としない（判定と同じ規則、05 §5.2）。
 - 未決: MCP のツール `check_screen` には `goto` の引数が無い（1.24A は CLI の `check --goto` だけ）。
 - [仮案-48] シナリオの終わりに、期限の残る制約を `settings.deadlineWait`（既定 30s）まで待つ（1.11A）。
 - [仮案-41] 探索の選び方: 重み `weight / (1 + 選んだ回数)`、故障の割合の既定 0.1、同時の操作の既定 0、落ち着く待ちの既定 500ms（最大 5 秒）。

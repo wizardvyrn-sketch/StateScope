@@ -1,0 +1,25 @@
+schema: 1
+terminals:
+  wpft:
+    states:
+      Asking:   { screen: Main, dialog: Untitled }
+      Starting: { screen: Main, expect: { ready.text: "no" } }
+      Ready:    { screen: Main, expect: { ready.text: "yes", status.text: idle } }
+      DialogOk: { screen: Main, expect: { status.text: { pattern: "^dialog ok" } } }
+      Yes:      { screen: Main, expect: { status.text: "yes" } }
+      Warned:   { screen: Main, expect: { status.text: warned } }
+    forbidden:
+      - { expect: { counter.text: never }, name: keeps the counter watched }
+      - { expect: { dlgName.exists: never }, name: keeps the dialog field watched }
+  wpf:
+    states:
+      Ready:    { screen: Main, expect: { ready.text: "yes" } }
+      Starting: { screen: Main, expect: { ready.text: "no" } }
+  wf:
+    states:
+      Asking:   { screen: Main, dialog: Untitled }
+      Ready:    { screen: Main, expect: { wfStatus.text: idle } }
+      Yes:      { screen: Main, expect: { wfStatus.text: "yes" } }
+      Warned:   { screen: Main, expect: { wfStatus.text: warned } }
+    forbidden:
+      - { expect: { wfCounter.text: never }, name: keeps the counter watched }

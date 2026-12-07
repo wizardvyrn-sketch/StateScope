@@ -204,12 +204,22 @@ public sealed partial class DefinitionSet
                 Regex(r.Url, $"screens/{s.Terminal}: screen '{r.Id}': url");
             }
             foreach (var d in s.Dialogs) Regex(d.Title, $"screens/{s.Terminal}: dialog '{d.Id}': title");
+            if (s.Main is { } mr)
+            {
+                Regex(mr.Title, $"screens/{s.Terminal}: main: title");
+                Regex(mr.Class, $"screens/{s.Terminal}: main: class");
+                if (mr.Title is null && mr.Class is null) errors.Add($"screens/{s.Terminal}: main needs title or class");
+                if (terms.TryGetValue(s.Terminal, out var mt) && mt.Adapter != "uia") errors.Add($"screens/{s.Terminal}: main works with uia terminals");
+            }
         }
 
         Dur(Model.Settings?.UndefinedSettle, "model: settings.undefinedSettle");
         Dur(Model.Settings?.EventLag, "model: settings.eventLag");
         Dur(Model.Settings?.TransientSettle, "model: settings.transientSettle");
         Dur(Model.Settings?.DeadlineWait, "model: settings.deadlineWait");
+        Dur(Model.Settings?.ReachGiveUpAfter, "model: settings.reachGiveUpAfter");
+        Dur(Model.Settings?.ActWait, "model: settings.actWait");
+        Dur(Model.Settings?.StartupGrace, "model: settings.startupGrace");
         foreach (var (name, tm) in Model.Terminals)
         {
             if (!terms.ContainsKey(name)) errors.Add($"model: unknown terminal '{name}'");
@@ -378,7 +388,13 @@ public sealed partial class DefinitionSet
                     var rt = st.Reach.Terminal ?? st.On;
                     if (rt is null) errors.Add($"{sw}: reach needs a terminal (reach.terminal or on)");
                     else State(rt, st.Reach.State, sw + " reach");
-                    if (!Duration.TryParse(st.Reach.Within, out _)) errors.Add($"{sw}: reach.within must be a duration");
+                    if (!Duration.TryParse(st.Reach.Within, out var within)) errors.Add($"{sw}: reach.within must be a duration");
+                    else if (st.Reach.GiveUpAfter is not null)
+                    {
+                        // 1.35A(U-2(B)): within より短くないと意味が無い
+                        if (!Duration.TryParse(st.Reach.GiveUpAfter, out var gu) || gu <= TimeSpan.Zero) errors.Add($"{sw}: reach.giveUpAfter must be a positive duration");
+                        else if (gu >= within) errors.Add($"{sw}: reach.giveUpAfter ({st.Reach.GiveUpAfter}) must be shorter than within ({st.Reach.Within})");
+                    }
                     if (st.Reach.Expect is not null) foreach (var (key, ev) in st.Reach.Expect) Expect(key, ev, sw + " reach.expect", rt);
                 }
                 if (st.Capture is not null && (st.Reach?.Terminal ?? st.On) is null) errors.Add($"{sw}: capture needs a terminal");

@@ -1,0 +1,6 @@
+schema: 1
+scenario: b-late-ready
+setup: { launch: [wpft] }
+steps:
+  - { on: wpft, do: { click: openDialog }, note: "right after launch (buttons enabled after 1s)" }
+  - { on: wpft, reach: { state: Asking, within: 3s } }

@@ -11,6 +11,7 @@ dialogs:
   - { id: OtherDialog, title: ".+" }        # 確認・知らせ。モデルに書いていないので、出たら未定義(要確認)になる
 elements:
   pickNameHash: { id: pick_name-hash }     # 実行の画面のシナリオの選択(1.12A で AutomationId を付けた)
+  pickRegister: { id: pick_register }      # 1.35A: 不合格で止める(desktop-fail-stop)
   # 実行の一覧の行ごとの文字(all: true = 一致するすべての要素。テスター版 1.26A 以降が読める)。items = 各行の文字、count = 行の数
   rowIds:    { id: ProgressRowId, path: [ProgressList], all: true }
   rowStatus: { id: ProgressRowStatus, path: [ProgressList], all: true }

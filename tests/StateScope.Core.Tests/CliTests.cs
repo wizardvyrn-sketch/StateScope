@@ -59,7 +59,7 @@ public class CliTests
     {
         var (code, output, err) = Run("validate", SampleDefs());
         Assert.True(code == Cli.ExitOk, err);
-        Assert.Contains("8 scenarios", output);
+        Assert.Contains("12 scenarios", output);
     }
 
     [Fact]

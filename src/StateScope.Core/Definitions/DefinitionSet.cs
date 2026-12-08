@@ -167,6 +167,7 @@ public sealed partial class DefinitionSet
             foreach (var f in t.Faults)
                 if (f is not ("restart" or "kill")) errors.Add($"system.yaml: terminal '{name}': faults: '{f}' must be restart or kill");
             if (t.Faults.Count > 0 && t.Launch is null) errors.Add($"system.yaml: terminal '{name}': faults need launch (the agent restarts the application)");
+            if (t.Win32Dialogs && t.Adapter != "uia") errors.Add($"system.yaml: terminal '{name}': win32Dialogs works with uia terminals");
             Dur(t.Launch?.Ready, $"system.yaml: terminal '{name}': launch.ready");
         }
         if (System.Observe is { } ob)
@@ -203,7 +204,46 @@ public sealed partial class DefinitionSet
                 Regex(r.Title, $"screens/{s.Terminal}: screen '{r.Id}': title");
                 Regex(r.Url, $"screens/{s.Terminal}: screen '{r.Id}': url");
             }
-            foreach (var d in s.Dialogs) Regex(d.Title, $"screens/{s.Terminal}: dialog '{d.Id}': title");
+            var sAdapter = terms.TryGetValue(s.Terminal, out var sTerm) ? sTerm.Adapter : null;
+            foreach (var d in s.Dialogs)
+            {
+                Regex(d.Title, $"screens/{s.Terminal}: dialog '{d.Id}': title");
+                Regex(d.Class, $"screens/{s.Terminal}: dialog '{d.Id}': class");
+                Regex(d.Text, $"screens/{s.Terminal}: dialog '{d.Id}': text");
+                if (d.Title is null && d.Class is null && d.Text is null) errors.Add($"screens/{s.Terminal}: dialog '{d.Id}' needs title, class or text");
+                if ((d.Class is not null || d.Text is not null) && sAdapter is not null and not "uia")
+                    errors.Add($"screens/{s.Terminal}: dialog '{d.Id}': class and text work with uia terminals");
+            }
+            // 1.37A(X-4 / X-10): in(ダイアログの窓の下を探す)と button(標準のダイアログのボタン、Win32)
+            foreach (var (en, ed) in s.Elements)
+            {
+                if (ed.In is { } inId)
+                {
+                    if (!s.Dialogs.Any(d => d.Id == inId)) errors.Add($"screens/{s.Terminal}: element '{en}': in '{inId}' is not a dialog of this terminal");
+                    if (sAdapter is not null and not "uia") errors.Add($"screens/{s.Terminal}: element '{en}': in works with uia terminals");
+                }
+                if (ed.Button is { } bid)
+                {
+                    if (bid <= 0) errors.Add($"screens/{s.Terminal}: element '{en}': button must be a positive control ID");
+                    if (ed.In is null) errors.Add($"screens/{s.Terminal}: element '{en}': button needs in (the dialog)");
+                    if (ed.Id is not null || ed.Name is not null || ed.Path is not null || ed.All || ed.Css is not null)
+                        errors.Add($"screens/{s.Terminal}: element '{en}': button cannot be combined with id, name, path, all or css");
+                    if (sAdapter is not null and not "uia") errors.Add($"screens/{s.Terminal}: element '{en}': button works with uia terminals");
+                    else if (sTerm is { Win32Dialogs: false }) errors.Add($"screens/{s.Terminal}: element '{en}': button needs win32Dialogs: true on terminal '{s.Terminal}' (system.yaml)");
+                }
+                // 1.40A(W-9 / W-10): itemName と cell は uia だけ
+                if (ed.ItemName is { } inm)
+                {
+                    if (inm != "text") errors.Add($"screens/{s.Terminal}: element '{en}': itemName must be text");
+                    if (sAdapter is not null and not "uia") errors.Add($"screens/{s.Terminal}: element '{en}': itemName works with uia terminals");
+                }
+                if (ed.Cell is { } cell)
+                {
+                    if (string.IsNullOrWhiteSpace(cell.Row) || string.IsNullOrWhiteSpace(cell.Column)) errors.Add($"screens/{s.Terminal}: element '{en}': cell needs row and column");
+                    if (ed.All || ed.Button is not null || ed.Css is not null) errors.Add($"screens/{s.Terminal}: element '{en}': cell cannot be combined with all, button or css");
+                    if (sAdapter is not null and not "uia") errors.Add($"screens/{s.Terminal}: element '{en}': cell works with uia terminals");
+                }
+            }
             if (s.Main is { } mr)
             {
                 Regex(mr.Title, $"screens/{s.Terminal}: main: title");
@@ -345,7 +385,7 @@ public sealed partial class DefinitionSet
             }
             // 1.16A(G-11): 入力に書いた秘密のファイルがあるか(値は読まない・出さない)
             foreach (var name in s.Steps.Where(st => st.Do is not null)
-                         .SelectMany(st => (st.Do!.Type?.Values ?? Enumerable.Empty<string>()).Concat(st.Do.Select?.Values ?? Enumerable.Empty<string>()).Concat(st.Do.Probe is { } pr ? [pr] : []))
+                         .SelectMany(st => (st.Do!.Type?.Values ?? Enumerable.Empty<string>()).Concat(st.Do.Select?.Values ?? Enumerable.Empty<string>()).Concat(st.Do.AddSelect?.Values ?? Enumerable.Empty<string>()).Concat(st.Do.Probe is { } pr ? [pr] : []))
                          .SelectMany(Secrets.Names).Distinct(StringComparer.Ordinal))
                 if (!File.Exists(Path.Combine(Root, Secrets.RelativePath(name))))
                     errors.Add($"{where}: secret '{name}' not found (secrets/{name}; secrets/ is not in Git, create it on each machine)");
@@ -415,7 +455,7 @@ public sealed partial class DefinitionSet
                     errors.Add($"{ew}: the model has no actions (write actions under the states)");
                 foreach (var f in ex.Faults)
                 {
-                    if (!f.IsFault || f.Click is not null || f.Type is not null || f.Select is not null) errors.Add($"{ew}: faults: write restart or kill");
+                    if (!f.IsFault || f.HasElementAction) errors.Add($"{ew}: faults: write restart or kill");
                     else Fault(f, ew + ": faults");
                 }
             }
@@ -427,7 +467,7 @@ public sealed partial class DefinitionSet
             var d = st.Do!;
             if (d.IsFault)
             {
-                if (d.Click is not null || d.Type is not null || d.Select is not null || (d.Restart is not null && d.Kill is not null))
+                if (d.HasElementAction || (d.Restart is not null && d.Kill is not null))
                     errors.Add($"{sw}: write restart or kill alone in 'do'");
                 Fault(d, sw);
                 return;
@@ -436,7 +476,7 @@ public sealed partial class DefinitionSet
             if (d.Probe is not null)
             {
                 // 1.31A(T-2): プローブへの命令は uia / log の端末だけ、単独で
-                if (d.Click is not null || d.Type is not null || d.Select is not null || d.IsNavigation) errors.Add($"{sw}: write probe alone in 'do' (without click, type, select, goto or reload)");
+                if (d.HasElementAction || d.IsNavigation) errors.Add($"{sw}: write probe alone in 'do' (without click, type, select, goto or reload)");
                 if (string.IsNullOrWhiteSpace(d.Probe)) errors.Add($"{sw}: probe needs a command line");
                 if (st.On is not null && System.Terminals.TryGetValue(st.On, out var pt) && pt.Adapter is not ("uia" or "log"))
                     errors.Add($"{sw}: probe commands work only on uia / log terminals ('{st.On}' is {pt.Adapter})");
@@ -444,10 +484,13 @@ public sealed partial class DefinitionSet
             }
             if (d.IsNavigation)
             {
-                Navigation(d.Goto, d.Reload, d.Click is not null || d.Type is not null || d.Select is not null, st.On, sw);
+                Navigation(d.Goto, d.Reload, d.HasElementAction, st.On, sw);
                 return;
             }
-            if (d.Click is null && d.Type is null && d.Select is null) errors.Add($"{sw}: 'do' needs click, type, select, goto, reload or probe");
+            if (!d.HasElementAction) errors.Add($"{sw}: 'do' needs click, type, select, goto, reload or probe");
+            // 1.39A(W-6 / W-7): addSelect / expand / collapse は UIA の端末だけ
+            if (d.HasUiaOnlyAction && st.On is not null && System.Terminals.TryGetValue(st.On, out var ut) && ut.Adapter != "uia")
+                errors.Add($"{sw}: addSelect, expand and collapse work only on uia terminals ('{st.On}' is {ut.Adapter})");
         }
 
         // 1.23A / 1.24A(P-6): goto / reload は Web の端末だけ、単独で、秘密なし(シナリオの do と探索の操作で同じ決まり)
@@ -556,6 +599,30 @@ public sealed partial class DefinitionSet
             }
             else if (!prop.PropertyType.IsValueType) ExpandPlaceholders(prop.GetValue(node), expand);
         }
+    }
+
+    /// <summary>
+    /// 1.42A(N-2): 端末で操作する要素(モデルの探索の操作の click / type / select と、シナリオの do の click / type / select / addSelect /
+    /// expand / collapse。parallel の中も)。configure の targets になり、エージェントが先に探して操作に使い回す([仮案-74]、03 §3.1.3)。
+    /// </summary>
+    public SortedSet<string> ActionKeys(string terminal)
+    {
+        var keys = new SortedSet<string>(StringComparer.Ordinal);
+        if (Model.Terminals.TryGetValue(terminal, out var tm))
+            foreach (var a in tm.States.Values.SelectMany(s => s.Actions))
+            {
+                if (a.Click is not null) keys.Add(a.Click);
+                keys.UnionWith(a.Type?.Keys ?? Enumerable.Empty<string>());
+                keys.UnionWith(a.Select?.Keys ?? Enumerable.Empty<string>());
+            }
+        IEnumerable<StepDef> Flat(IEnumerable<StepDef> steps) => steps.SelectMany(st => st.Parallel is { } par ? Flat(par).Prepend(st) : [st]);
+        foreach (var st in Scenarios.SelectMany(sc => Flat(sc.Steps)))
+        {
+            if (st.On != terminal || st.Do is not { } d) continue;
+            foreach (var k in new[] { d.Click, d.Expand, d.Collapse }) if (k is not null) keys.Add(k);
+            foreach (var m in new[] { d.Type, d.Select, d.AddSelect }) if (m is not null) keys.UnionWith(m.Keys);
+        }
+        return keys;
     }
 
     /// <summary>端末ごとに、エージェントに読ませる参照要素のキー(モデル、画面判定ルール、シナリオの capture / reach.expect から集める)。</summary>

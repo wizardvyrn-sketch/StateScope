@@ -1,0 +1,13 @@
+schema: 1
+scenario: b03-toggles
+stopOnFailure: false
+setup: { launch: [app] }
+steps:
+  - { on: app, reach: { state: Ready, within: 10s } }
+  - {"on": "app", "do": {"click": "toggle"}, "reach": {"state": "ReadAll", "within": "2s", "expect": {"log.text": "toggle=True", "toggle.checked": true}}, "continueOnFailure": true}
+  - {"on": "app", "do": {"click": "chk"}, "reach": {"state": "ReadAll", "within": "2s", "expect": {"log.text": "chk=True", "chk.checked": true}}, "continueOnFailure": true}
+  - {"on": "app", "do": {"click": "chk3"}, "reach": {"state": "ReadAll", "within": "2s", "expect": {"log.text": "chk3=True"}}, "continueOnFailure": true}
+  - {"on": "app", "do": {"click": "chk3"}, "reach": {"state": "ReadAll", "within": "2s", "expect": {"log.text": "chk3=null"}}, "continueOnFailure": true}
+  - {"on": "app", "reach": {"state": "ReadAll", "within": "2s", "expect": {"chk3.checked": {"isNull": true}}}, "continueOnFailure": true, "note": "indeterminate"}
+  - {"on": "app", "do": {"click": "radB"}, "reach": {"state": "ReadAll", "within": "2s", "expect": {"log.text": "rad=B"}}, "continueOnFailure": true}
+  - {"on": "app", "reach": {"state": "ReadAll", "within": "2s", "expect": {"radB.checked": true}}, "continueOnFailure": true, "note": "radio checked attr"}

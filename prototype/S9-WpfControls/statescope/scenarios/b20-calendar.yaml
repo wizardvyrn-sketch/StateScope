@@ -1,0 +1,7 @@
+schema: 1
+scenario: b20-calendar
+stopOnFailure: false
+setup: { launch: [app] }
+steps:
+  - { on: app, reach: { state: Ready, within: 10s } }
+  - {"on": "app", "do": {"select": {"cal": "2026年12月15日"}}, "note": "day button names are culture-dependent", "reach": {"state": "ReadAll", "within": "2s", "expect": {"log.text": "cal=2026-12-15"}}, "continueOnFailure": true}

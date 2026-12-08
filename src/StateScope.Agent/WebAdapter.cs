@@ -76,6 +76,7 @@ sealed class WebAdapter : IAdapter
                 case 'count': v = items(el).length; break;
                 case 'items': v = items(el); break;
                 case 'selected': v = el.tagName === 'SELECT' ? (el.selectedOptions[0]?.textContent.trim() ?? null) : null; break;
+                case 'selectedItems': v = el.tagName === 'SELECT' ? Array.from(el.selectedOptions, o => o.textContent.trim()) : null; break; // 1.38A(W-2)
                 case 'covered': {
                   // 1.25A(G-13): 中心の点で一番上にあるものが、この要素でも子孫でもない [仮案-51]
                   if (!visible(el)) { v = false; break; }
@@ -302,9 +303,10 @@ sealed class WebAdapter : IAdapter
     /// 操作する。要素が操作できるようになるまで Playwright に待たせる(上限 wait、1.36A で settings.actWait から。0 でも 100ms は待つ)。
     /// Playwright は待った時間を返さないので、待った時間は 0 を返す。
     /// </summary>
-    public async Task<int> ActAsync(string action, string key, string? text, TimeSpan wait)
+    public async Task<ActResult> ActAsync(string action, string key, string? text, TimeSpan wait)
     {
         var page = _page ?? throw new InvalidOperationException("browser is not running");
+        var sw = System.Diagnostics.Stopwatch.StartNew(); // 1.41A(N-1): Playwright は探すと呼ぶを分けないので、全体を callMs に
         if (action is "goto" or "reload")
         {
             // 1.23A(P-6): 行き先は launch.url と同じオリジンだけ(エージェント自身が確かめる、[仮案-50])
@@ -323,7 +325,7 @@ sealed class WebAdapter : IAdapter
                 throw new InvalidOperationException($"{action}: the page did not load within 10s");
             }
             Changed?.Invoke();
-            return 0;
+            return new ActResult(0, CallMs: (int)sw.ElapsedMilliseconds);
         }
         float limit = (float)Math.Max(wait.TotalMilliseconds, 100);
         var sel = _css.GetValueOrDefault(key) ?? $"[data-testid=\"{key}\"], #{key}";
@@ -343,7 +345,7 @@ sealed class WebAdapter : IAdapter
             var why = await WhyAsync(page, sel);
             throw new InvalidOperationException($"element not found or not operable: {key}" + (why.Length > 0 ? $" ({why})" : ""));
         }
-        return 0;
+        return new ActResult(0, CallMs: (int)sw.ElapsedMilliseconds);
     }
 
     /// <summary>1.25A(G-13): 操作が終わらなかった理由。分からなければ空(理由を調べる失敗で、元の誤りを隠さない)。</summary>

@@ -1,0 +1,9 @@
+schema: 1
+scenario: h-modal-type-wpf-win32
+title: "1.37A: the setter opens a MessageBox; the action returns pending, the dialog is answered by WM_COMMAND"
+setup: { launch: [wpft] }
+steps:
+  - { on: wpft, reach: { state: Ready, within: 5s } }
+  - { on: wpft, do: { type: { amount: "999" } }, note: "TextChanged shows a MessageBox (the setter does not return)" }
+  - { on: wpft, reach: { state: AmountAsked, within: 3s } }
+  - { on: wpft, do: { click: warnOk }, reach: { state: Warned, within: 3s } }

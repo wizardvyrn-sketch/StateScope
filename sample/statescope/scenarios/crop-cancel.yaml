@@ -1,0 +1,15 @@
+schema: 1
+scenario: crop-cancel
+title: 画像を送り、範囲を決めてからキャンセルすると、何も保存されない(2026-12-08)
+setup:
+  reset: [reset-db]
+  launch: [server, jobs, admin, cropper]
+steps:
+  - { on: cropper, reach: { state: Waiting, within: 10s } }
+  - { on: admin, reach: { state: Ready, within: 10s } }
+  - { on: admin, do: { click: btnSendImage }, reach: { state: ImageSent, within: 3s } }
+  - { on: cropper, reach: { state: Editing, within: 3s, expect: { lblJob.text: J0001 } } }
+  - { on: cropper, do: { type: { txtX: "10", txtY: "20", txtW: "120", txtH: "90" } }, reach: { state: Editing, within: 2s } }
+  - { on: cropper, do: { click: btnCancel }, reach: { state: Canceled, within: 5s, expect: { lblLast.text: "J0001 をキャンセルしました" } } }
+  - { note: サーバーでは取り消され、画像のファイルが無い, on: jobs, reach: { state: Canceled, within: 3s, expect: { last.job: J0001 } } }
+  - { wait: 2s, note: 端末間の制約の期限まで待つ(キャンセルの後に保存が起きないこと) }

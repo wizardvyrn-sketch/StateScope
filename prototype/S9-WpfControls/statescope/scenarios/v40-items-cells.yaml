@@ -1,0 +1,13 @@
+schema: 1
+scenario: v40-items-cells
+stopOnFailure: false
+setup: { launch: [app] }
+steps:
+  - { on: app, reach: { state: Ready, within: 10s } }
+  - { on: app, reach: { state: ReadAll, within: 2s, expect: { lstTplT.items: [Apple, Banana, Cherry], lvT.items: [Apple, Banana, Cherry], gridT.items: [Apple, Banana, Cherry], qtyBanana.value: "2", doneApple.checked: false, lvQty.text: "3", nameRow9.exists: false } }, continueOnFailure: true, note: "W-9 / W-10 reading" }
+  - { on: app, do: { select: { cmbObjT: Banana } }, reach: { state: ReadAll, within: 2s, expect: { log.text: cmbObj=Banana, cmbObjT.selected: "Fruit:Banana", cmbObjT.value: "Fruit:Banana" } }, continueOnFailure: true, note: "W-9 select by the displayed name; a closed combo still shows ToString() (limitation)" }
+  - { on: app, do: { select: { lvT: Cherry } }, reach: { state: ReadAll, within: 2s, expect: { log.text: lv=Cherry, lvT.selected: Cherry } }, continueOnFailure: true }
+  - { on: app, do: { select: { gridT: Banana } }, reach: { state: ReadAll, within: 2s, expect: { log.text: grid=Banana, gridT.selected: Banana } }, continueOnFailure: true }
+  - { on: app, do: { type: { qtyBanana: "7" } }, reach: { state: ReadAll, within: 2s, expect: { qtyBanana.value: "7" } }, continueOnFailure: true, note: "W-10 type into a cell" }
+  - { on: app, do: { click: doneApple }, reach: { state: ReadAll, within: 2s, expect: { doneApple.checked: true } }, continueOnFailure: true, note: "W-10 check box column" }
+  - { on: app, do: { click: showRows }, reach: { state: ReadAll, within: 2s, expect: { log.text: "rows: Apple/1/True;Banana/7/False;Cherry/3/False" } }, continueOnFailure: true, note: "the app's data changed" }

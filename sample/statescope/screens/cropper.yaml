@@ -1,0 +1,8 @@
+schema: 1
+terminal: cropper
+screens:                      # ウィンドウのタイトルで画面を決める
+  - { id: Wait, title: "^切り出し - 待機$" }
+  - { id: Receive, title: "^切り出し - 受信中$" }
+  - { id: Edit, title: "^切り出し - 編集$" }
+dialogs:
+  - { id: ErrorDialog, title: "^エラー$" }

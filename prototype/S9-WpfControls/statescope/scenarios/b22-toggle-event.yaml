@@ -1,0 +1,13 @@
+schema: 1
+scenario: b22-toggle-event
+stopOnFailure: false
+setup: { launch: [app] }
+steps:
+  - { on: app, reach: { state: Ready, within: 10s } }
+  - { on: app, do: { click: chk }, reach: { state: ReadAll, within: 2s, expect: { chk.checked: true } }, continueOnFailure: true, note: "Toggle pattern changes the state" }
+  - { on: app, reach: { state: ReadAll, within: 1s, expect: { log.text: "chk=True" } }, continueOnFailure: true, note: "but is the Click handler called?" }
+  - { on: app, do: { click: radB }, reach: { state: ReadAll, within: 2s, expect: { log.text: "rad=B" } }, continueOnFailure: true }
+  - { on: app, reach: { state: ReadAll, within: 1s, expect: { radB.checked: true } }, continueOnFailure: true }
+  - { on: app, reach: { state: ReadAll, within: 1s, expect: { radB.checked: { isNull: true } } }, continueOnFailure: true, note: "what does checked give for a radio" }
+  - { on: app, do: { type: { pwd: "secret" } }, reach: { state: ReadAll, within: 2s, expect: { log.text: "pwd len=6" } }, continueOnFailure: true }
+  - { on: app, reach: { state: ReadAll, within: 1s, expect: { pwd.value: filled } }, continueOnFailure: true }

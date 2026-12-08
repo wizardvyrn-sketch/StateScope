@@ -1,0 +1,14 @@
+schema: 1
+scenario: b10-lists
+stopOnFailure: false
+setup: { launch: [app] }
+steps:
+  - { on: app, reach: { state: Ready, within: 10s } }
+  - {"on": "app", "do": {"select": {"lst": "Green"}}, "reach": {"state": "ReadAll", "within": "2s", "expect": {"log.text": "lst=Green", "lst.selected": "Green"}}, "continueOnFailure": true}
+  - {"on": "app", "do": {"select": {"lstMulti": "Two"}}, "reach": {"state": "ReadAll", "within": "2s", "expect": {"lstMulti.selected": "Two"}}, "continueOnFailure": true}
+  - {"on": "app", "do": {"select": {"lstMulti": "Three"}}, "note": "SelectionItem.Select replaces the selection?", "reach": {"state": "ReadAll", "within": "2s", "expect": {"log.text": "lstMulti=Three,Two"}}, "continueOnFailure": true}
+  - {"on": "app", "do": {"select": {"lstObj": "Fruit:Banana"}}, "reach": {"state": "ReadAll", "within": "2s", "expect": {"log.text": "lstObj=Banana"}}, "continueOnFailure": true}
+  - {"on": "app", "do": {"select": {"lv": "Fruit:Cherry"}}, "reach": {"state": "ReadAll", "within": "2s", "expect": {"log.text": "lv=Cherry", "lv.selected": "Fruit:Cherry"}}, "continueOnFailure": true}
+  - {"on": "app", "do": {"select": {"grid": "Fruit:Banana"}}, "reach": {"state": "ReadAll", "within": "2s", "expect": {"log.text": "grid=Banana", "grid.selected": "Fruit:Banana"}}, "continueOnFailure": true}
+  - {"on": "app", "do": {"click": "rowDel"}, "reach": {"state": "ReadAll", "within": "2s", "expect": {"log.text": "deleted Apple", "rowNames.items": ["Banana", "Cherry"]}}, "continueOnFailure": true}
+  - {"on": "app", "do": {"click": "addRow"}, "reach": {"state": "ReadAll", "within": "2s", "expect": {"rowNames.count": 3, "lstTpl.count": 3}}, "continueOnFailure": true}

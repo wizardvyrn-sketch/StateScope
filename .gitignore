@@ -53,3 +53,6 @@ oss-samples/
 
 # 配布物の出力(deploy/build.ps1 が作る。検査の前のものを Git に入れない)
 deploy/out/
+
+# 2 台構成の定義(sample/lan/make-defs.ps1 が作る。アドレスを含む)
+sample/statescope-lan/

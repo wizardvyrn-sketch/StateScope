@@ -1,0 +1,7 @@
+schema: 1
+scenario: b14-expander
+stopOnFailure: false
+setup: { launch: [app] }
+steps:
+  - { on: app, reach: { state: Ready, within: 10s } }
+  - {"on": "app", "do": {"click": "exp"}, "note": "Expander has only ExpandCollapse", "reach": {"state": "ReadAll", "within": "2s", "expect": {"log.text": "exp=open", "expChild.exists": true}}, "continueOnFailure": true}

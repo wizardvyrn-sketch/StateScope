@@ -14,6 +14,13 @@ namespace StateScope.Agent;
 /// <summary>アダプタが読んだ、ある時点の端末の様子。</summary>
 sealed record Observation(string? Screen, string? Dialog, Dictionary<string, JsonNode?> Values);
 
+/// <summary>
+/// 操作の結果(1.37A)。WaitedMs = 押せるまで待った時間(1.36A)。Pending = UIA の呼び出しが戻らないまま返した(X-8、03 §3.1.4)、
+/// Window = その間に開いた窓の記述。Method = "win32"(標準のダイアログのボタンを WM_COMMAND で押した、X-10)。
+/// 1.41A(N-1): FindMs = 要素を探し押せると分かるまで(UIA、待ちを含む)、CallMs = 呼び出しの時間(03 の act)。
+/// </summary>
+sealed record ActResult(int WaitedMs, bool Pending = false, string? Window = null, string? Method = null, int? FindMs = null, int? CallMs = null, bool Reused = false);
+
 /// <summary>プラットフォームアダプタ(2.9-2)。UIA / Web / ログ転送 / データ源(http、1.6A)。</summary>
 interface IAdapter : IDisposable
 {
@@ -34,8 +41,11 @@ interface IAdapter : IDisposable
     /// <summary>渡した定義で要素を探し、当たった数と値を返す(1.4A、statescope check)。</summary>
     Task<InspectResult> InspectAsync(InspectRequest request, ProbeState probe);
     Observation Observe(ProbeState probe);
-    /// <summary>操作する。wait は要素が見つかり押せるようになるまで待つ上限(1.36A、X-5)。待った時間(ms)を返す。</summary>
-    Task<int> ActAsync(string action, string key, string? text, TimeSpan wait);
+    /// <summary>操作する。wait は要素が見つかり押せるようになるまで待つ上限(1.36A、X-5)。</summary>
+    Task<ActResult> ActAsync(string action, string key, string? text, TimeSpan wait);
+
+    /// <summary>pending で返した操作の呼び出しが後で戻った(1.37A、X-8)。data: action, key, ms, timedOut?, error?</summary>
+    event Action<JsonObject>? ActionDone { add { } remove { } }
     Task<JsonNode?> ScreenshotAsync();
     Task<JsonNode?> TreeAsync();
 
@@ -136,6 +146,13 @@ sealed class TerminalRuntime : IDisposable
             _ => throw new ArgumentException($"unknown adapter '{config.Adapter}'"),
         };
         _adapter.Changed += () => _wake.Set();
+        // 1.37A(X-8): 戻らなかった操作の呼び出しが後で戻ったら、ホストに知らせる(記録の action.done)
+        _adapter.ActionDone += data =>
+        {
+            data["term"] = _config.Name;
+            Sender?.Invoke(new WireMessage { Type = "action", Data = data });
+            _wake.Set();
+        };
     }
 
     public void Start()
@@ -219,6 +236,9 @@ sealed class TerminalRuntime : IDisposable
 
     private int _commandId;
 
+    /// <summary>直前の読み取り(Observe)1 回にかかった時間。まだ読んでいなければ -1(1.41A、N-1)。</summary>
+    private volatile int _lastReadMs = -1;
+
     public async Task<JsonNode?> ActAsync(string action, string key, string? text, TimeSpan wait)
     {
         if (action == "probe")
@@ -227,9 +247,18 @@ sealed class TerminalRuntime : IDisposable
             _wake.Set();
             return null;
         }
-        int waited = await _adapter.ActAsync(action, key, text, wait);
+        var r = await _adapter.ActAsync(action, key, text, wait);
         _wake.Set();
-        return new JsonObject { ["waitedMs"] = waited };
+        var res = new JsonObject { ["waitedMs"] = r.WaitedMs };
+        // 1.41A(N-1): 時間の内訳。readMs は直前の読み取り 1 回の時間(読み取りと操作は対象の同じ UI スレッドに問い合わせる)
+        if (r.FindMs is { } findMs) res["findMs"] = findMs;
+        if (r.CallMs is { } callMs) res["callMs"] = callMs;
+        if (r.Reused) res["reused"] = true; // 1.42A(N-2): 保持していた要素を使った
+        if (_lastReadMs >= 0) res["readMs"] = _lastReadMs;
+        if (r.Pending) res["pending"] = true;
+        if (r.Window is not null) res["window"] = r.Window;
+        if (r.Method is not null) res["method"] = r.Method;
+        return res;
     }
 
     /// <summary>
@@ -286,13 +315,17 @@ sealed class TerminalRuntime : IDisposable
                 foreach (var d in _adapter.DrainTransientDialogs())
                     Emit(new Observation(_lastScreen, d, new Dictionary<string, JsonNode?>(_last, StringComparer.Ordinal)), forceFull: false);
 
+                var readSw = System.Diagnostics.Stopwatch.StartNew();
                 var obs = _adapter.Observe(_probe);
+                _lastReadMs = (int)readSw.ElapsedMilliseconds;
                 Emit(obs, _fullRequested);
                 HintIfNoProbe();
             }
             catch (Exception e)
             {
-                AgentLog.Warn($"{_config.Name}: observe failed: {e.Message}");
+                // 1.40A: どこで落ちたかが分かるように、例外の種類と一番上の呼び出し元を添える(S-9 で閉じる直前に NullReferenceException が出ていた)
+                var at = e.StackTrace?.Split('\n').FirstOrDefault()?.Trim();
+                AgentLog.Warn($"{_config.Name}: observe failed: {e.GetType().Name}: {e.Message}{(at is null ? "" : $" ({at})")}");
             }
         }
     }

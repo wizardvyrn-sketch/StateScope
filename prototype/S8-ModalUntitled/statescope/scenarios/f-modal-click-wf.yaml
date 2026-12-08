@@ -3,5 +3,5 @@ scenario: f-modal-click-wf
 setup: { launch: [wf] }
 steps:
   - { on: wf, wait: 1500ms }
-  - { on: wf, do: { click: wfConfirm }, reach: { state: Asking, within: 3s } }
+  - { on: wf, do: { click: wfConfirm }, reach: { state: ConfirmAsked, within: 3s } }
   - { on: wf, do: { click: msgYes }, reach: { state: Yes, within: 3s } }

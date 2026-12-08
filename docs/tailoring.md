@@ -169,9 +169,11 @@ AI はまず次の表を埋める。分からない欄は推測で埋めず、�
 
 - タイトルが変わらずにページ・タブを入れ替える画面は、`exists:` に「そのページにしか無いボタン」を書いてページを決める。
 - ページをまたいで同じ `x:Name`（AutomationId）を使わない。1.11A までのエージェントは、タイトルが同じなら前のページの同じ ID の要素を読み続けた（1.12A から画面 ID が変わると探し直す）。
-- `ListBox` は既定で仮想化され、画面の外の項目は UIA から見えない（`items` / `count` に出ない、選べない）。数十件までの一覧は `VirtualizingPanel.IsVirtualizing="False"` にするか、プローブで申告する。
+- `ListBox` は既定で仮想化され、画面の外の項目は UIA から見えない（`items` / `count` に出ない）。1.39A から `select` は画面外の行も選べる（ItemContainer で探して出す）。一覧の全部の項目を読むなら、数十件までは `VirtualizingPanel.IsVirtualizing="False"` にするか、プローブで申告する。
 - テンプレートの中の項目（チェックボックスなど）は `AutomationProperties.AutomationId="{Binding Id, StringFormat=pick_{0}}"` のように ID を付ける。行の名前（`items` の文字）は項目の `ToString()`。
 - 一覧の行ごとの文字（行の状態の札、名前）を読むには、DataTemplate の中の要素に `x:Name` を付け（行ごとに同じ AutomationId になる）、`{ id: ProgressRowStatus, path: [ProgressList], all: true }` と書く（1.26A）。`items` = 各行のその要素の文字、`count` = 行の数。`path` は入れ物の AutomationId で、`all` では各段を子孫としてたどるので、間の ScrollViewer などを書かなくてよい。読むたびに入れ物の下を探すので、`path` で一覧に絞る（ウィンドウ全体を探すと対象アプリが重くなる、[仮案-52]）。UIA には `:has()` に当たる絞り込みは無い。条件で絞るなら、行の状態に応じた AutomationId をテンプレートで付ける（`{Binding Status, StringFormat=row_{0}}`）。
+- 標準のコントロールの読み方・操作の一覧（1.38A・1.39A、スパイク S-9 `prototype/review/spike-S-9-2026-12-08.md`）: ラジオ・タブの `checked` は選ばれているか、`selected` / `selectedItems` は Selection パターン、スライダーの `value` は数（`type` で入れる）、ツリーは `select: { tree: "親 > 子" }` か `expand:`、Expander・メニューは `expand:` / `expanded`。コンボの一覧・子メニュー・Popup はダイアログにならない。
+- 対象を変えないとできないこと: 右クリックのメニュー（開く手段が疑似の入力しか無い）、`Click` のイベントで書いたチェックボックス・トグル（UIA の切り替えでは `Click` が起きない。`Checked` / `Unchecked` かバインディングで書いてもらう）、`OnRender` で描くだけの要素（`OnCreateAutomationPeer` を書くかプローブ）。オブジェクトの一覧の項目の名前を表示の名前にするには、1.40A から要素に `itemName: text` を書く（対象を変えない。ただし閉じているコンボの選ばれた項目は `ToString()` のまま）。閉じたコンボも表示の名前で読みたいときは、項目のクラスに `ToString()` を書くか、`ItemContainerStyle` で `AutomationProperties.Name` をバインドしてもらう。表のセルは `cell: { row, column }`（1.40A）。
 - 同じ PC でエージェントを 2 つ動かすときは、片方を `--probe-pipe` で別の名前にする（起動したアプリへは環境変数で伝わる）。
 
 ### 6.3 モデル

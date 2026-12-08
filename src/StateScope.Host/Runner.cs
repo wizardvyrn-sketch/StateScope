@@ -363,8 +363,10 @@ public static class TerminalConfigs
             Http = t.Http,
             Screens = _defs.ScreensFor(name),
             Watch = _defs.WatchKeys(name).ToList(),
+            Targets = _defs.ActionKeys(name).ToList(),
             ProbeEvents = _defs.ProbeEvents(name).ToList(),
             Faults = t.Faults.ToList(),
+            Win32Dialogs = t.Win32Dialogs,
             PollMs = (int)Duration.Parse(t.Poll, TimeSpan.FromMilliseconds(100)).TotalMilliseconds,
         };
     }
@@ -412,6 +414,15 @@ public sealed partial class Runner
                 break;
             case "cpu":
                 Write("cpu", data: m.Data?.AsObject().DeepClone().AsObject());
+                break;
+            case "action" when m.Data is JsonObject ad:
+                // 1.37A(X-8): pending で返した操作の呼び出しが後で戻った
+                var adTerm = ad["term"]?.GetValue<string>();
+                lock (_lock) if (adTerm is null || !_configured.Contains(adTerm)) return;
+                var copy = ad.DeepClone().AsObject();
+                copy.Remove("term");
+                Write("action.done", term: adTerm, data: copy);
+                Pulse();
                 break;
         }
     }
@@ -773,9 +784,12 @@ public sealed partial class Runner
         {
             // type / select は書いた順にすべての要素へ(1.2B: 以前は最初の1つだけで、残りを黙って捨てていた)。1.8A: type → select → click の順に、書いたものすべて
             var actions = new List<(string, string, string?)>();
+            if (step.Do.Expand is { } ex) actions.Add(("expand", ex, null));   // 1.39A(W-6): 開いてから中を操作する
             if (step.Do.Type is { } t) actions.AddRange(t.Select(p => ("type", p.Key, (string?)p.Value)));
             if (step.Do.Select is { } se) actions.AddRange(se.Select(p => ("select", p.Key, (string?)p.Value)));
+            if (step.Do.AddSelect is { } ads) actions.AddRange(ads.Select(p => ("addSelect", p.Key, (string?)p.Value))); // 1.39A(W-7)
             if (step.Do.Click is { } c) actions.Add(("click", c, null));
+            if (step.Do.Collapse is { } co) actions.Add(("collapse", co, null));
             if (step.Do.Goto is { } g) actions.Add(("goto", "", g));        // 1.23A(P-6): key は空、text が行き先
             if (step.Do.Reload) actions.Add(("reload", "", null));
             if (step.Do.Probe is { } pr) actions.Add(("probe", "", pr));      // 1.31A(T-2): key は空、text が命令の1行
@@ -794,11 +808,24 @@ public sealed partial class Runner
                 {
                     // 1.36A(X-5): 要素が押せるようになるまで settings.actWait まで待たせる。待った時間は記録に残す
                     var actWait = Duration.Parse(_defs.Model.Settings?.ActWait, DefaultActWait);
+                    var actSw = System.Diagnostics.Stopwatch.StartNew(); // 1.41A(N-1): 送ってから応答まで
                     var r = await AgentOf(step.On).RequestAsync(Ops.Act,
                         new JsonObject { ["term"] = step.On, ["action"] = action, ["key"] = key, ["text"] = sent, ["waitMs"] = (int)actWait.TotalMilliseconds },
                         TimeSpan.FromSeconds(15) + actWait, ct);
                     var data = new JsonObject { ["key"] = key, ["text"] = text };
                     if (r?["waitedMs"] is { } waited && waited.GetValue<int>() > 0) data["waitedMs"] = waited.GetValue<int>();
+                    // 1.41A(N-1): 操作の時間の内訳(判定には使わない)。ms - (findMs + callMs) が通信とエージェントの中の待ち
+                    data["ms"] = (int)actSw.ElapsedMilliseconds;
+                    foreach (var part in (string[])["findMs", "callMs", "readMs"])
+                        if (r?[part] is { } v) data[part] = v.GetValue<int>();
+                    if (r?["reused"]?.GetValue<bool>() == true) data["reused"] = true; // 1.42A(N-2): 保持していた要素を使った
+                    // 1.37A(X-8 / X-10): 呼び出しが戻らないまま進んだ(開いた窓の記述つき)、標準のダイアログのボタンを Win32 で押した
+                    if (r?["pending"]?.GetValue<bool>() == true)
+                    {
+                        data["pending"] = true;
+                        if (r["window"] is { } win) data["window"] = win.GetValue<string>();
+                    }
+                    if (r?["method"] is { } method) data["method"] = method.GetValue<string>();
                     Write("action", term: step.On, op: action, ok: true, data: data);
                 }
                 catch (AgentException e)

@@ -7,6 +7,10 @@ terminals:
       registered: { log: { pattern: '^registered (?<num>A[0-9]{4})$' } }
       called:     { log: { pattern: '^called (?<num>A[0-9]{4})$' } }
       canceled:   { log: { pattern: '^canceled (?<num>A[0-9]{4})$' } }
+      # 画像の切り出し(2026-12-08)
+      imageSent:    { log: { pattern: '^image sent (?<job>J[0-9]{4}) ' } }
+      cropSaved:    { log: { pattern: '^crop saved (?<saved>J[0-9]{4} [0-9]+x[0-9]+) at ' } }
+      cropCanceled: { log: { pattern: '^crop canceled (?<job>J[0-9]{4})$' } }
     forbidden:
       - { log: { level: Error }, name: error log }
       - { process: crashed, name: crash }

@@ -3,5 +3,5 @@ scenario: e-modal-click-wpf
 setup: { launch: [wpft] }
 steps:
   - { on: wpft, reach: { state: Ready, within: 5s } }
-  - { on: wpft, do: { click: confirm }, reach: { state: Asking, within: 3s } }
+  - { on: wpft, do: { click: confirm }, reach: { state: ConfirmAsked, within: 3s } }
   - { on: wpft, do: { click: msgYes }, reach: { state: Yes, within: 3s } }

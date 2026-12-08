@@ -1,0 +1,7 @@
+schema: 1
+scenario: b18-slider
+stopOnFailure: false
+setup: { launch: [app] }
+steps:
+  - { on: app, reach: { state: Ready, within: 10s } }
+  - {"on": "app", "do": {"type": {"sld": "42"}}, "note": "Slider has only RangeValue", "reach": {"state": "ReadAll", "within": "2s", "expect": {"log.text": "sld=42"}}, "continueOnFailure": true}

@@ -1,0 +1,12 @@
+schema: 1
+scenario: b04-text
+stopOnFailure: false
+setup: { launch: [app] }
+steps:
+  - { on: app, reach: { state: Ready, within: 10s } }
+  - {"on": "app", "do": {"type": {"txt": "abc"}}, "reach": {"state": "ReadAll", "within": "2s", "expect": {"log.text": "txt=abc", "txt.value": "abc"}}, "continueOnFailure": true}
+  - {"on": "app", "do": {"type": {"txtMulti": "x\ny"}}, "reach": {"state": "ReadAll", "within": "2s", "expect": {"txtMulti.value": "x\ny"}}, "continueOnFailure": true}
+  - {"on": "app", "do": {"type": {"pwd": "secret"}}, "reach": {"state": "ReadAll", "within": "2s", "expect": {"log.text": "pwd len=6", "pwd.value": "filled"}}, "continueOnFailure": true}
+  - {"on": "app", "do": {"type": {"txtBound": "changed"}}, "continueOnFailure": true}
+  - {"on": "app", "do": {"click": "showBound"}, "reach": {"state": "ReadAll", "within": "2s", "expect": {"log.text": "bound=changed"}}, "continueOnFailure": true}
+  - {"on": "app", "do": {"type": {"ctxBox": "ctx"}}, "reach": {"state": "ReadAll", "within": "2s", "expect": {"ctxBox.value": "ctx"}}, "continueOnFailure": true}

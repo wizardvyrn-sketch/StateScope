@@ -61,7 +61,13 @@ public sealed class DialogRule
     public string Id { get; set; } = "";
 
     /// <summary>ダイアログのタイトル(web は表示文)の正規表現。</summary>
-    public string Title { get; set; } = "";
+    public string? Title { get; set; }
+
+    /// <summary>窓のクラス名の正規表現(1.37A、X-3、uia。標準のダイアログは <c>#32770</c>)。</summary>
+    public string? Class { get; set; }
+
+    /// <summary>本文の正規表現(1.37A、X-3、uia。窓の子の Win32 の Static の文字を空白でつないだもの)。</summary>
+    public string? Text { get; set; }
 }
 
 public sealed class ElementDef
@@ -87,4 +93,32 @@ public sealed class ElementDef
 
     /// <summary>この要素の値にかけるマスク(datetime / guid / digits)。</summary>
     public List<string>? Mask { get; set; }
+
+    /// <summary>
+    /// ダイアログの規則の ID(1.37A、X-4、uia)。主ウィンドウの下でなく、その ID に当たるダイアログの窓の下を探す
+    /// (持ち主の無いダイアログの中の要素は主ウィンドウの下に無い、S-8)。
+    /// </summary>
+    public string? In { get; set; }
+
+    /// <summary>
+    /// 標準のダイアログ(#32770)のボタンの ID(1.37A、X-10、uia、<see cref="In"/> と組)。UIA でなく Win32 で読み(exists / enabled / text)、
+    /// WM_COMMAND を送って押す。端末の win32Dialogs が要る([仮案-66])。
+    /// </summary>
+    public int? Button { get; set; }
+
+    /// <summary>
+    /// 1.40A(W-9、uia): <c>text</c> で、項目(一覧・コンボ・表・ツリー)の名前を項目の Name でなく中の最初の文字の要素(Text)の Name にする。
+    /// オブジェクトにバインドした項目の Name は ToString() になるため(S-9)。items / selected / selectedItems / 選択の value と select の探し方に効く([仮案-72])。
+    /// </summary>
+    public string? ItemName { get; set; }
+
+    /// <summary>1.40A(W-10、uia): id / name / path で指した表(Grid パターン)の中のセル 1 つ([仮案-73])。</summary>
+    public CellDef? Cell { get; set; }
+}
+
+/// <summary>表のセルの指し方(1.40A、W-10)。行・列とも、0 からの番号か名前(行は項目の名前、列は見出しの文字)。</summary>
+public sealed class CellDef
+{
+    public string Row { get; set; } = "";
+    public string Column { get; set; } = "";
 }

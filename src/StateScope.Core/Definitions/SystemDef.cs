@@ -88,6 +88,12 @@ public sealed class TerminalDef
     public List<string> Faults { get; set; } = new();
 
     /// <summary>
+    /// 1.37A(X-10、決定 2.7-6、uia): 標準のダイアログのボタン(screens の要素の button)を Win32 の WM_COMMAND で押してよい。既定 false。
+    /// エージェントもこれを確かめる。
+    /// </summary>
+    public bool Win32Dialogs { get; set; }
+
+    /// <summary>
     /// 1.23A: 画面(デスクトップの設定)で編集しない項目を、元の定義から写す。画面は自分の欄だけから定義を作り直すので、
     /// 写さないと保存のたびに消える(1.8A の faults、1.13A の log.stdout、1.14A の like、1.23A の locale / timezone が消えていた)。
     /// 定義に項目を足したら、画面で編集しないものはここにも足す。
@@ -97,6 +103,7 @@ public sealed class TerminalDef
         if (original is null) return edited;
         edited.Like = original.Like;
         edited.Faults = new List<string>(original.Faults);
+        edited.Win32Dialogs = original.Win32Dialogs;
         if (edited.Adapter == "http") edited.Http ??= original.Http;
         if (original.Launch is { } ol && (ol.Locale is not null || ol.Timezone is not null) && edited.Adapter == "web")
         {

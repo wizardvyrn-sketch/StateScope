@@ -1,0 +1,31 @@
+# 切り出し端末(WPF)のあるべき状態(2026-12-08)。サーバーから画像が届き、範囲を決めて切り出すか、キャンセルする
+schema: 1
+terminals:
+  cropper:
+    states:
+      Waiting:      { screen: Wait, expect: { lblLast.text: まだ依頼はありません, lblStatus.text: 接続中 } }
+      Disconnected: { screen: Wait, expect: { lblStatus.text: { pattern: "^(切断|再接続中)$" } } }
+      Saved:        { screen: Wait, expect: { lblLast.text: { pattern: "^J[0-9]{4} を保存しました \\([0-9]+ x [0-9]+\\)$" }, lblStatus.text: 接続中 } }
+      Canceled:     { screen: Wait, expect: { lblLast.text: { pattern: "^J[0-9]{4} をキャンセルしました$" }, lblStatus.text: 接続中 } }
+      Receiving:    { screen: Receive }                                              # 画像を取っている間
+      Editing:      { screen: Edit, expect: { btnCrop.enabled: true, btnCancel.enabled: true } }
+      Invalid:      { screen: Edit, expect: { btnCrop.enabled: false, btnCancel.enabled: true } }   # 範囲が画像の外など
+      Sending:      { screen: Edit, expect: { btnCancel.enabled: false } }           # 切り出し(または取り消し)を送っている間
+    events:
+      # プローブの出来事: 範囲を決めて「切り出す」を押した(req = "J0001 200x150")、「キャンセル」を押した(id = J0001)
+      requested: { probe: crop.requested }
+      canceled:  { probe: crop.canceled }
+    forbidden:
+      - { dialog: ErrorDialog, name: error dialog }
+      - { process: crashed, name: crash }
+
+  # サーバーの切り出しの依頼(データ源 jobs、/api/jobs を読む)。状態は最後の依頼で決める
+  jobs:
+    states:
+      NoJob:    { expect: { last.job: { empty: true } } }
+      Open:     { expect: { last.status: { pattern: "^(sent|delivered)$" }, last.file: false } }
+      Saved:    { expect: { last.status: saved, last.file: true } }
+      Canceled: { expect: { last.status: canceled, last.file: false } }
+    forbidden:
+      - { expect: { canceledFiles.count: { min: 1 } }, name: canceled crop kept }      # キャンセルした依頼の画像が残っている
+      - { expect: { mismatches.count: { min: 1 } }, name: crop differs from the range } # 保存した画素が依頼した範囲と違う

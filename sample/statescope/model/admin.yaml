@@ -15,5 +15,6 @@ terminals:
       Called:        { screen: Admin, expect: { lblLastAction.text: 呼び出しました }, actions: *adminActions }
       Canceled:      { screen: Admin, expect: { lblLastAction.text: 取り消しました }, actions: *adminActions }
       NothingToCall: { screen: Admin, expect: { lblLastAction.text: 呼び出す受付がありません }, actions: *adminActions }
+      ImageSent:     { screen: Admin, expect: { lblLastAction.text: 画像を送りました }, actions: *adminActions }   # 切り出しの依頼を送った(2026-12-08)
     forbidden:
       - { dialog: ErrorAlert, name: error alert }

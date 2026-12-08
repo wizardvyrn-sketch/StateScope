@@ -1,0 +1,7 @@
+schema: 1
+scenario: v38-readonly
+stopOnFailure: false
+setup: { launch: [app] }
+steps:
+  - { on: app, reach: { state: Ready, within: 10s } }
+  - { on: app, do: { type: { txtReadOnly: zzz } }, note: "W-11: expect the abort 'element txtReadOnly is read-only'" }

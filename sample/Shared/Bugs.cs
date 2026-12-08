@@ -23,6 +23,11 @@ public static class Bugs
         ["stale-notify"] = "server: 登録の前に作った一覧を表示端末に通知する(表示とサーバーのデータが食い違う、1.6A)",
         ["recall-no-notify"] = "server: 続けて呼び出したときは表示端末に通知しない(1.5A)",
         ["cancel-reuse"] = "server: 取消のたびに番号の数を1つ戻す(取り消した後の受付が、待っている番号と同じ番号になる。順序のバグ、1.8A)",
+        ["display-no-reconnect"] = "display: サーバーが起動し直した後につなぎ直さない(古い一覧のまま。起動し直しの扱いの誤り、試用 E の型)",
+        ["slow-image"] = "server: 切り出しの画像の転送を 4 秒遅らせる(端末で画像が開くまでの期限を超える。2026-12-08)",
+        ["crop-offset"] = "cropper: 縦の位置に横の位置を使って切り出す(依頼した範囲と違う画素を保存する)",
+        ["cancel-uploads"] = "cropper: キャンセルでも今の範囲の切り出しを送る(画面はキャンセルなのにサーバーに保存される)",
+        ["name-check-modal"] ="reception: 名前に '!' を入れた時点で、入力の変更の処理の中でモーダルの「エラー」を出す(値の設定の呼び出しが戻らない形、S-8)",
     };
 
     private static HashSet<string>? _active;

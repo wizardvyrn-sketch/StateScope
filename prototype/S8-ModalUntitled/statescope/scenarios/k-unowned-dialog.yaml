@@ -1,0 +1,9 @@
+schema: 1
+scenario: k-unowned-dialog
+title: "1.37A: elements inside an unowned untitled dialog, found with in:"
+setup: { launch: [wpft] }
+steps:
+  - { on: wpft, reach: { state: Ready, within: 5s } }
+  - { on: wpft, do: { click: openUnowned }, reach: { state: Asking, within: 3s } }
+  - { on: wpft, do: { type: { uDlgName: unowned } } }
+  - { on: wpft, do: { click: uDlgOk }, reach: { state: DialogOk, within: 3s } }

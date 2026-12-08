@@ -29,6 +29,13 @@
   <button data-testid="btnCancel">取消</button>
 </section>
 
+<section>
+  画像を切り出し端末に送る:
+  <button data-testid="btnSendImage">画像 A (640x480)</button>
+  <button data-testid="btnSendLarge">画像 B (1600x1200)</button>
+  <ul data-testid="lstJobs"></ul>
+</section>
+
 <section class="muted">
   最後の操作: <span data-testid="lblLastAction"></span>
   (<span data-testid="lblLastNumber"></span>)
@@ -59,6 +66,13 @@
       $("lblWaitingCount").textContent = String(waiting.length);
       $("lblCalling").textContent = calling ? calling.number : "";
       window.StateProbe?.report("admin.waiting", waiting.length);
+      // 切り出しの依頼: "J0001 saved 200x150" の形
+      const jobs = await (await fetch("/api/jobs")).json();
+      const jobText = jobs.map(j => [j.job, j.status, j.size].filter(Boolean).join(" "));
+      const jl = $("lstJobs");
+      if (Array.from(jl.children).map(li => li.textContent).join(",") !== jobText.join(",")) {
+        jl.replaceChildren(...jobText.map(s => { const li = document.createElement("li"); li.textContent = s; return li; }));
+      }
     } catch (e) {
       // サーバーが止まっている間は前の表示のまま
     }
@@ -79,6 +93,15 @@
     else { alert(`エラー: ${number} は取り消せません`); }
     refresh();
   });
+
+  async function sendImage(image) {
+    const res = await fetch("/api/jobs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ image }) });
+    if (res.ok) { const j = await res.json(); done("画像を送りました", j.job); }
+    else { alert(`エラー: 画像を送れません (${res.status})`); }
+    refresh();
+  }
+  $("btnSendImage").addEventListener("click", () => sendImage("photo-a"));
+  $("btnSendLarge").addEventListener("click", () => sendImage("photo-b"));
 
   refresh();
   setInterval(refresh, 500);

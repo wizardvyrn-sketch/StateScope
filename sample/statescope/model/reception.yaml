@@ -8,6 +8,7 @@ terminals:
         expect: { btnNew.enabled: true }
         actions:                         # 自動の探索(1.8A)がこの状態で選べる操作。判定には使わない
           - { name: new, click: btnNew }
+      Preparing: { screen: Home, expect: { btnNew.enabled: false } }   # 起動の直後 0.8 秒は押せない(起動の準備)
       Sending: { screen: Edit, expect: { btnBack.enabled: false } }     # 送信中は戻れない
       # 注: プローブの app.sending で書くと、プローブの値が UIA の値より最大 0.5 秒ほど遅れて届き、
       #     その間どの状態にも当てはまらなくなった(第一版の観察)。同じ瞬間を表す値は同じ経路から読む

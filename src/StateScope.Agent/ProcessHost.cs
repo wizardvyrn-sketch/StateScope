@@ -197,11 +197,16 @@ sealed class ProcessHost : IDisposable
     [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int max);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder text, int max);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
 
-    public sealed record Win(IntPtr Handle, IntPtr Owner, string Title, string ClassName);
+    /// <param name="Popup">ポップアップの窓か(1.38A、W-8)。includePopups のときだけ true のものが入る。</param>
+    public sealed record Win(IntPtr Handle, IntPtr Owner, string Title, string ClassName, bool Popup = false);
 
-    /// <summary>プロセスの、表示されているトップレベルのウィンドウ(Z オーダー順、手前から)。</summary>
-    public static List<Win> Windows(int pid)
+    /// <summary>
+    /// プロセスの、表示されているトップレベルのウィンドウ(Z オーダー順、手前から)。補助ウィンドウは除く。
+    /// ポップアップの窓(1.38A、W-8)は includePopups のときだけ(証拠の画像)。ダイアログ・主ウィンドウ・操作の間に開いた窓には数えない。
+    /// </summary>
+    public static List<Win> Windows(int pid, bool includePopups = false)
     {
         var list = new List<Win>();
         EnumWindows((h, _) =>
@@ -213,8 +218,9 @@ sealed class ProcessHost : IDisposable
                 GetWindowText(h, title, title.Capacity);
                 var cls = new StringBuilder(256);
                 GetClassName(h, cls, cls.Capacity);
-                if (!IsHelperClass(cls.ToString()))
-                    list.Add(new Win(h, GetWindow(h, 4 /* GW_OWNER */), title.ToString(), cls.ToString()));
+                bool popup = !IsHelperClass(cls.ToString()) && IsPopup(h);
+                if (!IsHelperClass(cls.ToString()) && (includePopups || !popup))
+                    list.Add(new Win(h, GetWindow(h, 4 /* GW_OWNER */), title.ToString(), cls.ToString(), popup));
             }
             return true;
         }, IntPtr.Zero);
@@ -229,13 +235,17 @@ sealed class ProcessHost : IDisposable
     public static bool IsHelperClass(string className) =>
         className is "IME" or "MSCTFIME UI" or "tooltips_class32" or "PseudoConsoleWindow" or "ConsoleWindowClass";
 
-    /// <summary>補助ウィンドウか(UIA のウィンドウが開いたイベントの経路で使う)。</summary>
+    /// <summary>補助ウィンドウかポップアップの窓か(UIA のウィンドウが開いたイベントの経路で使う。見張りと同じ規則)。</summary>
     public static bool IsHelper(IntPtr hwnd)
     {
         var cls = new StringBuilder(256);
         GetClassName(hwnd, cls, cls.Capacity);
-        return IsHelperClass(cls.ToString());
+        return IsHelperClass(cls.ToString()) || IsPopup(hwnd);
     }
+
+    /// <summary>ポップアップの窓か(1.38A、W-8、spec 03 §3.1.1、[仮案-68])。規則は Core の WindowKinds.IsPopup。</summary>
+    public static bool IsPopup(IntPtr hwnd) =>
+        StateScope.Core.Judging.WindowKinds.IsPopup(GetWindowLongPtr(hwnd, -16 /* GWL_STYLE */).ToInt64() & 0xFFFFFFFFL, GetWindowLongPtr(hwnd, -20 /* GWL_EXSTYLE */).ToInt64() & 0xFFFFFFFFL);
 
     public static string Title(IntPtr hwnd)
     {

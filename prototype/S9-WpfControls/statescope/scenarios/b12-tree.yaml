@@ -1,0 +1,9 @@
+schema: 1
+scenario: b12-tree
+stopOnFailure: false
+setup: { launch: [app] }
+steps:
+  - { on: app, reach: { state: Ready, within: 10s } }
+  - {"on": "app", "do": {"select": {"tree": "Fruits"}}, "reach": {"state": "ReadAll", "within": "2s", "expect": {"log.text": "tree=Fruits", "tree.selected": "Fruits"}}, "continueOnFailure": true}
+  - {"on": "app", "do": {"click": "nodeVeg"}, "reach": {"state": "ReadAll", "within": "2s", "expect": {"log.text": "tree=Vegetables"}}, "continueOnFailure": true}
+  - {"on": "app", "do": {"select": {"tree": "Apple"}}, "note": "child of a collapsed node", "reach": {"state": "ReadAll", "within": "2s", "expect": {"log.text": "tree=Apple"}}, "continueOnFailure": true}

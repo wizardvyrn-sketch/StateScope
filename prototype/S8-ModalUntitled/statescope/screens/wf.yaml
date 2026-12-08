@@ -3,7 +3,13 @@ terminal: wf
 screens:
   - { id: Main, title: '^S8 Form$' }
 dialogs:
+  # 1.37A(X-3): standard dialogs by class and body text (MessageBox has no title here)
+  - { id: AmountWarning, class: '^#32770$', text: 'too large' }
+  - { id: Confirm, class: '^#32770$', text: 'Really' }
   - { id: Untitled, title: '^$' }
 elements:
   msgYes: { id: "6" }
   msgOk:  { name: "OK" }
+  # 1.37A(X-10): Win32 buttons of the standard dialogs
+  warnOk:     { button: 2, in: AmountWarning }
+  confirmYes: { button: 6, in: Confirm }

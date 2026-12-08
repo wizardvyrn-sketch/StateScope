@@ -22,7 +22,9 @@ builder.Logging.AddProvider(new JsonFileLoggerProvider(logPath));
 builder.Logging.SetMinimumLevel(LogLevel.Information);
 builder.Logging.AddFilter("Microsoft", LogLevel.Warning);
 builder.Services.AddSignalR();
+bool freshDb = !File.Exists(dbPath);
 builder.Services.AddSingleton(new TicketStore(dbPath));
+builder.Services.AddSingleton(new JobStore(dbPath, clearFiles: freshDb));
 builder.Services.AddSingleton<Notifier>();
 
 var app = builder.Build();
@@ -68,9 +70,63 @@ app.MapPost("/api/tickets/{number}/cancel", async (string number, TicketStore st
     return Results.Ok(new { number });
 });
 
-app.MapPost("/api/reset", async (TicketStore store, Notifier notify) =>
+// 画像の切り出し(2026-12-08): 管理画面が画像を送り(依頼 J0001…)、切り出し端末が範囲を決めて切り出した PNG を返す。
+// サーバーは受け取った画素が依頼した範囲の画素と一致するかを確かめて保存する。キャンセルされた依頼は保存しない
+app.MapGet("/api/jobs", (JobStore jobs) => jobs.List());
+
+app.MapPost("/api/jobs", async (SendRequest req, JobStore jobs, Notifier notify) =>
+{
+    var image = req.Image ?? "photo-a";
+    if (!TestImage.Catalog.TryGetValue(image, out var size)) return Results.BadRequest(new { error = $"unknown image '{image}'" });
+    var job = jobs.Create(image);
+    log.LogInformation("image sent {Job} {Image} {W}x{H}", job.Job, image, size.W, size.H);
+    await notify.JobSent(job);
+    return Results.Ok(job);
+});
+
+app.MapGet("/api/jobs/{job}/image", async (string job, JobStore jobs) =>
+{
+    var j = jobs.Get(job);
+    if (j is null) return Results.NotFound(new { error = $"{job} not found" });
+    // バグ slow-image: 画像の転送を 4 秒遅らせる(端末に画像が出るまでの期限を超える)
+    if (Bugs.On("slow-image")) await Task.Delay(4000);
+    if (j.Status == "sent") jobs.SetStatus(job, "delivered");
+    log.LogInformation("image delivered {Job}", job);
+    return Results.File(TestImage.Png(j.Image), "image/png");
+});
+
+app.MapPost("/api/jobs/{job}/result", async (string job, int x, int y, int w, int h, HttpRequest http, JobStore jobs) =>
+{
+    var j = jobs.Get(job);
+    if (j is null) return Results.NotFound(new { error = $"{job} not found" });
+    if (j.Status is not ("sent" or "delivered")) return Results.Conflict(new { error = $"{job} is {j.Status}" });
+    using var body = new MemoryStream();
+    await http.Body.CopyToAsync(body);
+    var png = body.ToArray();
+    (int W, int H, byte[] Rgb) img;
+    try { img = TestImage.Decode(png); }
+    catch (Exception e) { log.LogError("crop rejected {Job}: {Reason}", job, e.Message); return Results.BadRequest(new { error = e.Message }); }
+    bool match = img.W == w && img.H == h && TestImage.Matches(j.Image, x, y, w, h, img.Rgb);
+    jobs.Save(job, x, y, img.W, img.H, match, png);
+    log.LogInformation("crop saved {Job} {W}x{H} at {X},{Y} {Match}", job, img.W, img.H, x, y, match ? "match" : "mismatch");
+    if (!match) log.LogError("crop does not match the requested range {Job} ({W}x{H} at {X},{Y})", job, w, h, x, y);
+    return Results.Ok(jobs.Get(job));
+});
+
+app.MapPost("/api/jobs/{job}/cancel", (string job, JobStore jobs) =>
+{
+    var j = jobs.Get(job);
+    if (j is null) return Results.NotFound(new { error = $"{job} not found" });
+    if (j.Status is not ("sent" or "delivered")) return Results.Conflict(new { error = $"{job} is {j.Status}" });
+    jobs.SetStatus(job, "canceled");
+    log.LogInformation("crop canceled {Job}", job);
+    return Results.Ok(jobs.Get(job));
+});
+
+app.MapPost("/api/reset", async (TicketStore store, JobStore jobs, Notifier notify) =>
 {
     store.Reset();
+    jobs.Reset();
     log.LogInformation("reset");
     await notify.Changed();
     return Results.Ok();
@@ -81,6 +137,11 @@ app.MapGet("/api/bugs", () => Bugs.Active);
 app.Run();
 
 public sealed record RegisterRequest(string? Name);
+
+public sealed record SendRequest(string? Image);
+
+/// <summary>切り出しの依頼。status: sent → delivered(端末が画像を取った) → saved / canceled。file: 保存した PNG が今あるか。</summary>
+public sealed record CropJob(string Job, string Image, string Status, string? Size, string? At, bool? Match, bool File);
 
 public sealed record Ticket(long Id, string Number, string Name, string Status);
 
@@ -101,6 +162,108 @@ public sealed class Notifier(IHubContext<TicketHub> hub, TicketStore store)
             return;
         }
         await hub.Clients.All.SendAsync("changed", (list ?? store.List()));
+    }
+
+    public Task JobSent(CropJob job) => hub.Clients.All.SendAsync("job", job);
+}
+
+/// <summary>切り出しの依頼の保存(同じ SQLite)。切り出した PNG は DB の隣の &lt;db&gt;.crops/ に置く。</summary>
+public sealed class JobStore
+{
+    private readonly string _cs;
+    private readonly string _dir;
+    private readonly object _lock = new();
+
+    public JobStore(string dbPath, bool clearFiles)
+    {
+        _dir = dbPath + ".crops";
+        // DB を消して起動し直したとき(シナリオの reset-db)は、前の実行の画像も消す(同じ依頼の番号のファイルが残らないように)
+        if (clearFiles && Directory.Exists(_dir)) Directory.Delete(_dir, recursive: true);
+        Directory.CreateDirectory(_dir);
+        _cs = new SqliteConnectionStringBuilder { DataSource = dbPath, Pooling = false }.ToString();
+        Exec("CREATE TABLE IF NOT EXISTS jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, job TEXT NOT NULL, image TEXT NOT NULL, status TEXT NOT NULL, " +
+             "x INTEGER, y INTEGER, w INTEGER, h INTEGER, match INTEGER);");
+    }
+
+    public CropJob Create(string image)
+    {
+        lock (_lock)
+        {
+            using var c = Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "INSERT INTO jobs (job, image, status) VALUES ('', $image, 'sent'); UPDATE jobs SET job = printf('J%04d', id) WHERE id = last_insert_rowid(); " +
+                              "SELECT job FROM jobs WHERE id = last_insert_rowid();";
+            cmd.Parameters.AddWithValue("$image", image);
+            return Get((string)cmd.ExecuteScalar()!)!;
+        }
+    }
+
+    public List<CropJob> List()
+    {
+        lock (_lock)
+        {
+            using var c = Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "SELECT job, image, status, x, y, w, h, match FROM jobs ORDER BY id";
+            using var r = cmd.ExecuteReader();
+            var list = new List<CropJob>();
+            while (r.Read())
+            {
+                string job = r.GetString(0);
+                bool hasCrop = !r.IsDBNull(5);
+                list.Add(new CropJob(job, r.GetString(1), r.GetString(2),
+                    hasCrop ? $"{r.GetInt32(5)}x{r.GetInt32(6)}" : null,
+                    hasCrop ? $"{r.GetInt32(3)},{r.GetInt32(4)}" : null,
+                    hasCrop ? r.GetInt32(7) != 0 : null,
+                    System.IO.File.Exists(FilePath(job))));
+            }
+            return list;
+        }
+    }
+
+    public CropJob? Get(string job) => List().FirstOrDefault(j => j.Job == job);
+
+    public void SetStatus(string job, string status) =>
+        Exec("UPDATE jobs SET status = $s WHERE job = $j", ("$s", status), ("$j", job));
+
+    public void Save(string job, int x, int y, int w, int h, bool match, byte[] png)
+    {
+        lock (_lock)
+        {
+            System.IO.File.WriteAllBytes(FilePath(job), png);
+            Exec("UPDATE jobs SET status = 'saved', x = $x, y = $y, w = $w, h = $h, match = $m WHERE job = $j",
+                ("$x", x), ("$y", y), ("$w", w), ("$h", h), ("$m", match ? 1 : 0), ("$j", job));
+        }
+    }
+
+    public void Reset()
+    {
+        lock (_lock)
+        {
+            Exec("DELETE FROM jobs; DELETE FROM sqlite_sequence WHERE name = 'jobs';");
+            foreach (var f in Directory.GetFiles(_dir)) System.IO.File.Delete(f);
+        }
+    }
+
+    private string FilePath(string job) => Path.Combine(_dir, job + ".png");
+
+    private void Exec(string sql, params (string Name, object Value)[] ps)
+    {
+        lock (_lock)
+        {
+            using var c = Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = sql;
+            foreach (var (n, v) in ps) cmd.Parameters.AddWithValue(n, v);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    private SqliteConnection Open()
+    {
+        var c = new SqliteConnection(_cs);
+        c.Open();
+        return c;
     }
 }
 

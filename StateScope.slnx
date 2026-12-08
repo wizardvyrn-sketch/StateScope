@@ -10,6 +10,7 @@
     <Project Path="sample/Server/Sample.Server.csproj" />
     <Project Path="sample/Reception/Sample.Reception.csproj" />
     <Project Path="sample/Display/Sample.Display.csproj" />
+    <Project Path="sample/Cropper/Sample.Cropper.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/StateScope.Core.Tests/StateScope.Core.Tests.csproj" />

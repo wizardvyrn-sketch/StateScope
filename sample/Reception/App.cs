@@ -27,7 +27,7 @@ public sealed class MainWindow : Window
     private readonly HttpClient _http;
     private readonly Grid _home, _edit, _done;
     private readonly TextBox _txtName;
-    private readonly Button _btnSubmit, _btnBack;
+    private readonly Button _btnNew, _btnSubmit, _btnBack;
     private readonly TextBlock _lblNumber, _lblMessage;
 
     public MainWindow(string server)
@@ -40,13 +40,18 @@ public sealed class MainWindow : Window
         Top = 40;
         ShowActivated = false;
 
-        _home = Panel(
-            Text("受付番号を発行します", null),
-            Btn("新規受付", "btnNew", (_, _) => Show(_edit!)));
+        _btnNew = Btn("新規受付", "btnNew", (_, _) => Show(_edit!));
+        _home = Panel(Text("受付番号を発行します", null), _btnNew);
 
         _txtName = new TextBox { Width = 240, Margin = new Thickness(4) };
         AutomationProperties.SetAutomationId(_txtName, "txtName");
-        _txtName.TextChanged += (_, _) => _btnSubmit!.IsEnabled = _txtName.Text.Trim().Length > 0;
+        _txtName.TextChanged += (_, _) =>
+        {
+            _btnSubmit!.IsEnabled = _txtName.Text.Trim().Length > 0;
+            // バグ name-check-modal: 入力の変更の処理の中でモーダルを出す。UIA の値の設定(type)がこの間戻らない(S-8 の d と同じ形)
+            if (Bugs.On("name-check-modal") && _txtName.Text.Contains('!'))
+                MessageBox.Show(this, "使えない文字が含まれています", "エラー", MessageBoxButton.OK, MessageBoxImage.Error);
+        };
         _btnSubmit = Btn("登録", "btnSubmit", async (_, _) => await Submit());
         _btnSubmit.IsEnabled = false;
         _btnBack = Btn("戻る", "btnBack", (_, _) => Show(_home));
@@ -63,6 +68,16 @@ public sealed class MainWindow : Window
         root.Children.Add(_done);
         Content = root;
         Show(_home);
+
+        // 起動の準備(バグではない): 窓が出てから 0.8 秒は「新規受付」を押せない(設定の読み込みなどの準備を模す)。
+        // 起動の直後に押すシナリオ(server-restart)で、操作が押せるまで待つこと(1.36A、X-5)を関門で確かめるため
+        _btnNew.IsEnabled = false;
+        Loaded += (_, _) =>
+        {
+            var ready = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(800) };
+            ready.Tick += (_, _) => { ready.Stop(); _btnNew.IsEnabled = true; };
+            ready.Start();
+        };
 
         // プローブへの命令(1.31A): シナリオの do: { probe: new } で、ホームの「新規受付」と同じことをする。
         // 受け口はプローブの背景のスレッドから呼ばれるので、UI のスレッドに投函するだけにする(テーラリング・ガイド P-9)。知らない命令は無視する

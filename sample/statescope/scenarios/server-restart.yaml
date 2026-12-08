@@ -1,0 +1,28 @@
+schema: 1
+scenario: server-restart
+title: サーバーが起動し直しても、表示端末がつなぎ直して受付を続けられる
+# 関門の穴埋め(S1): 起動の直後の操作(1.36A X-5)、故障の後の到達(1.36A X-1)、早めにあきらめる到達の実行時(1.35A giveUpAfter)を通る
+setup:
+  reset: [reset-db]
+  launch: [server, db, display, admin, reception]
+steps:
+  - note: 起動の直後に押す(受付端末は 0.8 秒の準備の間は押せない。押せるまで待つ)
+    on: reception
+    do: { click: btnNew }
+    reach: { state: Editing, within: 5s }
+  - { on: display, reach: { state: Empty, within: 10s } }
+  - { on: reception, do: { type: { txtName: "再起動 一郎" } } }
+  - { on: reception, do: { click: btnSubmit }, reach: { state: Sent, within: 5s } }
+  - { on: display, reach: { state: Listing, within: 3s, expect: { lstWaiting.count: 1 } } }
+  - { do: { restart: server }, quiet: 1s }
+  - note: >-
+      表示端末がつなぎ直す(故障の後の最初の到達は、故障より後の変化だけを数える)。
+      自動の再接続は 0 / 2 / 10 秒後に試すので、変化の無い待ちが 10 秒あっても待ち続け、つながらないまま 12 秒変化が無ければあきらめる
+    reach: { terminal: display, state: Listing, within: 30s, giveUpAfter: 12s, expect: { lstWaiting.count: 1 } }
+  - { on: reception, do: { click: btnHome }, reach: { state: Home, within: 3s } }
+  - { on: reception, do: { click: btnNew }, reach: { state: Editing, within: 3s } }
+  - { on: reception, do: { type: { txtName: "再起動 二郎" } } }
+  - { on: reception, do: { click: btnSubmit }, reach: { state: Sent, within: 5s } }
+  - note: 起動し直した後の登録も表示に出る
+    reach: { terminal: display, state: Listing, within: 3s, expect: { lstWaiting.count: 2 } }
+  - { wait: 2s, note: 端末間の制約の期限まで待つ }

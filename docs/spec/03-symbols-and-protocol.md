@@ -34,6 +34,7 @@
   - `IME`、`MSCTFIME UI`（入力方式）、`tooltips_class32`（ツールチップ）
   - `PseudoConsoleWindow`、`ConsoleWindowClass`（コンソールのウィンドウ）: `python.exe` や `node.exe` のようなコンソールのプログラムを、コンソールを持たない親（トレイ常駐のエージェントなど）から起動すると、疑似コンソールのウィンドウが対象のプロセスのウィンドウとして見える（S-6）。試験の対象の画面になることは無い。
   - 一覧は固定（定義では変えられない）。ほかの補助ウィンドウが見つかったら、端末ごとに足す設定を考える（改善案の検討 §2.2）。
+- **ポップアップの窓も数えない**（1.38A、W-8、[仮案-68]）: スタイルに `WS_POPUP` と、拡張スタイルに `WS_EX_TOOLWINDOW` と `WS_EX_NOACTIVATE` の両方を持つ窓。WPF の `Popup` が作る窓で、コンボの一覧・メニューの子メニュー・DatePicker のカレンダー・`Popup`・ツールチップがこれに当たる（S-9 で測った。どれも持ち主のある題名なしの `HwndWrapper`）。1.37A までは、これらが開くたびに `untitled HwndWrapper` のダイアログとして記録され、未定義の状態になった。題名の無いダイアログ（`Owner` 付きの `Window`）と枠の無い窓（`WindowStyle=None`）は `WS_EX_NOACTIVATE` を持たないので、今までどおりダイアログになる。ポップアップの窓は、ダイアログ・主ウィンドウの候補・操作の呼び出しの間に開いた窓（§3.1.4 の `pending` とふさがり）のどれにもしない。中の要素は UIA の木で持ち主の窓の下に出るので、今までどおり読め、操作できる。ポップアップが開いたことは見張り（25ms ごと）で知り、見つかっていない要素の探し直しの間隔を戻してすぐ探す（ダイアログでなくなったので、戻さないと子メニューの中の要素が最大 2 秒見つからなかった、S-9）。証拠の画像（スクリーンショット）と要素の木には含める。判定は Core の純粋関数 `WindowKinds.IsPopup`。WinForms のドロップダウン・Win32 のメニュー（`#32768`）は測っていない。
 
 ### 3.1.2 属性の読み方
 
@@ -42,11 +43,13 @@
 | `exists` | 見つかり、かつ画面外でない | 見つかり、かつ表示されている |
 | `visible` | `!IsOffscreen` | 大きさがある |
 | `enabled` | `IsEnabled` | `!disabled` |
-| `value` | ValuePattern の値、無ければ Name。パスワード欄は `filled` / `empty`（2.3-6） | input / textarea / select は value、それ以外は textContent。パスワードは `filled` / `empty` |
+| `value` | ValuePattern の値、無ければ Name。パスワード欄は `filled` / `empty`（2.3-6）。1.38A（W-3）: Value が空でも Text パターンの文字（伏せ字）があれば `filled`（WPF の PasswordBox は Value を常に空で返す、S-9）。1.39A（W-4）: ValuePattern が無いときは、次の順で最初にあるもの: RangeValue の値（数。Slider・ProgressBar）→ Selection パターンの選択の最初の Name（編集できないコンボ・一覧。選択が無ければ `""`）→ Text パターンの文字（RichTextBox。末尾の改行は落とす）→ Name | input / textarea / select は value、それ以外は textContent。パスワードは `filled` / `empty` |
 | `text` | Name | textContent |
-| `checked` | TogglePattern | `checked` |
+| `checked` | TogglePattern（オン `true`、オフ `false`、中間 `"indeterminate"`）。1.38A（W-1）: TogglePattern が無ければ SelectionItem の `IsSelected`（ラジオボタン・タブ・一覧の項目）。どちらも無ければ `null`（1.37A までは ToggleState をそのまま読み、ラジオボタンは選ばれていても `false`、三状態の中間も `false` だった、S-9）[仮案-69] | `checked` |
+| `expanded` | 1.39A（W-5）: ExpandCollapse パターンの状態。開いている（一部を含む）`true`、閉じている `false`、子の無いノード（LeafNode）とパターンの無い要素は `null`。Expander・ツリーのノード・コンボ・子のあるメニューの項目 | （無い。`null`） |
 | `count` / `items` | 子の ListItem / DataItem / TreeItem の数・Name の並び | select は option、それ以外は子要素の数・textContent の並び |
-| `selected` | 選ばれている子の Name | select の選択中の option |
+| `selected` | 1.38A（W-2）: Selection パターンの選択の最初の Name（タブ・閉じたままのコンボ・カレンダーも読める）。Selection パターンが無ければ、子の ListItem / DataItem / TreeItem のうち選ばれているものの Name（1.37A までの読み方。タブは子の種類が違い、閉じたままのコンボは子が木に無いので `null` だった、S-9） | select の選択中の option |
+| `selectedItems` | 1.38A（W-2）: Selection パターンの選択のすべての Name（ツリーの順）。複数選択の一覧用。選択が無ければ `[]`、Selection パターンが無ければ `null` | select の選択中のすべての option、select でなければ `null` |
 | `covered` | （無い。書くと検証で誤り） | 1.25A（G-13）: 表示されているのに、中心の点で一番上にあるもの（`elementFromPoint`）がその要素でも子孫でもない（知らせやかぶせ物の下にあって押せない）。中心が表示域の外なら `false`（スクロールすれば押せるため）。`pointer-events: none` のかぶせ物は数えない（押すのを妨げないため）[仮案-51] |
 
 要素名は、`screens/<端末>.yaml` の `elements` に書いた探し方（UIA: `id` / `name` / `path`、Web: `css`）、書かなければ AutomationId（UIA）/ `data-testid` か `id`（Web）。
@@ -55,6 +58,7 @@ Web の `css` が複数の要素に当たるときは、**最初の1つ**（文�
 
 - **当たったすべての要素**（1.19A、G-1）: 要素に `all: true` を書くと、`items` = 当たった各要素の文字、`count` = 当たった数、`exists` = どれかが表示されている。`:has()` で行を絞れば、条件で絞った一覧（赤い札の行の名前だけ）になる。ほかの属性（`text`、`enabled` など）は最初の要素。操作（click など）も最初の要素。
   - UIA（1.26A、G-1 の残り）: `id`（AutomationId）か `name` に当たる**すべての子孫**。`path` を書くと、経路の最後の要素（入れ物）の下だけを探す。`all` では、経路の各要素を**子孫**として順にたどり（`all` の無い要素の `path` は各段が子）、当たる要素も入れ物の子孫から探す（WPF の一覧は ScrollViewer などの AutomationId の無い要素の下にあり、行（ListItem）も AutomationId を持たないことが多く、行の中の文字は孫以下になるため）。`path` が無ければウィンドウ全体の下。`items` = 当たった各要素の Name（ツリーの順）、`count` = 当たった数、`exists` = どれかが画面外でない。WPF では DataTemplate の中の `x:Name` が行ごとの同じ AutomationId になる。行の数が変わるので、**読むたびに探し直す**（入れ物は保持する）[仮案-52]。UIA には `:has()` に当たる絞り込みは無い（条件で絞るには、対象側で行の状態に応じた AutomationId を付ける）。
+- 1.40A（W-9・W-10、`uia`）: 要素の `itemName: text` は、項目の名前（`items` / `selected` / `selectedItems` / 選択から読む `value`）を項目の中の最初の文字の要素から取る。要素の `cell: { row, column }` は表の 1 つのセルを読む（04 §4.2）。
 - CSS のセレクタの一覧（`a, b`）は「どちらかに当たれば `exists` が true」として使える。
 - 読み取りは1回の `EvaluateAsync` で全部のキーを読む。Playwright が返すオブジェクトに付く `$` で始まる項目（`$id` など、直列化の印）はキーとして扱わない。書き方に誤りのある CSS は、その要素だけ読み取りから外す（`querySelector` が例外を出すと全部の値が読めなくなるため）。
 
@@ -66,11 +70,23 @@ Web の `css` が複数の要素に当たるときは、**最初の1つ**（文�
 - 探し直すのは、ウィンドウのタイトル（画面）が変わったときと、見つかっていない要素があるとき。見つからない要素は 0.3 秒から倍々で最大 2 秒の間隔で探し直す（探索は対象アプリに負荷をかけるため）。ウィンドウが開いたイベントで間隔を戻す [仮案-05]。
 - 探索は、経路（`path`）があれば `Children` でたどり、無いものは AutomationId / Name の OR 条件1回の `FindAllBuildCache` で探す。
 - プローブが申告するキー（例: `app.sending`）の「要素」は UIA で探さない。
-- ダイアログの中の要素: 参照要素は主ウィンドウの下を探す。**持ち主のあるダイアログ**（WPF の `Owner` を指定した `ShowDialog`、持ち主を渡した `MessageBox`）は UIA のツリーで持ち主の子になるので、今の探し方で中の要素を読み・操作できる（1.36A に S-8 で確かめた。題名の無いダイアログの中の欄への入力・ボタン・`MessageBox` のボタン）。持ち主の無いダイアログの中の要素は見つからない（未測定）[仮案-25]。
+- ダイアログの中の要素: 参照要素は主ウィンドウの下を探す。**持ち主のあるダイアログ**（WPF の `Owner` を指定した `ShowDialog`、持ち主を渡した `MessageBox`）は UIA のツリーで持ち主の子になるので、今の探し方で中の要素を読み・操作できる（1.36A に S-8 で確かめた。題名の無いダイアログの中の欄への入力・ボタン・`MessageBox` のボタン）。持ち主の無いダイアログ（WPF の `Owner` を付けない `ShowDialog` など）の中の要素は主ウィンドウの下に無い（1.37A の前に S-8 で確かめた。WPF はその窓に隠れた持ち主を付けるので、主ウィンドウには選ばれずダイアログとして数わる）。1.37A（X-4）: 要素の定義に `in: <ダイアログの ID>` を書くと、その ID に当たるダイアログの窓の下を探す（04 §4.2）。ダイアログが無い間は見つからない扱い（`exists` は false）。
+- 1.37A（X-10、利用者の決定 2.7-6）: 要素の定義の `button: <ID>`（`in:` と組で）は、UIA でなく Win32 で扱う。`in` に当たるダイアログの窓のうちクラスが `#32770`（標準のダイアログ）で、子にクラス `Button` でその ID（`GetDlgCtrlID`）の窓があるもの。読める属性は `exists`（見えている）・`enabled`・`text`（窓の文字）。押す（`click`）は `PostMessage(ダイアログ, WM_COMMAND, ID, ボタン)`。キー入力・マウスの偽装、フォーカスの移動はしない。system.yaml の端末に `win32Dialogs: true` があるときだけ（エージェントも確かめる。無ければ誤り `win32 dialog buttons are not allowed on terminal '<端末>' (win32Dialogs)`）。ID は Windows の決まり（1 OK、2 キャンセル、6 はい、7 いいえ。OK だけの `MessageBox` の OK は 2）[仮案-66]
+- 1.40A: 消えかけている要素（コンボの一覧が閉じる最中など）では UIA の `FindAll` が null を返すことがある。null は「当たり無し」とし、1 つの値の読み取りの誤り（null・型の違い）はその値だけを null にして、ほかの値は読み続ける（1.39A までは、その周期の読み取り全体が失われ、全部の値が null の記号になった。S-9）。読み取りの誤りはエージェントのログに例外の種類と一番上の呼び出し元を出す。
 - UIA のウィンドウが開いたイベントの受け手は、`[ComVisible(true)]` の public クラスにする（COM から呼ばれるため）。
 - 1.12A: 画面 ID（タイトル）が変わったら、保持した参照要素を捨てて探し直す（同じ AutomationId の要素がページごとにあると、前のページの要素を読み続けるため。自己試験で見つけた）。
 - 1.26A: `all: true` の要素は、入れ物（`path` の最後の要素、無ければウィンドウ）だけを保持し、読むたびに入れ物の下を1回の `FindAllBuildCache`（Name と画面外かどうかを一緒に取る）で探す。探索の重さは入れ物の下の要素の数で決まる（S-1: ウィンドウ全体の探索は1回 1.5〜2.4ms で、その間対象アプリが1コアを使う）ので、`path` で一覧に絞ることを勧める [仮案-52]。
+- 1.42A（N-2）: **操作する要素も先に探し、操作に使い回す** [仮案-74]。ホストは端末ごとに操作する要素のキー（モデルの探索の操作の `click` / `type` / `select`、シナリオの `do` の `click` / `type` / `select` / `addSelect` / `expand` / `collapse`。`DefinitionSet.ActionKeys`）を configure の `targets` で渡す。エージェントは、参照要素を探すとき（画面が変わったとき、見つかっていない参照要素を探し直すとき）に、見つかっていない `targets` も同じ1回の探索の条件に足す。`targets` だけのために探すのは、画面（タイトル・画面 ID）が変わったときと、その後の 3 回（0.3・0.6・1.2 秒の間隔）だけ（タイトルが先に変わり中の要素が後からできる画面のため。ほかの画面の要素を探し続けて対象に負荷をかけないように）。操作（`act`）は、保持している要素（参照要素・先に探した要素・前の操作で見つけた要素）があればまず使う。使う前に1回の `BuildUpdatedCache` で、プロセス ID・押せるか（enabled）・画面外でないかを読み、プロセスが違う・画面外・COM の誤り（要素が消えた）なら捨てて今までどおり探す。`in` / `all` / `cell` の要素は使い回さない（いつも探す）。操作で新しく探した要素も保持する。保持した要素は画面（タイトル）が変わると捨てる（参照要素と同じ）。画面外を確かめるのは、同じタイトルのまま隠れた（WPF の Collapsed）要素を押さないため（探し直しでは見つからない要素）。ねらい: 2 台の構成の VM で、操作の時間の大部分が要素を探す時間だった（1.41A で測った。`reception2` の `click btnSubmit` は 550 ms のうち find 455 ms、PC では 15〜18 ms）。応答の `reused: true` = 保持した要素を使った。
 - WinForms の ListBox は、一覧の作り直し（`BeginUpdate` / `Items.Clear` / `AddRange`）の間に読むと一瞬（10〜16ms）空に見える。判定はこれを「一瞬だけの値」（`transientSettle`、05 §5.1）として扱う。
+
+### 3.1.4 ふさがない操作とふさがり（1.37A、X-8・X-9）
+
+対象が UIA の呼び出しの処理の中でモーダルを開くと（WPF の欄への入力の変更の処理、WinForms のボタンの処理など）、その呼び出しはモーダルが閉じるまで戻らず、**対象のプロセスの UIA 全体が止まる**（S-8。別のプロセスからの読み取りも戻らない）。1.36A までは操作が 15 秒で時間切れになり中断し、その間その端末の読み取りも止まった。
+
+- 操作（`click` / `type` / `select`）の UIA の呼び出しは、専用のスレッドで行う。次のどれかで応答を返す: (1) 呼び出しが戻った、(2) 呼び出しの間に対象のプロセスに新しいトップレベルの窓が出た（Win32 の `EnumWindows` で見る）。1.38A（W-8）: ポップアップの窓（§3.1.1）は数えない（コンボの `select` が一覧を開くたびに `pending` にならないよう）、(3) 1 秒たった。(2)(3) は応答を `pending: true`（(2) では開いた窓の記述 `window` も）にして、ホストはステップを続ける。呼び出しが後で戻ったら、エージェントは `action` のメッセージ（下）を送る [仮案-64]。1.36A までの「WinForms の Invoke は 2 秒で戻らなければ押せたものとする」はこれに置き換えた
+- **ふさがり**: 操作の呼び出しが戻らない間と、呼び出しの間に開いた窓がまだ開いている間（呼び出しが時間切れで戻った後も）は、その端末を「ふさがり」とし、対象の UIA を呼ばない（止まった読み取りでポーリングの周期全体が遅れるため）。その間の記号は、画面と参照要素の値を最後の値のまま保ち、`ui.blocked: true` を足す（ふさがりが終われば `null`）。ダイアログは Win32（窓の題名・クラス・本文）で決める。Win32 の `button` の要素（上）は読み続ける。`tree`（要素ツリーの証拠）はふさがりの間は誤り `target UI is blocked by a modal dialog` を返す（スクリーンショットは撮る）[仮案-65]
+- エージェントは UIA の呼び出しの時間切れ（`IUIAutomation2.TransactionTimeout`、プロセス全体に効く）を 5 秒にする。ふさがりが始まったとき既に読み取りの途中だった呼び出しも、これで戻る（S-8 の追加の測定: 上限 1.5 秒で 1.6 秒の `UIA_E_TIMEOUT`）。大きな画面の探索を時間切れにしないよう、測った値より長くとる [仮案-65]
+- 判定でのふさがりの扱いは 05 §5.1.1
 
 ## 3.2 ホストとエージェントの通信
 
@@ -79,7 +95,7 @@ WebSocket（`ws://<address>/ws`）で、JSON のテキスト1件が1メッセー
 1. ホストが接続し、`{"type":"hello","token":"…","version":"1.0A"}` を送る。エージェントはトークン（固定時間の比較）と接続元 IP（`--allow`）を確かめ、合わなければ切る。
 2. エージェントが `{"type":"hello","data":{"agent":"…","time":"…"}}` を返す。
 3. 以後、ホストは `{"type":"req","id":N,"op":"…","args":{…}}`、エージェントは `{"type":"res","id":N,"ok":true,"data":…}` か `{"ok":false,"error":"…"}`。
-4. エージェントからは随時 `symbol`、`log`（ログ転送）、`cpu`（自身の CPU 使用率、5 秒ごと）を送る。
+4. エージェントからは随時 `symbol`、`log`（ログ転送）、`cpu`（自身の CPU 使用率、5 秒ごと）を送る。1.37A: `action`（`data`: `term`、`action`、`key`、`ms` = 呼び出しにかかった時間、`timedOut`（UIA の時間切れで戻った）、`error`）は、`pending` で返した操作の呼び出しが後で戻ったとき（§3.1.4）。
 
 | op | args | 内容 |
 |---|---|---|
@@ -87,7 +103,7 @@ WebSocket（`ws://<address>/ws`）で、JSON のテキスト1件が1メッセー
 | `status` | | エージェント名、版、`interactive`、`screensaver`（1.4A）、設定済みの端末 |
 | `configure` | `terminals: TerminalConfig[]` | 論理端末を作り直す（前の端末のアプリは閉じる） |
 | `launch` / `close` | `term`, `args?`, `env?` | 対象アプリの起動・終了（Web は版を返す。U-8）。1.30A（T-3）: `launch` の `args`（文字列）・`env`（名前 → 値）は、ホストが system.yaml とシナリオの `launchWith` を重ねて置き換えまで済ませた**この起動だけの**値。エージェントは端末の設定の `launch` の `args` / `env` の代わりにそれを使う（設定は変えない。次の上書き無しの起動は設定どおり）。`path` / `workDir` / `url` は受け付けない。`uia` / `log` 以外の端末に来たら誤り |
-| `act` | `term, action(click/type/select/goto/reload/probe), key, text?, waitMs?` | 操作。1.36A（X-5）: `waitMs` は要素が見つかり押せる（enabled）ようになるまで待つ上限（ホストがモデルの `settings.actWait` から渡す、既定 3000）。UIA は 100ms ごとに探し直し、上限で `element not found: <要素> (waited 3.0s)` / `element not enabled: <要素> (waited 3.0s)`。Web は Playwright の操作の上限にする（0 でも 100ms）。応答は `{ waitedMs }`（UIA で待った時間。待たなければ 0、Web は常に 0）。1.31A（T-2）: `probe`（`key` は空、`text` = 命令の 1 行）は、アダプタに渡さず `TerminalRuntime` が扱い、その端末に対応付く命令用のパイプの接続すべてに `{"cmd":<text>,"id":<連番>}` を書く。`uia` / `log` の端末だけ（ほかは誤り）。接続が無ければ 3 秒まで待ち（起動の直後のため）、無ければ誤り `no probe accepts commands on terminal '<端末>' (the probe must register a command handler)`。1 つの接続への書き込みが 2 秒で終わらなければ誤り。書けたら成功（対象がどう扱ったかは、続く `reach` で確かめる）[仮案-58]。起動したプロセスの、有効な要素だけ。1.23A: Web の端末の `goto`（`text` = 行き先。今のページの URL から解決し、`launch.url` と同じオリジンでなければ断る [仮案-50]）と `reload`（`key` は空）。1.25A（G-13）: Web の click / type / select が 3 秒で終わらないときの誤りは `element not found or not operable: <要素>` に続けて理由を括弧で付ける（`not found` / `not visible` / `not enabled` / `covered by <タグ#id.クラス> "<文字>"`。文字は空白を詰めて 60 字まで、マスクをかける） |
+| `act` | `term, action(click/type/select/goto/reload/probe), key, text?, waitMs?` | 操作。1.36A（X-5）: `waitMs` は要素が見つかり押せる（enabled）ようになるまで待つ上限（ホストがモデルの `settings.actWait` から渡す、既定 3000）。UIA は 100ms ごとに探し直し、上限で `element not found: <要素> (waited 3.0s)` / `element not enabled: <要素> (waited 3.0s)`。Web は Playwright の操作の上限にする（0 でも 100ms）。応答は `{ waitedMs }`（UIA で待った時間。待たなければ 0、Web は常に 0）。1.41A（N-1）: 応答に操作の時間の内訳を足す（判定には使わない。遅さの切り分け用）: `findMs`（UIA。要素を探し、押せると分かるまで。待った時間を含む）、`callMs`（呼び出しの時間。UIA は Invoke / SetValue などが戻るまで、`pending` のときは pending で返すまで、Win32 のボタンはダイアログが閉じるのを待つまで。Web は Playwright の操作の全体）、`readMs`（その端末の直前の読み取り 1 回にかかった時間。読み取りと操作は同じ対象の UI スレッドに問い合わせるので、読み取りが重いと操作が待たされる）。1.37A: UIA の呼び出しが 1 秒以内に戻らないか、その間に窓が開いたら `{ waitedMs, pending: true, window? }`（`window` は開いた窓の記述 `"<題名>" <クラス> "<本文の先頭 80 字>"`、§3.1.4）。Win32 の `button` の要素への `click` は `WM_COMMAND` の送付で、応答は `{ waitedMs, method: "win32" }`（§3.1.3）。1.31A（T-2）: `probe`（`key` は空、`text` = 命令の 1 行）は、アダプタに渡さず `TerminalRuntime` が扱い、その端末に対応付く命令用のパイプの接続すべてに `{"cmd":<text>,"id":<連番>}` を書く。`uia` / `log` の端末だけ（ほかは誤り）。接続が無ければ 3 秒まで待ち（起動の直後のため）、無ければ誤り `no probe accepts commands on terminal '<端末>' (the probe must register a command handler)`。1 つの接続への書き込みが 2 秒で終わらなければ誤り。書けたら成功（対象がどう扱ったかは、続く `reach` で確かめる）[仮案-58]。起動したプロセスの、有効な要素だけ。1.23A: Web の端末の `goto`（`text` = 行き先。今のページの URL から解決し、`launch.url` と同じオリジンでなければ断る [仮案-50]）と `reload`（`key` は空）。1.25A（G-13）: Web の click / type / select が 3 秒で終わらないときの誤りは `element not found or not operable: <要素>` に続けて理由を括弧で付ける（`not found` / `not visible` / `not enabled` / `covered by <タグ#id.クラス> "<文字>"`。文字は空白を詰めて 60 字まで、マスクをかける） |
 | `full` | `term` | 全体の記号を送らせる |
 | `screenshot` / `tree` | `term` | 証拠（PNG の base64 / 要素ツリー。値にはマスクをかけ、パスワードは送らない） |
 | `attach` | `term` | 1.4A。起動済みの同じ実行ファイル（`launch.path`）のプロセスを借りる。エージェントの `--allow-attach` が要る。閉じるときは手放すだけ（06 §6.1.1） |
@@ -123,7 +139,7 @@ WebSocket（`ws://<address>/ws`）で、JSON のテキスト1件が1メッセー
 
 プローブの申告した画面は、画面判定ルールより優先する。申告した値は、モデルが参照するキー（watch）に入っているものだけを送る。
 
-**エージェントに読ませるキー（watch）**: ホストが端末ごとに定義から集めて configure で渡す（`DefinitionSet.WatchKeys`）。集める先は、モデルの状態と禁止状態の `expect`、制約のきっかけ（`changes` / `adds` / `removes`）、制約の `then.expect`（1.9A）、制約の `data` の参照（`value` / `in` / `notIn` / `equalTo` / `contains`。`contains` は 1.8B まで漏れていて、値が来ないまま違反になった）、一致の規則の `a` / `b`、画面判定ルールの `exists`、探索の操作の `from`、シナリオの `capture` と `reach.expect`。ここに無いキーは読まないので、過去の記録を新しいモデルで判定し直すとき、そのときのモデルが参照していなかったキーは null になる。出来事（1.5A）は、モデルの `events` に `probe:` で書いた名前（configure の `probeEvents`）だけを、WebSocket の `{"type":"event","event":{term,t,name,data}}` で送り、ホストは記録の `probe.event`（`msg` = 名前、`data.data` = 値）に書く。エージェントは送る前の出来事を最大 1000 件持ち、あふれたら古いものから捨てる。
+**エージェントに読ませるキー（watch）**: ホストが端末ごとに定義から集めて configure で渡す（`DefinitionSet.WatchKeys`）。集める先は、モデルの状態と禁止状態の `expect`、制約のきっかけ（`changes` / `adds` / `removes`）、制約の `then.expect`（1.9A）、制約の `data` の参照（`value` / `in` / `notIn` / `equalTo` / `contains`。`contains` は 1.8B まで漏れていて、値が来ないまま違反になった）、一致の規則の `a` / `b`、画面判定ルールの `exists`、探索の操作の `from`、シナリオの `capture` と `reach.expect`。1.42A（N-2）: configure の `targets` は操作する要素のキー（読まない。先に探して操作に使い回すだけ、§3.1.3）。古いエージェントは `targets` を無視する。ここに無いキーは読まないので、過去の記録を新しいモデルで判定し直すとき、そのときのモデルが参照していなかったキーは null になる。出来事（1.5A）は、モデルの `events` に `probe:` で書いた名前（configure の `probeEvents`）だけを、WebSocket の `{"type":"event","event":{term,t,name,data}}` で送り、ホストは記録の `probe.event`（`msg` = 名前、`data.data` = 値）に書く。エージェントは送る前の出来事を最大 1000 件持ち、あふれたら古いものから捨てる。
 
 ## 3.4 未決事項・仮案
 
@@ -131,7 +147,11 @@ WebSocket（`ws://<address>/ws`）で、JSON のテキスト1件が1メッセー
 - [仮案-03] 要素が消えたら null の差分。
 - [仮案-07] S-2（イベントとポーリングの併用）は独立のスパイクにせず、実装とサンプルのバグ `flash-dialog`（0.3 秒のダイアログ）で確かめた（07 §7.3）。
 - [仮案-08] 既定のマスク。
-- [仮案-25] ダイアログの中の要素は、主ウィンドウの下にあるもの（持ち主のあるダイアログ）だけ読める。持ち主の無いダイアログの中は読まない（1.36A で実際に合わせて書き直した。以前の「ダイアログの中の要素は読まない」は、持ち主のあるダイアログでは実際と違った）。代案: 要素の定義に `in: <ダイアログ>` を足してその窓の下を探す（検討 X-4、1.37A の候補）。
+- [仮案-64] 操作の UIA の呼び出しは、戻るか、新しい窓が出るか、1 秒で応答を返し、戻らないものは `pending`（1.37A、X-8）。代案: 窓が出るまで待つ（窓を出さずに長く処理する操作で止まる）/ 上限を設定にする（`settings.actPending`）。確かめ方: 1 秒を超えて戻る普通の操作（重い保存のボタンなど）を `pending` と記録してよいか、運用試行の対象で見る。
+- [仮案-65] ふさがり（操作の呼び出しが戻らない間と、その間に開いた窓が開いている間）は対象の UIA を呼ばず、値を最後の値で保つ。UIA の時間切れは 5 秒（1.37A、X-9）。代案: ふさがりの間も上限を短くして読み続ける（止まった読み取りのたびに周期が上限だけ遅れる）/ 時間切れを設定にする。確かめ方: 数千の要素の画面で 5 秒の時間切れにかかる探索が無いか。
+- [仮案-66] 標準のダイアログのボタンは、要素の定義の `button: <ID>` と `in: <ダイアログ>` で書き、Win32 の `WM_COMMAND` で押す（1.37A、X-10、利用者が案 B に決めた）。代案: ボタンの文字（`OK` / `はい`）で指定する（言語で変わる）/ `click` の操作の側に書く（`do: { click: { dialog: …, button: 2 } }`。要素の定義と状態の条件で同じ名前を使えない）。
+- [仮案-68] ポップアップの窓は、`WS_POPUP` + `WS_EX_TOOLWINDOW` + `WS_EX_NOACTIVATE` の窓とし、ダイアログ・主ウィンドウ・操作の間に開いた窓のどれにもしない（1.38A、W-8）。代案: クラス名（`HwndWrapper`）と題名なしで見分ける（題名の無いダイアログと区別できない）/ ポップアップを `popup` という別の項目で記号に出す（開いているかを判定に使える。今は `expanded` の属性で代わりにする予定、W-5）。確かめる条件: WinForms・Win32 のドロップダウンとメニュー、サードパーティのコントロールの窓で当たるか
+- [仮案-69] `checked` の三状態の中間は文字列 `"indeterminate"`（1.38A、W-1）。代案: `null`（要素が無いのと区別できない）/ `false`（1.37A までの読み方。中間と未選択を区別できない）。確かめる条件: 実際の対象で三状態のチェックボックスを確かめる書き方として困らないか
 - [仮案-63] 主ウィンドウは題名のある窓を優先し、無ければ題名の無い窓（1.36A、X-2）。代案: 起動の直後に少し待って題名のある窓を待つ（題名の無い窓の対象の起動が遅くなる）/ 常に EnumWindows の最初の窓（手前の窓に乗り換えてしまう）。確かめ方: 起動の途中に題名の無い窓（スプラッシュなど）を出す対象で、乗り換えが参照要素の読み取りを乱さないか。
 - [仮案-51] `covered` は要素の中心の1点だけで決める（1.25A、G-13）。代案: 四隅と中心のどれか / すべて、Playwright の試しの押し（`Trial`）で押せるかを調べる（速さ: 読み取りのたびには重い）。Uptime Kuma の知らせ（toast）では中心の点で足りた。ほかの題材の、端だけ覆うかぶせ物で確かめる。
 - [仮案-58] プローブへの命令は、書けたら成功とし、対象の返事（ack）を待たない。接続が無ければ 3 秒まで待つ（1.31A、T-2）。代案: 返事を待って、知らない命令をすぐ失敗にする（`id` を入れてあるので後から足せる）/ 待たずにすぐ失敗にする（起動の直後に命令を送るシナリオが揺れる）。確かめ方: 運用試行の対象（Pygame）で、届いたかを続く `reach` で確かめる書き方で足りるか。

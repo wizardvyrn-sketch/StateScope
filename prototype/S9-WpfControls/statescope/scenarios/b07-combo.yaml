@@ -1,0 +1,11 @@
+schema: 1
+scenario: b07-combo
+stopOnFailure: false
+setup: { launch: [app] }
+steps:
+  - { on: app, reach: { state: Ready, within: 10s } }
+  - {"on": "app", "do": {"select": {"cmb": "Banana"}}, "reach": {"state": "ReadAll", "within": "2s", "expect": {"log.text": "cmb=Banana"}}, "continueOnFailure": true}
+  - {"on": "app", "reach": {"state": "ReadAll", "within": "2s", "expect": {"cmb.selected": "Banana"}}, "continueOnFailure": true, "note": "selected of a collapsed combo"}
+  - {"on": "app", "reach": {"state": "ReadAll", "within": "2s", "expect": {"cmb.value": "Banana"}}, "continueOnFailure": true}
+  - {"on": "app", "do": {"type": {"cmbEdit": "Kyoto"}}, "reach": {"state": "ReadAll", "within": "2s", "expect": {"log.text": "cmbEdit=Kyoto", "cmbEdit.value": "Kyoto"}}, "continueOnFailure": true}
+  - {"on": "app", "do": {"select": {"cmbEdit": "Osaka"}}, "reach": {"state": "ReadAll", "within": "2s", "expect": {"log.text": "cmbEdit=Osaka"}}, "continueOnFailure": true}

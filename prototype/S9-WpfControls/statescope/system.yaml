@@ -1,0 +1,11 @@
+# S-9 spike: what StateScope can read and operate on the standard WPF controls (throwaway; see prototype/review/spike-S-9-*.md)
+schema: 1
+name: s9-wpf-controls
+tokenFile: secrets/agent.token
+agents:
+  local: { address: "127.0.0.1:7739" }
+terminals:
+  app:
+    agent: local
+    adapter: uia
+    launch: { path: ../Target/bin/Debug/net10.0-windows/S9Target.exe, ready: 10s }

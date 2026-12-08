@@ -1,0 +1,17 @@
+schema: 1
+scenario: crop-save
+title: 画像を送り、範囲を決めて切り出し、サーバーに保存される(2026-12-08)
+setup:
+  reset: [reset-db]
+  launch: [server, jobs, admin, cropper]
+steps:
+  - { on: cropper, reach: { state: Waiting, within: 10s } }
+  - { on: admin, reach: { state: Ready, within: 10s } }
+  - { on: jobs, reach: { state: NoJob, within: 5s } }
+  - { note: 管理画面から画像 A を送る, on: admin, do: { click: btnSendImage }, reach: { state: ImageSent, within: 3s } }
+  - { note: 切り出し端末に画像が届いて開く, on: cropper, reach: { state: Editing, within: 3s, expect: { lblJob.text: J0001, lblImageSize.text: "640 x 480" } } }
+  - { note: 画像の外に出る範囲では切り出せない, on: cropper, do: { type: { txtX: "500", txtW: "200" } }, reach: { state: Invalid, within: 2s } }
+  - { on: cropper, do: { type: { txtX: "40", txtY: "100", txtH: "150" } }, reach: { state: Editing, within: 2s } }
+  - { on: cropper, do: { click: btnCrop }, reach: { state: Saved, within: 5s, expect: { lblLast.text: "J0001 を保存しました (200 x 150)" } } }
+  - { note: サーバーに 200x150 の画像が保存されている, on: jobs, reach: { state: Saved, within: 3s, expect: { last.job: J0001, last.size: 200x150 } } }
+  - { wait: 2s, note: 端末間の制約の期限まで待つ }

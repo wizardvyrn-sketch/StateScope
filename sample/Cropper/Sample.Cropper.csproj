@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 切り出し端末(WPF)。サーバーから届いた画像の範囲を決めて切り出し、PNG をサーバーに返す。キャンセルしたら何も保存しない -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>Sample.Cropper</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\Bugs.cs" Link="Bugs.cs" />
+    <ProjectReference Include="..\..\src\StateScope.Probe\StateScope.Probe.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="11.0.0" />
+  </ItemGroup>
+
+</Project>

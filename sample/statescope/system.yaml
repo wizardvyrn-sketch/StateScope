@@ -35,6 +35,21 @@ terminals:
         waiting.items: { where: { status: waiting }, select: number }   # 待ちの番号(登録順)
         calling.text:  { where: { status: called }, select: number, first: true }
 
+  jobs:
+    agent: local
+    adapter: http
+    role: サーバーの切り出しの依頼(依頼の一覧の API を読むだけ。2026-12-08)
+    http:
+      url: http://localhost:5080/api/jobs
+      every: 300ms
+      values:
+        last.job:    { last: true, select: job }
+        last.status: { last: true, select: status }    # sent → delivered → saved / canceled
+        last.size:   { last: true, select: size }      # 保存した切り出しの幅x高さ
+        last.file:   { last: true, select: file }      # 保存した PNG が今あるか
+        canceledFiles.count: { where: { status: canceled, file: "true" }, count: true }   # キャンセルしたのに画像がある依頼
+        mismatches.count:    { where: { match: "false" }, count: true }                   # 範囲と画素が合わない切り出し
+
   reception:
     agent: local
     adapter: uia
@@ -60,6 +75,14 @@ terminals:
       path: ../Display/bin/Debug/net10.0-windows/Sample.Display.exe
       env: { SAMPLE_BUGS: "${env:SAMPLE_BUGS}" }
     faults: [kill]          # 強制終了して起動し直す(落ちたときの復旧。1.8A)
+
+  cropper:
+    agent: local
+    adapter: uia
+    role: 切り出し端末(WPF。サーバーから届いた画像の範囲を決めて切り出す。2 台構成では VM で動く。2026-12-08)
+    launch:
+      path: ../Cropper/bin/Debug/net10.0-windows/Sample.Cropper.exe
+      env: { SAMPLE_BUGS: "${env:SAMPLE_BUGS}" }
 
   admin:
     agent: local

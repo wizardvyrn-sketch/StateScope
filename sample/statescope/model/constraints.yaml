@@ -48,6 +48,26 @@ constraints:
     then: { terminal: server, event: registered, within: 2s }
     data: { value: event.number, equalTo: event.num }
 
+  # 画像の切り出し(2026-12-08)。切り出し端末は 2 台構成では VM にあり、画像(photo-b は約 2 MB)も切り出しも LAN を通る
+  - name: 送った画像が3秒以内に切り出し端末で開く
+    when: { terminal: server, event: imageSent }
+    then: { terminal: cropper, reaches: Editing, within: 3s }
+    data: { value: event.job, equalTo: cropper.lblJob.text }
+
+  - name: 切り出すと決めた範囲は2秒以内にサーバーに保存される(依頼と大きさが同じ)
+    when: { terminal: cropper, event: requested }
+    then: { terminal: server, event: cropSaved, within: 2s }
+    data: { value: event.req, equalTo: event.saved }
+
+  - name: キャンセルした依頼は2秒以内にサーバーで取り消される
+    when: { terminal: cropper, event: canceled }
+    then: { terminal: server, event: cropCanceled, within: 2s }
+    data: { value: event.id, equalTo: event.job }
+
+  - name: サーバーが切り出しを保存したら、切り出し端末は2秒以内に「保存しました」になる(キャンセルの画面のまま保存しない)
+    when: { terminal: server, event: cropSaved }
+    then: { terminal: cropper, reaches: Saved, within: 2s }
+
 # 一致の規則(1.6A、全体の整合): 操作の順序を問わず、画面の一覧がサーバーのデータ(db 端末が API から読む)と食い違わない
 agreements:
   - name: 表示端末の待ちの番号は、サーバーの待ちの番号と一致する

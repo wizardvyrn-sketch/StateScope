@@ -3,6 +3,8 @@ terminals:
   wpft:
     states:
       Asking:   { screen: Main, dialog: Untitled }
+      AmountAsked:  { screen: Main, dialog: AmountWarning }   # 1.37A
+      ConfirmAsked: { screen: Main, dialog: Confirm }
       Starting: { screen: Main, expect: { ready.text: "no" } }
       Ready:    { screen: Main, expect: { ready.text: "yes", status.text: idle } }
       DialogOk: { screen: Main, expect: { status.text: { pattern: "^dialog ok" } } }
@@ -18,6 +20,8 @@ terminals:
   wf:
     states:
       Asking:   { screen: Main, dialog: Untitled }
+      AmountAsked:  { screen: Main, dialog: AmountWarning }   # 1.37A
+      ConfirmAsked: { screen: Main, dialog: Confirm }
       Ready:    { screen: Main, expect: { wfStatus.text: idle } }
       Yes:      { screen: Main, expect: { wfStatus.text: "yes" } }
       Warned:   { screen: Main, expect: { wfStatus.text: warned } }

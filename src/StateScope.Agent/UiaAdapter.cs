@@ -19,9 +19,13 @@ sealed class UiaAdapter : IAdapter
 {
     private const int PidProp = 30002, NameProp = 30005, AutomationIdProp = 30011, ControlTypeProp = 30003, ClassNameProp = 30012,
         EnabledProp = 30010, OffscreenProp = 30022, PasswordProp = 30019, ValueProp = 30045, ValueAvailableProp = 30043,
-        ToggleStateProp = 30086, SelectedProp = 30079, NativeWindowHandleProp = 30020;
-    private const int InvokePattern = 10000, SelectionItemPattern = 10010, ValuePattern = 10002, TogglePattern = 10015,
-        ExpandCollapsePattern = 10005, LegacyPattern = 10018;
+        ToggleStateProp = 30086, SelectedProp = 30079, NativeWindowHandleProp = 30020,
+        SelectionItemAvailableProp = 30036, SelectionAvailableProp = 30037, TextAvailableProp = 30040, ToggleAvailableProp = 30041,
+        ExpandCollapseAvailableProp = 30028, RangeValueAvailableProp = 30033, RangeValueProp = 30047, ExpandCollapseStateProp = 30070,
+        GridItemAvailableProp = 30029, GridItemColumnProp = 30065;
+    private const int InvokePattern = 10000, SelectionPattern = 10001, SelectionItemPattern = 10010, ValuePattern = 10002, TogglePattern = 10015,
+        ExpandCollapsePattern = 10005, LegacyPattern = 10018, TextPattern = 10014, RangeValuePattern = 10003, ItemContainerPattern = 10019,
+        VirtualizedItemPattern = 10020, GridPatternId = 10006, TablePatternId = 10012;
     private const int WindowOpenedEvent = 20016;
 
     private readonly TerminalConfig _config;
@@ -29,7 +33,8 @@ sealed class UiaAdapter : IAdapter
     private readonly ProcessHost _host = new();
     private readonly IReadOnlyList<string> _masks;
     private readonly Dictionary<string, List<string>> _attrsByElement;
-    private readonly Dictionary<string, IUIAutomationElement?> _elements = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, IUIAutomationElement?> _elements = new(StringComparer.Ordinal); // 参照要素と、操作する要素(1.42A、N-2)
+    private readonly List<string> _targets; // 1.42A(N-2): 操作する要素のうち使い回せるもの(参照要素でないもの)。参照要素と一緒に先に探す [仮案-74]
     private readonly ConcurrentQueue<string> _transient = new();
     private readonly object _lock = new();
     private IntPtr _main;
@@ -37,12 +42,26 @@ sealed class UiaAdapter : IAdapter
     private string? _resolvedScreen;
     private DateTime _lastResolve;
     private TimeSpan _resolveBackoff = TimeSpan.FromMilliseconds(300);
+    private int _targetRetries; // 1.42A(N-2): 画面が変わってから、操作する要素だけのために探し直した回数(3 回まで)
     private readonly HashSet<string> _probeElements = new(StringComparer.Ordinal);
     private WindowOpenedHandler? _handler;
     private readonly HashSet<IntPtr> _announced = new(); // 一瞬だけのダイアログとして知らせたウィンドウ(開いている間)
+    private readonly HashSet<IntPtr> _popups = new();    // 開いているポップアップの窓(1.38A、W-8。ダイアログにはしない)
     private volatile bool _disposed;
 
+    // 1.37A(X-8 / X-9、03 §3.1.4): ふさがり。操作の UIA の呼び出しが戻らない間(_inFlight)と、その間に開いた窓が開いている間(_blockingWindow)は
+    // 対象の UIA を呼ばず、最後の観測(_held)の画面と値を保つ([仮案-65])
+    private int _inFlight;      // 戻っていない操作の呼び出し(この間は UIA を呼ばない。短い普通の操作でも)
+    private int _pendingCalls;  // そのうち pending で返したもの(記号に ui.blocked を付けるのはこれか _blockingWindow があるときだけ)
+    private IntPtr _blockingWindow;
+    private Observation? _held;
+    /// <summary>操作の呼び出しを pending で返すまでの上限(1.37A、[仮案-64])。</summary>
+    private static readonly TimeSpan PendingAfter = TimeSpan.FromSeconds(1);
+    /// <summary>UIA の呼び出しの時間切れ(プロセス全体、[仮案-65])。止まった読み取りもこれで戻る(S-8 の追加の測定)。</summary>
+    private const uint UiaTransactionTimeoutMs = 5000;
+
     public event Action? Changed;
+    public event Action<JsonObject>? ActionDone;
 
     public int? ProcessId => _host.Id;
 
@@ -50,6 +69,10 @@ sealed class UiaAdapter : IAdapter
     {
         _config = config;
         _masks = config.Screens.Masks ?? Masks.Default;
+        _targets = config.Targets.Distinct(StringComparer.Ordinal)
+            .Where(k => !config.Watch.Any(w => w.StartsWith(k + ".", StringComparison.Ordinal)) && Reusable(config.Screens.Elements.GetValueOrDefault(k))).ToList();
+        try { ((IUIAutomation2)_uia).TransactionTimeout = UiaTransactionTimeoutMs; }
+        catch (Exception e) { AgentLog.Warn($"{config.Name}: cannot set the UIA transaction timeout: {e.Message}"); }
         _attrsByElement = config.Watch
             .Where(k => k.Contains('.'))
             .GroupBy(k => k[..k.LastIndexOf('.')], StringComparer.Ordinal)
@@ -86,14 +109,22 @@ sealed class UiaAdapter : IAdapter
             try
             {
                 int? pid = _host.Id;
-                if (pid is null) { lock (_lock) _announced.Clear(); continue; }
-                var wins = ProcessHost.Windows(pid.Value);
+                if (pid is null) { lock (_lock) { _announced.Clear(); _popups.Clear(); } continue; }
+                var withPopups = ProcessHost.Windows(pid.Value, includePopups: true);
+                var wins = withPopups.Where(w => !w.Popup).ToList();
                 IntPtr main;
+                bool popupOpened = false;
                 lock (_lock)
                 {
                     main = _main;
                     _announced.RemoveWhere(h => !wins.Any(w => w.Handle == h));
+                    // 1.38A(W-8): ポップアップ(コンボの一覧・子メニューなど)が開いたら、見つかっていない要素の探し直しの間隔を戻す
+                    // (中の要素は持ち主の木に出る。戻さないと最大 2 秒見つからない、S-9)。ダイアログとしては知らせない
+                    _popups.RemoveWhere(h => !withPopups.Any(w => w.Handle == h));
+                    foreach (var w in withPopups.Where(w => w.Popup))
+                        if (_popups.Add(w.Handle)) { popupOpened = true; _resolveBackoff = TimeSpan.FromMilliseconds(300); _lastResolve = DateTime.MinValue; }
                 }
+                if (popupOpened) Changed?.Invoke();
                 if (main == IntPtr.Zero || !wins.Any(w => w.Handle == main)) continue; // 主ウィンドウが決まっていない・入れ替わり中
                 foreach (var w in wins)
                     if (w.Handle != main) AnnounceDialog(w.Handle, w.Title);
@@ -113,7 +144,7 @@ sealed class UiaAdapter : IAdapter
             if (!_announced.Add(hwnd)) return;
             _resolveBackoff = TimeSpan.FromMilliseconds(300);
         }
-        var id = ScreenResolver.DialogId(_config.Screens.Dialogs, title);
+        var id = DialogIdOf(hwnd, title);
         if (!string.IsNullOrEmpty(id))
         {
             _transient.Enqueue(id);
@@ -137,6 +168,84 @@ sealed class UiaAdapter : IAdapter
     /// <summary>窓の一覧の短い説明(起動の時間切れの文に使う)。題名は先頭 40 文字。</summary>
     private static string Describe(List<ProcessHost.Win> wins) =>
         wins.Count == 0 ? "no window" : string.Join(", ", wins.Select(w => $"'{(w.Title.Length > 40 ? w.Title[..40] + "…" : w.Title)}' {w.ClassName}{(w.Owner != IntPtr.Zero ? " (owned)" : "")}"));
+
+    /// <summary>ダイアログの ID(1.37A、X-3): 題名・クラス・本文(Win32 の Static、規則に text があるときだけ読む)で名前づけ。</summary>
+    private string DialogIdOf(IntPtr hwnd, string title) =>
+        ScreenResolver.DialogFor(_config.Screens.Dialogs, new DialogWindow(title, Win32Dialogs.ClassOf(hwnd), () => Win32Dialogs.BodyText(hwnd)));
+
+    private string? DialogIdOf(ProcessHost.Win? w) => w is null ? null : DialogIdOf(w.Handle, w.Title);
+
+    /// <summary>要素の in(1.37A、X-4 / X-10)に当たるダイアログの窓。主ウィンドウ以外で、その ID に名前づけされる最初の窓。</summary>
+    private IntPtr DialogWindowFor(List<ProcessHost.Win> wins, IntPtr main, string dialogId) =>
+        wins.FirstOrDefault(w => w.Handle != main && DialogIdOf(w) == dialogId)?.Handle ?? IntPtr.Zero;
+
+    /// <summary>
+    /// ふさがりか(1.37A、X-9)。操作の呼び出しが戻らない間と、その間に開いた窓が開いている間。窓が閉じ、呼び出しも戻っていれば解く。
+    /// </summary>
+    private bool Blocked(List<ProcessHost.Win> wins) => BlockState(wins).Skip;
+
+    /// <summary>
+    /// Skip = 対象の UIA を呼ばない(呼び出しが戻っていない、またはふさがりの窓が開いている)。
+    /// Flag = 記号に ui.blocked を付ける(pending で返した呼び出しがある、またはふさがりの窓が開いている)。普通の操作の数 ms の間は付けない
+    /// (付けると操作のたびに記号が増え、giveUpAfter の「変化が無い」も乱す)。
+    /// </summary>
+    private (bool Skip, bool Flag) BlockState(List<ProcessHost.Win> wins)
+    {
+        lock (_lock)
+        {
+            if (_blockingWindow != IntPtr.Zero && _inFlight == 0 && !wins.Any(w => w.Handle == _blockingWindow)) _blockingWindow = IntPtr.Zero;
+            return (_inFlight > 0 || _blockingWindow != IntPtr.Zero, _pendingCalls > 0 || _blockingWindow != IntPtr.Zero);
+        }
+    }
+
+    /// <summary>Win32 の button の要素(1.37A、X-10)の属性: exists(見えている)/ enabled / text。UIA を使わないのでふさがりの間も読める。</summary>
+    private void ReadButtons(List<ProcessHost.Win> wins, IntPtr main, Dictionary<string, JsonNode?> values, IEnumerable<string> keys, Func<string, ElementDef?> defOf)
+    {
+        foreach (var g in keys.Where(k => k.Contains('.')).GroupBy(k => k[..k.LastIndexOf('.')], StringComparer.Ordinal))
+        {
+            var name = g.Key;
+            if (defOf(name) is not { Button: int id, In: string dlgId }) continue;
+            var dlg = DialogWindowFor(wins, main, dlgId);
+            var b = dlg == IntPtr.Zero ? null : Win32Dialogs.Button(dlg, id);
+            foreach (var attr in g.Select(k => k[(k.LastIndexOf('.') + 1)..]))
+                values[$"{name}.{attr}"] = attr switch
+                {
+                    "exists" => b is { Visible: true },
+                    "enabled" => b is null ? null : b.Enabled,
+                    "text" => b is null ? null : Mask(b.Text, name),
+                    _ => null,
+                };
+        }
+    }
+
+    private static bool IsButton(ElementDef? d) => d?.Button is not null;
+
+    /// <summary>1.42A(N-2): 操作で保持した要素を使い回せる要素(in / all / cell / button はいつも探す)。</summary>
+    private static bool Reusable(ElementDef? d) => d is null || (d.In is null && !d.All && d.Cell is null && d.Button is null);
+
+    /// <summary>
+    /// 1.42A(N-2、[仮案-74]): 保持している要素を操作に使えるか、1回の呼び出し(BuildUpdatedCache)で確かめる。
+    /// 対象のプロセスの要素で画面外でなければ (要素, 押せるか) を返す。プロセスが違う・COM の誤り(消えた)なら捨てて null、画面外なら null(探し直す)。
+    /// </summary>
+    private (IUIAutomationElement Element, bool Enabled)? Held(string key, int pid)
+    {
+        IUIAutomationElement? e;
+        lock (_lock) e = _elements.GetValueOrDefault(key);
+        if (e is null) return null;
+        try
+        {
+            var req = _uia.CreateCacheRequest();
+            req.AddProperty(PidProp);
+            req.AddProperty(EnabledProp);
+            req.AddProperty(OffscreenProp);
+            var u = e.BuildUpdatedCache(req);
+            if ((int)u.GetCachedPropertyValue(PidProp) == pid)
+                return (bool)u.GetCachedPropertyValue(OffscreenProp) ? null : (e, (bool)u.GetCachedPropertyValue(EnabledProp));
+        }
+        catch (Exception ex) when (ex is COMException or InvalidCastException or NullReferenceException) { }
+        lock (_lock) if (ReferenceEquals(_elements.GetValueOrDefault(key), e)) _elements[key] = null;
+        return null;
+    }
 
     public async Task<JsonNode?> LaunchAsync(LaunchDef? overrideLaunch = null)
     {
@@ -191,10 +300,16 @@ sealed class UiaAdapter : IAdapter
         lock (_lock) main = MainOf(wins, _main);
         if (main == IntPtr.Zero)
             return wins.Count > 0
-                ? new InspectResult { Process = _host.State, Dialog = ScreenResolver.DialogId(_config.Screens.Dialogs, wins[0].Title), ProbeScreen = probeScreen } // 主ウィンドウの規則に当たらない窓だけ
+                ? new InspectResult { Process = _host.State, Dialog = DialogIdOf(wins[0]), ProbeScreen = probeScreen } // 主ウィンドウの規則に当たらない窓だけ
                 : new InspectResult { Process = "starting", ProbeScreen = probeScreen };
         var title = ProcessHost.Title(main);
-        var dialog = ScreenResolver.DialogId(_config.Screens.Dialogs, wins.FirstOrDefault(w => w.Handle != main)?.Title);
+        var dialog = DialogIdOf(wins.FirstOrDefault(w => w.Handle != main));
+        // 1.37A: ふさがりの間は UIA を呼ばない(止まる)。分かるのは窓と Win32 のボタンだけ
+        if (Blocked(wins))
+        {
+            AgentLog.Info($"{_config.Name}: inspect while the target UI is blocked by a modal dialog: elements not searched");
+            return new InspectResult { Process = _host.State, Title = title, Dialog = dialog, ProbeScreen = probeScreen };
+        }
         var root = _uia.ElementFromHandle(main);
         var matches = new Dictionary<string, ElementMatch>(StringComparer.Ordinal);
         var found = new Dictionary<string, IUIAutomationElement?>(StringComparer.Ordinal);
@@ -203,11 +318,26 @@ sealed class UiaAdapter : IAdapter
         foreach (var (name, def) in request.Elements)
         {
             if (probeElements.Contains(name)) continue; // プローブが申告する要素は探さない(実行と同じ、1.32A)
+            // 1.37A: Win32 のボタン(X-10)と、ダイアログの窓の下の要素(in、X-4)
+            if (def.Button is int bid)
+            {
+                var bdlg = def.In is null ? IntPtr.Zero : DialogWindowFor(wins, main, def.In);
+                matches[name] = new ElementMatch { Count = bdlg != IntPtr.Zero && Win32Dialogs.Button(bdlg, bid) is not null ? 1 : 0 };
+                continue;
+            }
+            var eroot = root;
+            if (def.In is { } inId)
+            {
+                var idlg = DialogWindowFor(wins, main, inId);
+                if (idlg == IntPtr.Zero) { found[name] = null; matches[name] = new ElementMatch { Count = 0 }; continue; }
+                try { eroot = _uia.ElementFromHandle(idlg); }
+                catch (COMException e) { found[name] = null; matches[name] = new ElementMatch { Error = e.Message }; continue; }
+            }
             try
             {
                 if (def.All)
                 {
-                    var container = Container(root, def);
+                    var container = Container(eroot, def);
                     var hits = container is null ? [] : FindAllUnder(container, def, name);
                     allFound[name] = hits;
                     matches[name] = new ElementMatch { Count = hits.Count };
@@ -215,7 +345,7 @@ sealed class UiaAdapter : IAdapter
                 }
                 if (def.Path is { Count: > 0 } path)
                 {
-                    var e = ByPath(root, path, def.Id ?? name);
+                    var e = ByPath(eroot, path, def.Id ?? name);
                     found[name] = e;
                     matches[name] = new ElementMatch { Count = e is null ? 0 : 1 };
                     continue;
@@ -223,9 +353,9 @@ sealed class UiaAdapter : IAdapter
                 var cond = def.Name is not null && def.Id is null
                     ? _uia.CreatePropertyCondition(NameProp, def.Name)
                     : _uia.CreatePropertyCondition(AutomationIdProp, def.Id ?? name);
-                var arr = root.FindAll(TreeScope.TreeScope_Descendants, cond);
-                found[name] = arr.Length > 0 ? arr.GetElement(0) : null;
-                matches[name] = new ElementMatch { Count = arr.Length };
+                var arr = eroot.FindAll(TreeScope.TreeScope_Descendants, cond);
+                found[name] = arr?.Length > 0 ? arr.GetElement(0) : null;
+                matches[name] = new ElementMatch { Count = arr?.Length ?? 0 };
             }
             catch (COMException e)
             {
@@ -239,9 +369,11 @@ sealed class UiaAdapter : IAdapter
             var name = key[..key.LastIndexOf('.')];
             var attr = key[(key.LastIndexOf('.') + 1)..];
             if (probeValues.TryGetValue(key, out var pv)) { values[key] = Mask(pv); continue; }
-            try { values[key] = allFound.TryGetValue(name, out var hits) ? ReadAll(hits, attr, name) : Read(found.GetValueOrDefault(name), attr, name); }
+            if (IsButton(request.Elements.GetValueOrDefault(name))) continue; // 下の ReadButtons で読む
+            try { values[key] = allFound.TryGetValue(name, out var hits) ? ReadAll(hits, attr, name) : Read(found.GetValueOrDefault(name), attr, name, request.Elements.GetValueOrDefault(name)); }
             catch (COMException) { values[key] = null; }
         }
+        ReadButtons(wins, main, values, request.Keys, n => request.Elements.GetValueOrDefault(n));
         return new InspectResult { Process = _host.State, Title = title, Dialog = dialog, ProbeScreen = probeScreen, Values = values, Matches = matches, ProbeElements = [.. probeElements.Order(StringComparer.Ordinal)] };
     });
 
@@ -270,24 +402,39 @@ sealed class UiaAdapter : IAdapter
             if (wins.Count > 0)
             {
                 // 1.36A(X-2): 主ウィンドウの規則(main)に当たらない窓だけがある(起動し直した後の確認窓など)。ダイアログとして記録し、何の窓か分かるようにする
-                return new Observation(probeScreen, ScreenResolver.DialogId(_config.Screens.Dialogs, wins[0].Title), WithProbe(values, probeValues));
+                return new Observation(probeScreen, DialogIdOf(wins[0]), WithProbe(values, probeValues));
             }
             values["process.state"] = "starting"; // プロセスはあるがウィンドウがまだ無い
             return new Observation(probeScreen, null, WithProbe(values, probeValues));
         }
 
         var mainTitle = ProcessHost.Title(main);
-        var dialogWin = wins.FirstOrDefault(w => w.Handle != main);
-        string? dialog = ScreenResolver.DialogId(_config.Screens.Dialogs, dialogWin?.Title);
+        string? dialog = DialogIdOf(wins.FirstOrDefault(w => w.Handle != main));
+        Func<string, ElementDef?> defOf = n => _config.Screens.Elements.GetValueOrDefault(n);
+
+        // 1.37A(X-9、03 §3.1.4): ふさがりの間は対象の UIA を呼ばない。画面と参照要素の値は最後の観測のまま、ui.blocked を付ける。
+        // ダイアログ(Win32 の窓)、Win32 のボタン、プローブの値は読み続ける
+        var (skip, flag) = BlockState(wins);
+        if (skip)
+        {
+            Observation? held;
+            lock (_lock) held = _held;
+            var hv = new Dictionary<string, JsonNode?>(held?.Values ?? values, StringComparer.Ordinal) { ["process.state"] = _host.State };
+            WithProbe(hv, probeValues);
+            ReadButtons(wins, main, hv, _config.Watch, defOf);
+            if (flag) hv["ui.blocked"] = true;
+            return new Observation(probeScreen ?? held?.Screen, flag ? dialog : held?.Dialog ?? dialog, hv);
+        }
 
         IUIAutomationElement root;
         try { root = _uia.ElementFromHandle(main); }
         catch (COMException) { return new Observation(probeScreen, dialog, WithProbe(values, probeValues)); }
 
-        EnsureResolved(root, mainTitle);
+        EnsureResolved(root, mainTitle, wins, main);
         foreach (var (name, attrs) in _attrsByElement)
         {
             lock (_lock) if (_probeElements.Contains(name)) continue;
+            if (IsButton(defOf(name))) continue; // Win32 で読む(下の ReadButtons)
             IUIAutomationElement? e;
             lock (_lock) e = _elements.GetValueOrDefault(name);
             if (_config.Screens.Elements.GetValueOrDefault(name) is { All: true } allDef)
@@ -318,10 +465,16 @@ sealed class UiaAdapter : IAdapter
                     lock (_lock) _elements[name] = null; // 要素が消えた。次の周期で探し直す
                     values[$"{name}.{attr}"] = attr == "exists" ? false : null;
                 }
+                catch (Exception ex) when (ex is NullReferenceException or InvalidCastException)
+                {
+                    // 1.40A: 消えかけの要素で UIA が null や別の型を返した。この値だけ null にして、ほかの値は読み続ける
+                    values[$"{name}.{attr}"] = attr == "exists" ? false : null;
+                }
             }
         }
 
         WithProbe(values, probeValues);
+        ReadButtons(wins, main, values, _config.Watch, defOf);
         string? screen = probeScreen ?? ScreenResolver.Resolve(_config.Screens.Screens, mainTitle, null,
             k => values.TryGetValue(k + ".exists", out var v) && v?.GetValue<bool>() == true);
         lock (_lock)
@@ -330,7 +483,9 @@ sealed class UiaAdapter : IAdapter
             // 前のページの要素(同じ ID のもの)を読み続けたり、新しいページの要素が 2 秒まで見つからなかったりした(自己試験で発見)
             if (screen != _resolvedScreen) { _resolvedScreen = screen; _resolvedTitle = null; }
         }
-        return new Observation(screen, dialog, values);
+        var obs = new Observation(screen, dialog, values);
+        lock (_lock) _held = obs; // ふさがりの間に保つ値(1.37A)
+        return obs;
     }
 
     private Dictionary<string, JsonNode?> WithProbe(Dictionary<string, JsonNode?> values, Dictionary<string, JsonNode?> probeValues)
@@ -343,20 +498,34 @@ sealed class UiaAdapter : IAdapter
     /// 参照要素を探す。画面(タイトル)が変わったら全部探し直す。見つからない要素は、0.3 秒から倍々で最大 2 秒の間隔で探し直す
     /// (探索は対象アプリに負荷をかけるため、S-1)。ウィンドウが開いたイベントで間隔を戻す。
     /// </summary>
-    private void EnsureResolved(IUIAutomationElement root, string title)
+    private void EnsureResolved(IUIAutomationElement root, string title, List<ProcessHost.Win> wins, IntPtr main)
     {
         List<string> todo;
         lock (_lock)
         {
             bool screenChanged = title != _resolvedTitle;
-            if (screenChanged) { _elements.Clear(); _resolvedTitle = title; _resolveBackoff = TimeSpan.FromMilliseconds(300); }
-            todo = _attrsByElement.Keys.Where(k => !_probeElements.Contains(k) && _elements.GetValueOrDefault(k) is null).ToList();
-            if (todo.Count == 0) return;
+            if (screenChanged) { _elements.Clear(); _resolvedTitle = title; _resolveBackoff = TimeSpan.FromMilliseconds(300); _targetRetries = 0; }
+            todo = _attrsByElement.Keys.Where(k => !_probeElements.Contains(k) && !IsButton(_config.Screens.Elements.GetValueOrDefault(k))
+                && _elements.GetValueOrDefault(k) is null).ToList();
+            // 1.42A(N-2): 見つかっていない操作する要素は、探すときの条件に足す。これだけのためには、画面が変わったときと、その後 3 回
+            // (0.3・0.6・1.2 秒の間隔。タイトルが先に変わり中の要素が後からできる画面のため)だけ探す。ほかの画面の要素で探し続けないように
+            var targets = _targets.Where(k => !_probeElements.Contains(k) && _elements.GetValueOrDefault(k) is null).ToList();
+            if (todo.Count == 0 && !(targets.Count > 0 && (screenChanged || _targetRetries < 3))) return;
             if (!screenChanged && DateTime.UtcNow - _lastResolve < _resolveBackoff) return;
+            if (!screenChanged && todo.Count == 0) _targetRetries++;
             if (!screenChanged) _resolveBackoff = TimeSpan.FromMilliseconds(Math.Min(2000, _resolveBackoff.TotalMilliseconds * 2));
             _lastResolve = DateTime.UtcNow;
+            todo.AddRange(targets);
         }
-        var found = Resolve(root, todo);
+        // 1.37A(X-4): in の要素は、そのダイアログの窓の下を探す(ダイアログが無ければ見つからないまま)
+        var found = Resolve(root, todo.Where(k => _config.Screens.Elements.GetValueOrDefault(k)?.In is null).ToList());
+        foreach (var g in todo.Where(k => _config.Screens.Elements.GetValueOrDefault(k)?.In is not null).GroupBy(k => _config.Screens.Elements[k].In!))
+        {
+            var dlg = DialogWindowFor(wins, main, g.Key);
+            if (dlg == IntPtr.Zero) continue;
+            try { foreach (var (k, e) in Resolve(_uia.ElementFromHandle(dlg), g.ToList())) found[k] = e; }
+            catch (COMException) { }
+        }
         lock (_lock) foreach (var k in todo) _elements[k] = found.GetValueOrDefault(k);
     }
 
@@ -480,8 +649,12 @@ sealed class UiaAdapter : IAdapter
         _ => Read(hits.FirstOrDefault()?.Element, attr, name),
     };
 
-    private JsonNode? Read(IUIAutomationElement? e, string attr, string name)
+    private JsonNode? Read(IUIAutomationElement? e, string attr, string name, ElementDef? def = null)
     {
+        def ??= _config.Screens.Elements.GetValueOrDefault(name);
+        // 1.40A(W-10、[仮案-73]): 保持しているのは表。読むたびにセルを探す(行の増減で位置が変わる)
+        bool isCell = def?.Cell is not null;
+        if (def?.Cell is { } cd && e is not null) e = CellOf(e, cd, def);
         if (attr == "exists") return e is not null && !(bool)e.GetCurrentPropertyValue(OffscreenProp);
         if (e is null) return null;
         switch (attr)
@@ -490,21 +663,114 @@ sealed class UiaAdapter : IAdapter
             case "enabled": return (bool)e.GetCurrentPropertyValue(EnabledProp);
             case "text": return Mask(e.GetCurrentPropertyValue(NameProp) as string, name);
             case "value":
-                if ((bool)e.GetCurrentPropertyValue(PasswordProp))
-                    return string.IsNullOrEmpty(e.GetCurrentPropertyValue(ValueProp) as string) ? "empty" : "filled"; // 機密値は送らない(2.3-6)
-                var v = (bool)e.GetCurrentPropertyValue(ValueAvailableProp) ? e.GetCurrentPropertyValue(ValueProp) as string : e.GetCurrentPropertyValue(NameProp) as string;
-                return Mask(v, name);
+                if ((bool)e.GetCurrentPropertyValue(PasswordProp)) return PasswordFilled(e) ? "filled" : "empty"; // 機密値は送らない(2.3-6)
+                if ((bool)e.GetCurrentPropertyValue(ValueAvailableProp)) return Mask(e.GetCurrentPropertyValue(ValueProp) as string, name);
+                // 1.39A(W-4): ValuePattern の無い要素。RangeValue(Slider・ProgressBar)→ 選択(編集できないコンボ・一覧)→ Text パターン(RichTextBox)→ Name
+                if (e.GetCurrentPropertyValue(RangeValueAvailableProp) is true && e.GetCurrentPropertyValue(RangeValueProp) is double rv) return rv;
+                if (Selection(e) is { } chosen) return Mask(chosen.Count == 0 ? "" : ItemNameOf(chosen[0], def), name);
+                if (e.GetCurrentPropertyValue(TextAvailableProp) is true && e.GetCurrentPattern(TextPattern) is IUIAutomationTextPattern txp)
+                    return Mask(txp.DocumentRange.GetText(-1)?.TrimEnd('\r', '\n'), name);
+                return Mask(e.GetCurrentPropertyValue(NameProp) as string, name);
+            case "expanded":
+                // 1.39A(W-5): 0 閉じている、1 開いている、2 一部、3 子の無いノード
+                if (e.GetCurrentPropertyValue(ExpandCollapseAvailableProp) is not true) return null;
+                return e.GetCurrentPropertyValue(ExpandCollapseStateProp) switch { 0 => false, 1 or 2 => true, _ => null };
             case "checked":
-                var ts = e.GetCurrentPropertyValue(ToggleStateProp);
-                return ts is int t ? t == 1 : null;
-            case "count": return Items(e).Count;
-            case "items": return new JsonArray(Items(e).Select(s => (JsonNode?)Mask(s, name)).ToArray());
+                // 1.38A(W-1、[仮案-69]): Toggle が無ければ SelectionItem の IsSelected(ラジオ・タブ・一覧の項目)。
+                // Toggle の無い要素の ToggleState は 2(中間)が返る(S-9 のラジオ)ので、パターンの有無を先に見る
+                if (e.GetCurrentPropertyValue(ToggleAvailableProp) is true)
+                    return e.GetCurrentPropertyValue(ToggleStateProp) switch { 1 => true, 0 => false, 2 => "indeterminate", _ => null };
+                if (e.GetCurrentPropertyValue(SelectionItemAvailableProp) is true) return e.GetCurrentPropertyValue(SelectedProp) is true;
+                if (isCell && FirstToggle(e) is { } cellToggle) return cellToggle.CurrentToggleState switch { ToggleState.ToggleState_On => true, ToggleState.ToggleState_Off => false, _ => "indeterminate" };
+                return null;
+            case "count": return Children(e).Count;
+            case "items": return new JsonArray(Children(e).Select(c => (JsonNode?)Mask(ItemNameOf(c, def), name)).ToArray());
             case "selected":
+                // 1.38A(W-2): Selection パターンの選択(タブ・閉じたままのコンボ・カレンダーも読める)。無ければ子の選ばれているもの
+                if (Selection(e) is { } selection) return selection.Count == 0 ? null : Mask(ItemNameOf(selection[0], def), name);
                 var sel = Children(e).FirstOrDefault(c => c.GetCurrentPropertyValue(SelectedProp) is true);
-                return sel is null ? null : Mask(sel.GetCurrentPropertyValue(NameProp) as string, name);
+                return sel is null ? null : Mask(ItemNameOf(sel, def), name);
+            case "selectedItems":
+                return Selection(e) is { } all ? new JsonArray(all.Select(c => (JsonNode?)Mask(ItemNameOf(c, def), name)).ToArray()) : null;
             default:
                 return null;
         }
+    }
+
+    /// <summary>Selection パターンの選択の要素の並び(1.38A、W-2)。パターンが無ければ null。</summary>
+    private static List<IUIAutomationElement>? Selection(IUIAutomationElement e)
+    {
+        if (e.GetCurrentPropertyValue(SelectionAvailableProp) is not true || e.GetCurrentPattern(SelectionPattern) is not IUIAutomationSelectionPattern sp) return null;
+        var arr = sp.GetCurrentSelection();
+        var list = new List<IUIAutomationElement>(arr?.Length ?? 0);
+        for (int i = 0; i < (arr?.Length ?? 0); i++) list.Add(arr!.GetElement(i));
+        return list;
+    }
+
+    /// <summary>
+    /// 項目の名前(1.40A、W-9、[仮案-72])。要素の itemName: text なら項目の中の最初の文字の要素(Text)の Name(無ければ項目の Name)。
+    /// オブジェクトにバインドした項目の Name は ToString() になるため(S-9)。
+    /// </summary>
+    /// <remarks>閉じたコンボの項目は中身(Text)が木に無いので Name(ToString)のまま。コンボ自身も選択の欄の文字を木に出さない(S-9)。</remarks>
+    private string ItemNameOf(IUIAutomationElement item, ElementDef? def)
+    {
+        if (def?.ItemName == "text"
+            && item.FindFirst(TreeScope.TreeScope_Descendants, _uia.CreatePropertyCondition(ControlTypeProp, 50020 /* Text */))?.GetCurrentPropertyValue(NameProp) is string tn
+            && tn.Length > 0)
+            return tn;
+        return item.GetCurrentPropertyValue(NameProp) as string ?? "";
+    }
+
+    /// <summary>
+    /// 表のセル(1.40A、W-10、spec 04 §4.2、[仮案-73])。列は番号か見出しの文字(Table パターンの列の見出し、無ければ Header の下の HeaderItem)。
+    /// 行は番号なら Grid パターンの GetItem、名前なら行の項目(ItemNameOf)の中の、その列の GridItem。見つからなければ null。
+    /// </summary>
+    private IUIAutomationElement? CellOf(IUIAutomationElement grid, CellDef cd, ElementDef? def)
+    {
+        try
+        {
+            if (grid.GetCurrentPattern(GridPatternId) is not IUIAutomationGridPattern gp) return null;
+            int col = ColumnIndex(grid, cd.Column);
+            if (col < 0 || col >= gp.CurrentColumnCount) return null;
+            if (int.TryParse(cd.Row, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int r))
+                return r < gp.CurrentRowCount ? gp.GetItem(r, col) : null;
+            var row = Children(grid).FirstOrDefault(c => ItemNameOf(c, def) == cd.Row);
+            return row?.FindFirst(TreeScope.TreeScope_Descendants, _uia.CreateAndCondition(
+                _uia.CreatePropertyCondition(GridItemAvailableProp, true), _uia.CreatePropertyCondition(GridItemColumnProp, col)));
+        }
+        catch (COMException) { return null; }
+    }
+
+    private int ColumnIndex(IUIAutomationElement grid, string column)
+    {
+        if (int.TryParse(column, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int c)) return c;
+        var names = new List<string>();
+        if (grid.GetCurrentPattern(TablePatternId) is IUIAutomationTablePattern tp && tp.GetCurrentColumnHeaders() is { Length: > 0 } hs)
+            for (int i = 0; i < hs.Length; i++) names.Add(hs.GetElement(i).GetCurrentPropertyValue(NameProp) as string ?? "");
+        else if (grid.FindFirst(TreeScope.TreeScope_Children, _uia.CreatePropertyCondition(ControlTypeProp, 50034 /* Header */)) is { } header)
+        {
+            var items = header.FindAll(TreeScope.TreeScope_Children, _uia.CreatePropertyCondition(ControlTypeProp, 50035 /* HeaderItem */));
+            for (int i = 0; i < (items?.Length ?? 0); i++) names.Add(items.GetElement(i).GetCurrentPropertyValue(NameProp) as string ?? "");
+        }
+        return names.IndexOf(column);
+    }
+
+    /// <summary>要素自身か子孫の、最初の Toggle パターン(表のチェックボックスの列、1.40A)。</summary>
+    private IUIAutomationTogglePattern? FirstToggle(IUIAutomationElement e)
+    {
+        if (e.GetCurrentPattern(TogglePattern) is IUIAutomationTogglePattern own) return own;
+        return e.FindFirst(TreeScope.TreeScope_Descendants, _uia.CreatePropertyCondition(ToggleAvailableProp, true))?.GetCurrentPattern(TogglePattern) as IUIAutomationTogglePattern;
+    }
+
+    /// <summary>
+    /// パスワード欄に文字があるか(1.38A、W-3)。Value が空でも Text パターンの文字(伏せ字)があれば入っている
+    /// (WPF の PasswordBox は Value を常に空で返す、S-9)。文字そのものは送らない。
+    /// </summary>
+    private static bool PasswordFilled(IUIAutomationElement e)
+    {
+        if (!string.IsNullOrEmpty(e.GetCurrentPropertyValue(ValueProp) as string)) return true;
+        if (e.GetCurrentPropertyValue(TextAvailableProp) is not true || e.GetCurrentPattern(TextPattern) is not IUIAutomationTextPattern tp) return false;
+        return !string.IsNullOrEmpty(tp.DocumentRange.GetText(1));
     }
 
     private List<IUIAutomationElement> Children(IUIAutomationElement e)
@@ -515,13 +781,14 @@ sealed class UiaAdapter : IAdapter
             _uia.CreatePropertyCondition(ControlTypeProp, 50029), // DataItem
             _uia.CreatePropertyCondition(ControlTypeProp, 50024), // TreeItem
         });
+        // 1.40A: UIA の FindAll は、要素が消えかけている間(コンボの一覧が閉じる最中など)に null を返すことがある。
+        // 1.39A までは NullReferenceException でその周期の読み取り全体が失われ、全部の値が null になった(S-9)
         var arr = e.FindAll(TreeScope.TreeScope_Children, cond);
-        var list = new List<IUIAutomationElement>(arr.Length);
-        for (int i = 0; i < arr.Length; i++) list.Add(arr.GetElement(i));
+        var list = new List<IUIAutomationElement>(arr?.Length ?? 0);
+        for (int i = 0; i < (arr?.Length ?? 0); i++) list.Add(arr!.GetElement(i));
         return list;
     }
 
-    private List<string> Items(IUIAutomationElement e) => Children(e).Select(c => c.GetCurrentPropertyValue(NameProp) as string ?? "").ToList();
 
     private JsonNode? Mask(JsonNode? v) => TerminalRuntime.Mask(v, _masks);
 
@@ -534,13 +801,301 @@ sealed class UiaAdapter : IAdapter
 
     /// <summary>
     /// 操作する。1.36A(X-5、[仮案-59]): 要素が見つかり押せる(enabled)ようになるまで、wait まで 100ms ごとに探し直してから操作する
-    /// (起動の直後など、窓は出たがまだ押せない間の操作で中断しない)。待った時間(ms)を返す(待たなければ 0)。
+    /// (起動の直後など、窓は出たがまだ押せない間の操作で中断しない)。
+    /// 1.37A(X-8、03 §3.1.4): UIA の呼び出しは専用のスレッドで行い、戻るか、対象に新しい窓が出るか、1 秒で返す(戻らなければ pending)。
+    /// 1.37A(X-10): Win32 の button の要素は WM_COMMAND を送って押す(端末の win32Dialogs が要る)。
     /// </summary>
-    public Task<int> ActAsync(string action, string key, string? text, TimeSpan wait) => Task.Run(async () =>
+    public Task<ActResult> ActAsync(string action, string key, string? text, TimeSpan wait) => Task.Run(async () =>
     {
+        var def = _config.Screens.Elements.GetValueOrDefault(key);
+        if (def is { Button: int bid, In: string bin }) return await PressButtonAsync(action, key, bid, bin, wait);
+
         var sw = System.Diagnostics.Stopwatch.StartNew();
         int tries = 0;
         IUIAutomationElement e;
+        int pidNow;
+        bool reused = false;
+        while (true)
+        {
+            string why;
+            int? pid = _host.Id;
+            IntPtr main;
+            lock (_lock) main = _main;
+            var wins = pid is null ? [] : ProcessHost.Windows(pid.Value);
+            if (pid is null) why = "application is not running";
+            else if (main == IntPtr.Zero) why = "main window not found";
+            else if (Blocked(wins)) why = "target UI is blocked by a modal dialog"; // 1.37A: 前の操作のモーダルが開いている間は UIA を呼ばない
+            else
+            {
+                IUIAutomationElement? found = null;
+                int foundPid = 0;
+                bool enabled = false;
+                why = $"element not found: {key}";
+                // 1.42A(N-2): 保持している要素(参照要素・先に探した要素・前の操作で見つけた要素)があれば、探さずに使う
+                var held = Reusable(def) ? Held(key, pid.Value) : null;
+                reused = held is not null;
+                if (held is { } h) { found = h.Element; foundPid = pid.Value; enabled = h.Enabled; }
+                else try
+                {
+                    IUIAutomationElement? root = _uia.ElementFromHandle(main);
+                    if (def?.In is { } inId)
+                    {
+                        var dlg = DialogWindowFor(wins, main, inId);
+                        root = dlg == IntPtr.Zero ? null : _uia.ElementFromHandle(dlg);
+                        if (root is null) why = $"element not found: {key} (dialog '{inId}' is not open)";
+                    }
+                    if (root is not null)
+                        found = def is { All: true } allDef
+                            ? (Container(root, allDef) is { } c ? FindAllUnder(c, allDef, key).FirstOrDefault()?.Element : null) // all の要素は最初の1つを操作する
+                            : Resolve(root, [key]).GetValueOrDefault(key);
+                    if (found is not null && def?.Cell is { } cd)
+                    {
+                        found = CellOf(found, cd, def); // 1.40A(W-10): 表の中のセル
+                        if (found is null) why = $"element not found: {key} (cell row '{cd.Row}', column '{cd.Column}')";
+                    }
+                    if (found is not null)
+                    {
+                        foundPid = (int)found.GetCurrentPropertyValue(PidProp);
+                        enabled = (bool)found.GetCurrentPropertyValue(EnabledProp);
+                        if (Reusable(def) && foundPid == pid) lock (_lock) _elements[key] = found; // 1.42A(N-2): 次の操作で使い回す
+                    }
+                }
+                catch (COMException) { found = null; } // 窓や要素が入れ替わった最中。探し直す
+                if (found is null) { }
+                else if (foundPid != pid) throw new InvalidOperationException($"element {key} does not belong to the target application");
+                else if (!enabled) why = $"element not enabled: {key}";
+                else { e = found; pidNow = pid!.Value; break; }
+            }
+            if (sw.Elapsed >= wait) throw new InvalidOperationException(tries > 0 ? $"{why} (waited {sw.Elapsed.TotalSeconds:0.0}s)" : why);
+            tries++;
+            await Task.Delay(100);
+        }
+        int waited = tries > 0 ? (int)sw.ElapsedMilliseconds : 0;
+        int findMs = (int)sw.ElapsedMilliseconds; // 1.41A(N-1)
+
+        Action call = action switch
+        {
+            "click" => () =>
+            {
+                if (def?.Cell is not null && FirstToggle(e) is { } cellToggle) cellToggle.Toggle(); // 1.40A: チェックボックスの列は切り替える
+                else InvokeNow(e, key);
+            },
+            "type" => () =>
+            {
+                if (e.GetCurrentPattern(ValuePattern) is not IUIAutomationValuePattern vp)
+                {
+                    // 1.39A(W-6): Slider など RangeValue だけの要素は、文字を数として設定する
+                    if (e.GetCurrentPattern(RangeValuePattern) is not IUIAutomationRangeValuePattern rp) throw new InvalidOperationException($"element {key} does not accept text");
+                    if (rp.CurrentIsReadOnly != 0) throw new InvalidOperationException($"element {key} is read-only");
+                    if (!double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var number))
+                        throw new InvalidOperationException($"element {key} needs a number");
+                    rp.SetValue(number);
+                    return;
+                }
+                if (vp.CurrentIsReadOnly != 0) throw new InvalidOperationException($"element {key} is read-only"); // 1.38A(W-11)
+                vp.SetValue(text ?? "");
+            },
+            "select" => () => SelectNow(e, key, text ?? "", add: false, def),
+            "addSelect" => () => SelectNow(e, key, text ?? "", add: true, def),   // 1.39A(W-7、[仮案-71])
+            "expand" or "collapse" => () =>                                    // 1.39A(W-6)
+            {
+                if (e.GetCurrentPattern(ExpandCollapsePattern) is not IUIAutomationExpandCollapsePattern ecp)
+                    throw new InvalidOperationException($"element {key} cannot be {(action == "expand" ? "expanded" : "collapsed")}");
+                if (action == "expand") ecp.Expand(); else ecp.Collapse();
+            },
+            _ => throw new ArgumentException($"unknown action '{action}'"),
+        };
+        return await CallAsync(action, key, call, pidNow, waited) with { FindMs = findMs, Reused = reused };
+    });
+
+    /// <summary>
+    /// UIA の呼び出しを専用のスレッドで行う(1.37A、X-8、[仮案-64])。戻ればその結果(誤りは投げる)。
+    /// 戻らないまま対象のプロセスに新しいトップレベルの窓が出たら、その窓をふさがりの窓にして pending で返す。1 秒で戻らなければ pending で返す。
+    /// pending で返した呼び出しが後で戻ったら ActionDone を出す。UIA の時間切れで戻ったときは、開いた窓が閉じるまでふさがりを続ける。
+    /// </summary>
+    private async Task<ActResult> CallAsync(string action, string key, Action call, int pid, int waited)
+    {
+        var before = ProcessHost.Windows(pid).Select(w => w.Handle).ToHashSet();
+        var done = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new object();
+        bool reportedPending = false, completed = false; // gate で守る: 戻ったことと pending で返したことを同時に決める
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        lock (_lock) _inFlight++;
+        var t = new Thread(() =>
+        {
+            Exception? err = null;
+            try { call(); }
+            catch (Exception ex) { err = ex; }
+            bool timedOut = err is COMException ce && ce.HResult == UiaTimeoutHResult;
+            bool report;
+            lock (gate) { completed = true; report = reportedPending; }
+            lock (_lock)
+            {
+                _inFlight--;
+                if (report) _pendingCalls--;
+                if (!timedOut) _blockingWindow = IntPtr.Zero; // 戻った: 対象の UIA は動いている(窓が開いたままでも読める)
+            }
+            if (report)
+            {
+                var data = new JsonObject { ["action"] = action, ["key"] = key, ["ms"] = (long)sw.Elapsed.TotalMilliseconds };
+                if (timedOut) data["timedOut"] = true;
+                else if (err is not null) data["error"] = err.Message;
+                AgentLog.Info($"{_config.Name}: pending {action} {key} returned after {sw.Elapsed.TotalSeconds:0.0}s{(timedOut ? " (UIA timeout)" : err is not null ? $" ({err.Message})" : "")}");
+                ActionDone?.Invoke(data);
+            }
+            done.TrySetResult(err);
+            Changed?.Invoke();
+        }) { IsBackground = true, Name = $"act-{_config.Name}" };
+        t.SetApartmentState(ApartmentState.MTA);
+        t.Start();
+
+        ProcessHost.Win? opened = null;
+        TimeSpan openedAt = default;
+        while (true)
+        {
+            await Task.WhenAny(done.Task, Task.Delay(20));
+            bool isCompleted;
+            lock (gate) isCompleted = completed;
+            if (isCompleted)
+            {
+                if (await done.Task is { } err) throw err is COMException ? new InvalidOperationException($"{action} {key} failed: {err.Message}") : err;
+                return new ActResult(waited, CallMs: (int)sw.ElapsedMilliseconds);
+            }
+            if (opened is null && ProcessHost.Windows(pid).FirstOrDefault(w => !before.Contains(w.Handle)) is { } w)
+            {
+                opened = w;
+                openedAt = sw.Elapsed;
+            }
+            // 新しい窓が出てから 150ms 戻らない(普通の窓を開いてすぐ戻る操作を pending にしない)、または 1 秒
+            if ((opened is not null && sw.Elapsed - openedAt >= TimeSpan.FromMilliseconds(150)) || sw.Elapsed >= PendingAfter)
+            {
+                lock (gate)
+                {
+                    if (completed) continue; // ちょうど戻った。次の周回で結果を返す
+                    reportedPending = true;
+                    lock (_lock)
+                    {
+                        _pendingCalls++;
+                        if (opened is not null) _blockingWindow = opened.Handle;
+                    }
+                }
+                string? window = opened is null ? null : Win32Dialogs.Describe(opened.Handle);
+                AgentLog.Info($"{_config.Name}: {action} {key} has not returned after {sw.Elapsed.TotalMilliseconds:0}ms{(window is null ? "" : $"; window opened: {window}")} -> pending");
+                Changed?.Invoke();
+                return new ActResult(waited, Pending: true, Window: window, CallMs: (int)sw.ElapsedMilliseconds);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 選ぶ(1.39A、W-7、spec 04 §4.4)。項目は SelectionItem を持つ子(無ければ子孫)から名前で探し、無ければ ItemContainer で探して
+    /// 仮想化の項目を Realize する。" > " でつないだ経路は途中の項目を開く(ツリー)[仮案-70]。add は今の選択を残して足す [仮案-71]。
+    /// 入れ物が開けるもの(コンボ)は開いてから選び、選んだら閉じる。
+    /// </summary>
+    private void SelectNow(IUIAutomationElement e, string key, string text, bool add, ElementDef? def)
+    {
+        var parts = text.Split(" > ");
+        bool opened = false;
+        if (e.GetCurrentPattern(ExpandCollapsePattern) is IUIAutomationExpandCollapsePattern ec) { try { ec.Expand(); opened = true; } catch (COMException) { } }
+        try
+        {
+            var scope = e;
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string where = parts.Length > 1 ? $"{key} (path '{text}')" : key;
+                var item = FindItem(scope, parts[i], wait: i > 0 || opened, def) ?? throw new InvalidOperationException(NotFound(scope, parts[i], where, def));
+                if (i < parts.Length - 1)
+                {
+                    if (item.GetCurrentPattern(ExpandCollapsePattern) is not IUIAutomationExpandCollapsePattern iec) throw new InvalidOperationException($"item '{parts[i]}' in {where} cannot be expanded");
+                    iec.Expand();
+                    scope = item;
+                    continue;
+                }
+                if (item.GetCurrentPattern(SelectionItemPattern) is not IUIAutomationSelectionItemPattern sp) throw new InvalidOperationException($"item '{parts[i]}' cannot be selected");
+                if (add) sp.AddToSelection(); else sp.Select();
+            }
+        }
+        finally
+        {
+            if (opened && e.GetCurrentPattern(ExpandCollapsePattern) is IUIAutomationExpandCollapsePattern ec2) { try { ec2.Collapse(); } catch (COMException) { } }
+        }
+    }
+
+    /// <summary>選べる項目(SelectionItem を持つ)を名前で探す。子 → 子孫 → ItemContainer(仮想化なら Realize)。wait: 開いた直後なので 0.5 秒まで待つ。</summary>
+    private IUIAutomationElement? FindItem(IUIAutomationElement scope, string name, bool wait, ElementDef? def)
+    {
+        var cond = _uia.CreateAndCondition(_uia.CreatePropertyCondition(NameProp, name), _uia.CreatePropertyCondition(SelectionItemAvailableProp, true));
+        var selectable = _uia.CreatePropertyCondition(SelectionItemAvailableProp, true);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            if (def?.ItemName == "text")
+            {
+                // 1.40A(W-9): 項目の名前は中の最初の文字。子 → 子孫の順に、選べる項目の名前を比べる
+                foreach (var scopeKind in new[] { TreeScope.TreeScope_Children, TreeScope.TreeScope_Descendants })
+                {
+                    var arr = scope.FindAll(scopeKind, selectable);
+                    for (int i = 0; i < (arr?.Length ?? 0); i++)
+                        if (ItemNameOf(arr!.GetElement(i), def) == name) return arr.GetElement(i);
+                }
+            }
+            var item = scope.FindFirst(TreeScope.TreeScope_Children, cond) ?? scope.FindFirst(TreeScope.TreeScope_Descendants, cond);
+            if (item is not null) return item;
+            if (scope.GetCurrentPattern(ItemContainerPattern) is IUIAutomationItemContainerPattern ic)
+            {
+                try
+                {
+                    var found = ic.FindItemByProperty(null!, NameProp, name);
+                    if (found is not null)
+                    {
+                        if (found.GetCurrentPattern(VirtualizedItemPattern) is IUIAutomationVirtualizedItemPattern vi) vi.Realize();
+                        return found;
+                    }
+                }
+                catch (COMException) { }
+            }
+            if (!wait || sw.ElapsedMilliseconds >= 500) return null;
+            Thread.Sleep(50);
+        }
+    }
+
+    /// <summary>
+    /// 項目が見つからないときの文。名前の同じ選べない要素があればそう書き、今ある選べる項目の名前を 5 つまで添える
+    /// (オブジェクトの項目の名前は ToString になる、S-9。添えた名前で気づける)。名前にはマスクをかける。
+    /// </summary>
+    private string NotFound(IUIAutomationElement scope, string name, string where, ElementDef? def)
+    {
+        var arr = scope.FindAll(TreeScope.TreeScope_Descendants, _uia.CreatePropertyCondition(SelectionItemAvailableProp, true));
+        var names = new List<string>();
+        for (int i = 0; i < Math.Min(arr?.Length ?? 0, 5); i++) names.Add(Masks.Apply(ItemNameOf(arr!.GetElement(i), def), _masks));
+        string items = names.Count == 0 ? "" : $"; items: {string.Join(", ", names.Select(n => $"'{n}'"))}{((arr?.Length ?? 0) > 5 ? ", …" : "")}";
+        return scope.FindFirst(TreeScope.TreeScope_Descendants, _uia.CreatePropertyCondition(NameProp, name)) is not null
+            ? $"item '{name}' in {where} cannot be selected (an element with that name is not a list item{items})"
+            : $"item '{name}' not found in {where}{(items.Length > 0 ? $" ({items[2..]})" : "")}";
+    }
+
+    /// <summary>UIA の時間切れ(UIA_E_TIMEOUT)。</summary>
+    private const int UiaTimeoutHResult = unchecked((int)0x80131505);
+
+    /// <summary>押す(呼び出しのスレッドの中で)。Invoke、無ければ Toggle / SelectionItem / LegacyIAccessible の既定の動作。</summary>
+    private static void InvokeNow(IUIAutomationElement e, string key)
+    {
+        if (e.GetCurrentPattern(InvokePattern) is IUIAutomationInvokePattern ip) ip.Invoke();
+        else if (e.GetCurrentPattern(TogglePattern) is IUIAutomationTogglePattern tp) tp.Toggle();
+        else if (e.GetCurrentPattern(SelectionItemPattern) is IUIAutomationSelectionItemPattern sp) sp.Select();
+        else if (e.GetCurrentPattern(LegacyPattern) is IUIAutomationLegacyIAccessiblePattern lp) lp.DoDefaultAction();
+        else throw new InvalidOperationException($"element {key} cannot be clicked");
+    }
+
+    /// <summary>
+    /// 標準のダイアログのボタンを押す(1.37A、X-10、決定 2.7-6)。端末の win32Dialogs が要る。ボタンが現れて押せるまで wait まで待つ。
+    /// </summary>
+    private async Task<ActResult> PressButtonAsync(string action, string key, int id, string dialogId, TimeSpan wait)
+    {
+        if (action != "click") throw new InvalidOperationException($"element {key} is a dialog button: only click works");
+        if (!_config.Win32Dialogs) throw new InvalidOperationException($"win32 dialog buttons are not allowed on terminal '{_config.Name}' (win32Dialogs)");
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        int tries = 0;
         while (true)
         {
             string why;
@@ -548,78 +1103,33 @@ sealed class UiaAdapter : IAdapter
             IntPtr main;
             lock (_lock) main = _main;
             if (pid is null) why = "application is not running";
-            else if (main == IntPtr.Zero) why = "main window not found";
             else
             {
-                IUIAutomationElement? found = null;
-                int foundPid = 0;
-                bool enabled = false;
-                try
+                var dlg = DialogWindowFor(ProcessHost.Windows(pid.Value), main, dialogId);
+                var b = dlg == IntPtr.Zero ? null : Win32Dialogs.Button(dlg, id);
+                if (dlg == IntPtr.Zero) why = $"element not found: {key} (dialog '{dialogId}' is not open)";
+                else if (b is null) why = $"element not found: {key} (no button {id} in the dialog)";
+                else if (!b.Visible || !b.Enabled) why = $"element not enabled: {key}";
+                else
                 {
-                    var root = _uia.ElementFromHandle(main);
-                    found = _config.Screens.Elements.GetValueOrDefault(key) is { All: true } allDef
-                        ? (Container(root, allDef) is { } c ? FindAllUnder(c, allDef, key).FirstOrDefault()?.Element : null) // all の要素は最初の1つを操作する
-                        : Resolve(root, [key]).GetValueOrDefault(key);
-                    if (found is not null)
-                    {
-                        foundPid = (int)found.GetCurrentPropertyValue(PidProp);
-                        enabled = (bool)found.GetCurrentPropertyValue(EnabledProp);
-                    }
+                    int findMs = (int)sw.ElapsedMilliseconds; // 1.41A(N-1)
+                    var described = Win32Dialogs.Describe(dlg);
+                    Win32Dialogs.Press(dlg, pid.Value, id, key);
+                    int waitedMs = tries > 0 ? (int)sw.ElapsedMilliseconds : 0;
+                    // PostMessage はすぐ戻る。ダイアログが閉じるまで(2 秒まで)待ってから返す。待たないと、続けて開く次のダイアログ
+                    // (WinForms の入力の変更が 2 回起きる形、S-8 j)への操作が、閉じかけの同じダイアログに届く
+                    var closeSw = System.Diagnostics.Stopwatch.StartNew();
+                    while (closeSw.Elapsed < TimeSpan.FromSeconds(2) && ProcessHost.Windows(pid.Value).Any(w => w.Handle == dlg)) await Task.Delay(20);
+                    bool closed = !ProcessHost.Windows(pid.Value).Any(w => w.Handle == dlg);
+                    AgentLog.Info($"{_config.Name}: pressed {key} (button {id} of {described}) by WM_COMMAND; dialog {(closed ? $"closed after {closeSw.ElapsedMilliseconds}ms" : "still open after 2s")}");
+                    Changed?.Invoke();
+                    return new ActResult(waitedMs, Method: "win32", FindMs: findMs, CallMs: (int)(sw.ElapsedMilliseconds - findMs));
                 }
-                catch (COMException) { found = null; } // 窓や要素が入れ替わった最中。探し直す
-                if (found is null) why = $"element not found: {key}";
-                else if (foundPid != pid) throw new InvalidOperationException($"element {key} does not belong to the target application");
-                else if (!enabled) why = $"element not enabled: {key}";
-                else { e = found; break; }
             }
             if (sw.Elapsed >= wait) throw new InvalidOperationException(tries > 0 ? $"{why} (waited {sw.Elapsed.TotalSeconds:0.0}s)" : why);
             tries++;
             await Task.Delay(100);
         }
-        int waited = tries > 0 ? (int)sw.ElapsedMilliseconds : 0;
-
-        switch (action)
-        {
-            case "click":
-                await Invoke(e, key);
-                break;
-            case "type":
-                if (e.GetCurrentPattern(ValuePattern) is not IUIAutomationValuePattern vp) throw new InvalidOperationException($"element {key} does not accept text");
-                vp.SetValue(text ?? "");
-                break;
-            case "select":
-                if (e.GetCurrentPattern(ExpandCollapsePattern) is IUIAutomationExpandCollapsePattern ec) { try { ec.Expand(); } catch (COMException) { } }
-                var item = e.FindFirst(TreeScope.TreeScope_Descendants, _uia.CreatePropertyCondition(NameProp, text ?? ""))
-                    ?? throw new InvalidOperationException($"item '{text}' not found in {key}");
-                if (item.GetCurrentPattern(SelectionItemPattern) is not IUIAutomationSelectionItemPattern sp) throw new InvalidOperationException($"item '{text}' cannot be selected");
-                sp.Select();
-                if (e.GetCurrentPattern(ExpandCollapsePattern) is IUIAutomationExpandCollapsePattern ec2) { try { ec2.Collapse(); } catch (COMException) { } }
-                break;
-            default:
-                throw new ArgumentException($"unknown action '{action}'");
-        }
-        return waited;
-    });
-
-    /// <summary>
-    /// 押す。WinForms のボタンがモーダルのダイアログを出すと Invoke が戻らないことがあるので、別のスレッドで呼び、
-    /// 2 秒で戻らなければ押せたものとして進む。
-    /// </summary>
-    private static async Task Invoke(IUIAutomationElement e, string key)
-    {
-        Action act;
-        if (e.GetCurrentPattern(InvokePattern) is IUIAutomationInvokePattern ip) act = ip.Invoke;
-        else if (e.GetCurrentPattern(TogglePattern) is IUIAutomationTogglePattern tp) act = tp.Toggle;
-        else if (e.GetCurrentPattern(SelectionItemPattern) is IUIAutomationSelectionItemPattern sp) act = sp.Select;
-        else if (e.GetCurrentPattern(LegacyPattern) is IUIAutomationLegacyIAccessiblePattern lp) act = lp.DoDefaultAction;
-        else throw new InvalidOperationException($"element {key} cannot be clicked");
-
-        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var t = new Thread(() => { try { act(); tcs.TrySetResult(); } catch (Exception ex) { tcs.TrySetException(ex); } }) { IsBackground = true };
-        t.SetApartmentState(ApartmentState.MTA);
-        t.Start();
-        await Task.WhenAny(tcs.Task, Task.Delay(2000));
-        if (tcs.Task.IsFaulted) throw tcs.Task.Exception!.InnerException!;
     }
 
     private void OnWindowOpened(IUIAutomationElement sender)
@@ -654,7 +1164,7 @@ sealed class UiaAdapter : IAdapter
         int? pid = _host.Id;
         var images = new JsonArray();
         if (pid is not null)
-            foreach (var w in ProcessHost.Windows(pid.Value))
+            foreach (var w in ProcessHost.Windows(pid.Value, includePopups: true)) // 1.38A: 開いているコンボの一覧・メニューも写す
                 if (Capture(w.Handle) is { } png) images.Add(new JsonObject { ["title"] = w.Title, ["png"] = Convert.ToBase64String(png) });
         return new JsonObject { ["images"] = images };
     });
@@ -664,6 +1174,7 @@ sealed class UiaAdapter : IAdapter
         int? pid = _host.Id;
         var windows = new JsonArray();
         if (pid is null) return new JsonObject { ["windows"] = windows };
+        if (Blocked(ProcessHost.Windows(pid.Value))) throw new InvalidOperationException("target UI is blocked by a modal dialog"); // 1.37A: UIA が止まっている
         var cache = _uia.CreateCacheRequest();
         foreach (var p in new[] { ControlTypeProp, AutomationIdProp, NameProp, ClassNameProp, EnabledProp, OffscreenProp, PasswordProp, ValueProp, ValueAvailableProp })
             cache.AddProperty(p);

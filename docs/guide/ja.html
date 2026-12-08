@@ -519,13 +519,17 @@ elements:                                  <span class="c"># 書かない要素�
   btnOk:     { name: "OK" }
   txtMemo:   { id: txtMemo, path: [pnlEdit, grpMemo] }            <span class="c"># 経路で探す範囲を絞る</span>
   rowStatus: { id: RowStatus, path: [ProgressList], all: true }   <span class="c"># 一覧の行ごとの文字（UIA）</span>
+  orders:    { id: OrderGrid, itemName: text }                    <span class="c"># 項目の名前を ToString() でなく項目の中の文字から（UIA、1.40A）</span>
+  qtyOfA1:   { id: OrderGrid, itemName: text, cell: { row: A-001, column: Qty } }   <span class="c"># 表のセル 1 つ（UIA、1.40A）</span>
   downNames: { css: ".list a.item:has(.badge.bg-danger) .name", all: true }   <span class="c"># 条件で絞った一覧（Web）</span></code></pre>
 <p>画面 ID は、ウィンドウのタイトル（Web は URL と要素の有無 <code>exists:</code>）で決める。プローブが申告した画面 ID があれば、それを優先する。要素は AutomationId（WPF は <code>AutomationProperties.AutomationId</code> か <code>x:Name</code>、WinForms は <code>Name</code>）、Web は <code>data-testid</code> か <code>id</code>、無ければ CSS。安定した ID が無い要素は <code>statescope lint-ids</code> で一覧にできる。</p>
+<p>UIA だけ（1.40A）: <code>itemName: text</code> は、項目の名前（<code>items</code>・<code>selected</code>・<code>select</code>）を項目の中の最初の文字から取る（WPF はオブジェクトにバインドした項目の名前を <code>ToString()</code> にするため。閉じているコンボの選ばれた項目は <code>ToString()</code> のまま）。<code>cell: { row, column }</code> は <code>id</code> で指した表（DataGrid、GridView の ListView）のセル 1 つ。行と列は 0 からの番号か、行の名前・列の見出し。セルは <code>exists</code>・<code>value</code>・<code>text</code>・<code>checked</code>・<code>enabled</code> を読め、<code>type</code> で値を確定し、<code>click</code> でチェックボックスの列を切り替える。</p>
 <table>
   <tr><th>属性</th><th>意味</th></tr>
   <tr><td><code>exists</code> / <code>visible</code> / <code>enabled</code></td><td>ある（表示されている）、見える、押せる</td></tr>
-  <tr><td><code>value</code> / <code>text</code></td><td>入力欄の値（パスワード欄は <code>filled</code> / <code>empty</code> だけ）、表示の文字</td></tr>
-  <tr><td><code>checked</code> / <code>selected</code></td><td>チェックの状態、選ばれている項目</td></tr>
+  <tr><td><code>value</code> / <code>text</code></td><td>入力欄の値（パスワード欄は <code>filled</code> / <code>empty</code> だけ。1.39A: スライダーは数、編集できないコンボ・一覧は選ばれている項目、リッチテキストは中身の文字）、表示の文字</td></tr>
+  <tr><td><code>checked</code> / <code>selected</code> / <code>selectedItems</code></td><td>チェックの状態（三状態の中間は <code>indeterminate</code>。ラジオボタン・タブなどは選ばれているか）、選ばれている項目、選ばれているすべての項目（複数選択の一覧）</td></tr>
+  <tr><td><code>expanded</code></td><td>（UIA だけ、1.39A）開いているか（Expander・ツリーのノード・コンボ・メニュー）</td></tr>
   <tr><td><code>count</code> / <code>items</code></td><td>一覧の数・各項目の文字（<code>all: true</code> なら当たった要素の数・各要素の文字）</td></tr>
   <tr><td><code>covered</code></td><td>（Web だけ）表示されているのに、別の要素（知らせなど）に覆われて押せない</td></tr>
 </table>
@@ -597,8 +601,10 @@ steps:
   - { on: admin, do: { click: btnPause }, hold: 3s }   <span class="c"># この後 3 秒は次へ進まない</span>
   - { on: reception, do: { probe: new } }   <span class="c"># 対象のプローブへ命令を 1 行（押せる要素の無い対象。12.1）</span>
   - { wait: 2s, note: 端末間の制約の期限まで待つ }</code></pre>
-<p>ステップの中は <code>wait</code> → <code>onlyIn</code>（その状態のときだけ行う）→ <code>do</code>（<code>type</code> → <code>select</code> → <code>click</code>）→ <code>parallel</code> → <code>quiet</code> → <code>reach</code> → <code>capture</code> → <code>hold</code> の順。故障の注入は <code>do: { restart: server }</code> / <code>do: { kill: display }</code>（<code>faults</code> で許したもの）。<code>launchWith</code>（1.30A）は、端末ごとに <code>args</code>（system.yaml の <code>args</code> を置き換える）と <code>env</code>（system.yaml の <code>env</code> に重ね、同じ名前はシナリオが勝つ）を書く。<code>${defs}</code> と <code>${env:NAME}</code> が使える。実行ファイル・作業フォルダ・URL は変えられない。故障の注入の起動し直しにも効き、借りた端末（<code>--attach</code>）には効かない。自動操作の台本や乱数の種をシナリオごとに変えたいとき、ファイルを差し替える代わりに使う。操作は UIA のパターンかブラウザーの中で行い、疑似のキー入力は使わない。</p>
+<p>ステップの中は <code>wait</code> → <code>onlyIn</code>（その状態のときだけ行う）→ <code>do</code>（<code>expand</code> → <code>type</code> → <code>select</code> → <code>addSelect</code> → <code>click</code> → <code>collapse</code>）→ <code>parallel</code> → <code>quiet</code> → <code>reach</code> → <code>capture</code> → <code>hold</code> の順。故障の注入は <code>do: { restart: server }</code> / <code>do: { kill: display }</code>（<code>faults</code> で許したもの）。<code>launchWith</code>（1.30A）は、端末ごとに <code>args</code>（system.yaml の <code>args</code> を置き換える）と <code>env</code>（system.yaml の <code>env</code> に重ね、同じ名前はシナリオが勝つ）を書く。<code>${defs}</code> と <code>${env:NAME}</code> が使える。実行ファイル・作業フォルダ・URL は変えられない。故障の注入の起動し直しにも効き、借りた端末（<code>--attach</code>）には効かない。自動操作の台本や乱数の種をシナリオごとに変えたいとき、ファイルを差し替える代わりに使う。操作は UIA のパターンかブラウザーの中で行い、疑似のキー入力は使わない。</p>
+<p>UIA の端末だけの操作（1.39A）: <code>expand: nodeFruits</code> / <code>collapse: exp</code>（ツリーのノード・Expander・コンボ・子のあるメニューを開く・閉じる）、<code>addSelect: { lstMulti: Three }</code>（複数選択の一覧で、今の選択を残して足す）。<code>select</code> は項目を <code> &gt; </code> でつなぐとツリーの途中を開いて選び（<code>select: { tree: "Fruits &gt; Apple" }</code>）、仮想化した一覧の画面外の行も選べる。スライダーには <code>type: { sld: "42" }</code> で数を入れる。項目が見つからないときの文には、見えた項目の名前が出る（オブジェクトにバインドした一覧の項目の名前は <code>ToString()</code> になる）。</p>
 <p>1.36A: 起動の直後のように窓は出たがまだボタンが押せない間は、操作が自動で待つ（要素が押せるまで最大 3 秒、モデルの <code>settings.actWait</code>）ので、起動の後に <code>wait</code> を書かなくてよい。題名の無い主ウィンドウも起動できる（画面は <code>exists</code> で見分ける）。故障の注入（<code>restart</code> / <code>kill</code>）の後の最初の <code>reach</code> は、注入より後に状態が変わってからでないと到達にならない（まだ気づいていない端末が前の状態のまま通らないように。変わらないことを確かめる端末には <code>allowUnchanged: true</code>）。起動し直した GUI の窓が出るまでの間（最大 10 秒、<code>settings.startupGrace</code>）と、後片付けの間は、未定義の状態・一致の規則・制約を数えない。</p>
+<p>1.37A: 入力やボタンの処理の中でモーダルのダイアログを開く対象でも、操作は止まらずに「途中」で返り、実行が続く（ダイアログが開いている間、その端末の画面の値は最後の値のまま）。ダイアログは題名のほかにクラス（<code>class: '^#32770$'</code>）と本文（<code>text:</code>）でも見分けられる。標準のダイアログ（<code>MessageBox</code>）のボタンは、system.yaml の端末に <code>win32Dialogs: true</code> を書くと、画面の定義の <code>warnOk: { button: 2, in: AmountWarning }</code>（1 OK、2 キャンセル、6 はい、7 いいえ）を <code>click</code> して答えられる（キー入力の偽装はせず、ボタンへメッセージを送る）。持ち主の無いダイアログの中の要素は <code>in: &lt;ダイアログ&gt;</code> で探す。</p>
 <p>1.35A: 不合格が確定したシナリオは約 1 秒で止まり、出力に <code>[stopped: 理由]</code> と行っていないステップ（<code>not executed (stopped)</code>）が出る（シナリオの <code>stopOnFailure</code>、既定 true。最後まで流すときはシナリオに <code>stopOnFailure: false</code> か <code>run --no-stop-on-failure</code>）。曲の終わりなど長く待つ <code>reach</code> には <code>giveUpAfter: 3s</code> を付けると、目当ての画面で期待値が外れたまま 3 秒変化が無ければ待つのをやめる（モデルの <code>settings.reachGiveUpAfter</code> で既定にもできる）。到達の時間切れの文には、直前の操作と、その後に変化が無かったか（<code>after probe "key escape" (step 7), no change seen on game</code>）が付く（1.33A）。</p>
 
 <h3>6.6 定義を検証する</h3>
@@ -652,6 +658,8 @@ steps:
   <tr><td><code>recall-no-notify</code></td><td>サーバー</td><td>続けて呼び出したとき、表示端末に通知しない</td></tr>
   <tr><td><code>stale-notify</code></td><td>サーバー</td><td>登録の前に作った一覧を通知する</td></tr>
   <tr><td><code>cancel-reuse</code></td><td>サーバー</td><td>取消のたびに番号の数を 1 つ戻す（シナリオに書いていない順序でだけ出る。自動の探索で見つける）</td></tr>
+  <tr><td><code>display-no-reconnect</code></td><td>表示端末</td><td>サーバーが起動し直した後につなぎ直さない（シナリオ <code>server-restart</code> で、表示端末の到達が変化の無いまま 12 秒であきらめて不合格になる）</td></tr>
+  <tr><td><code>name-check-modal</code></td><td>受付端末</td><td>名前に <code>!</code> を入れた時点で「エラー」のモーダルを出す（<code>name-symbol</code> で禁止のダイアログを見つけて不合格。1.36A までは値の設定が戻らず中断になった）</td></tr>
 </table>
 <pre><code><span class="p">PS&gt;</span> $env:SAMPLE_BUGS = "flash-dialog"
 <span class="p">PS&gt;</span> statescope run sample\statescope --scenario register

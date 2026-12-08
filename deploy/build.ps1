@@ -49,15 +49,18 @@ Step 'sample system'
 Publish 'sample/Server/Sample.Server.csproj' (Join-Path $pkg 'sample/apps/Server')
 Publish 'sample/Reception/Sample.Reception.csproj' (Join-Path $pkg 'sample/apps/Reception')
 Publish 'sample/Display/Sample.Display.csproj' (Join-Path $pkg 'sample/apps/Display')
+Publish 'sample/Cropper/Sample.Cropper.csproj' (Join-Path $pkg 'sample/apps/Cropper')
 $defsSrc = Join-Path $root 'sample/statescope'
 $defsDst = Join-Path $pkg 'sample/statescope'
 foreach ($item in @('system.yaml', 'screens', 'model', 'scenarios')) { Copy-Into (Join-Path $defsSrc $item) (Join-Path $defsDst $item) }
 # the package keeps the sample executables under sample/apps/ (the repository uses each project's bin/Debug)
 $sys = Join-Path $defsDst 'system.yaml'
 $text = [IO.File]::ReadAllText($sys)
-$text = $text.Replace('../Server/bin/Debug/net10.0/', '../apps/Server/').Replace('../Reception/bin/Debug/net10.0-windows/', '../apps/Reception/').Replace('../Display/bin/Debug/net10.0-windows/', '../apps/Display/')
+$text = $text.Replace('../Server/bin/Debug/net10.0/', '../apps/Server/').Replace('../Reception/bin/Debug/net10.0-windows/', '../apps/Reception/').Replace('../Display/bin/Debug/net10.0-windows/', '../apps/Display/').Replace('../Cropper/bin/Debug/net10.0-windows/', '../apps/Cropper/')
 if ($text -match 'bin/Debug') { throw 'sample/statescope/system.yaml still points to a bin/Debug folder' }
 [IO.File]::WriteAllText($sys, $text, (New-Object Text.UTF8Encoding($false)))
+# two-machine sample (S3): the VM runs vm-setup.ps1 from the package; make-defs.ps1 also works on a package layout
+foreach ($f in @('README.md', 'make-defs.ps1', 'vm-setup.ps1', 'vm-update.ps1', 'vm-push.ps1', 'latency.ps1', 'watch-procs.ps1', 'prune-runs.ps1')) { Copy-Into (Join-Path $root "sample/lan/$f") (Join-Path $pkg "sample/lan/$f") }
 
 Step 'documents and package files'
 Copy-Item -Path (Join-Path $PSScriptRoot 'package/*') -Destination $pkg -Recurse -Force

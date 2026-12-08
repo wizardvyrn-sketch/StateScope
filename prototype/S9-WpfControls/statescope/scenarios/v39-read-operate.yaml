@@ -1,0 +1,19 @@
+schema: 1
+scenario: v39-read-operate
+stopOnFailure: false
+setup: { launch: [app] }
+steps:
+  - { on: app, reach: { state: Ready, within: 10s } }
+  - { on: app, reach: { state: ReadAll, within: 2s, expect: { sld.value: 10, prog.value: 40, rich.value: rich text, cmb.value: "", cmbPre.selected: South, exp.expanded: false, nodeFruits.expanded: false, btn.expanded: { isNull: true } } }, continueOnFailure: true, note: "W-4 / W-5 reading" }
+  - { on: app, do: { type: { sld: "42" } }, reach: { state: ReadAll, within: 2s, expect: { log.text: sld=42, sld.value: 42 } }, continueOnFailure: true, note: "W-6 slider" }
+  - { on: app, do: { select: { cmb: Banana } }, reach: { state: ReadAll, within: 2s, expect: { cmb.value: Banana, cmb.expanded: false } }, continueOnFailure: true, note: "W-4 combo value" }
+  - { on: app, do: { select: { lst: Green } }, reach: { state: ReadAll, within: 2s, expect: { lst.value: Green } }, continueOnFailure: true }
+  - { on: app, do: { expand: exp }, reach: { state: ReadAll, within: 2s, expect: { exp.expanded: true, expChild.exists: true, log.text: exp=open } }, continueOnFailure: true, note: "W-6 expand" }
+  - { on: app, do: { collapse: exp }, reach: { state: ReadAll, within: 2s, expect: { exp.expanded: false, expChild.exists: false } }, continueOnFailure: true }
+  - { on: app, do: { select: { tree: "Fruits > Banana" } }, reach: { state: ReadAll, within: 2s, expect: { log.text: tree=Banana, nodeFruits.expanded: true, tree.selected: Banana } }, continueOnFailure: true, note: "W-7 tree path" }
+  - { on: app, do: { collapse: nodeFruits }, reach: { state: ReadAll, within: 2s, expect: { nodeFruits.expanded: false } }, continueOnFailure: true }
+  - { on: app, do: { select: { lstVirt: "Item 0500" } }, reach: { state: ReadAll, within: 2s, expect: { log.text: lstVirt=Item 0500, lstVirt.selected: Item 0500 } }, continueOnFailure: true, note: "W-7 virtualized" }
+  - { on: app, do: { select: { lstMulti: Two } } }
+  - { on: app, do: { addSelect: { lstMulti: Three } }, reach: { state: ReadAll, within: 2s, expect: { log.text: "lstMulti=Three,Two", lstMulti.selectedItems: [Two, Three] } }, continueOnFailure: true, note: "W-7 add to a multi-selection" }
+  - { on: app, do: { expand: menuFile }, reach: { state: ReadAll, within: 2s, expect: { menuFile.expanded: true, menuOpen.exists: true } }, continueOnFailure: true }
+  - { on: app, do: { click: menuOpen }, reach: { state: ReadAll, within: 2s, expect: { log.text: menuOpen, menuFile.expanded: false } }, continueOnFailure: true }

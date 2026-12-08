@@ -41,7 +41,10 @@ sealed class BoardForm : Form
         Controls.Add(new Label { Text = "呼出中", Dock = DockStyle.Top, Height = 24 });
         Controls.Add(_lblStatus);
 
-        _hub = new HubConnectionBuilder().WithUrl(server.TrimEnd('/') + "/hub").WithAutomaticReconnect().Build();
+        var builder = new HubConnectionBuilder().WithUrl(server.TrimEnd('/') + "/hub");
+        // バグ display-no-reconnect: 自動の再接続を付けない(サーバーが起動し直すと切れたままになり、古い一覧を出し続ける)
+        if (!Bugs.On("display-no-reconnect")) builder.WithAutomaticReconnect();
+        _hub = builder.Build();
         _hub.On<List<TicketDto>>("changed", list => BeginInvoke(() => Render(list)));
         _hub.Reconnecting += _ => { BeginInvoke(() => SetStatus("再接続中")); return Task.CompletedTask; };
         _hub.Reconnected += async _ => { BeginInvoke(() => SetStatus("接続中")); await Reload(); };

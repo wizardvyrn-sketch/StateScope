@@ -1,0 +1,8 @@
+schema: 1
+scenario: b15-popup
+stopOnFailure: false
+setup: { launch: [app] }
+steps:
+  - { on: app, reach: { state: Ready, within: 10s } }
+  - {"on": "app", "do": {"click": "popupToggle"}, "reach": {"state": "ReadAll", "within": "2s", "expect": {"popupItem.exists": true}}, "continueOnFailure": true}
+  - {"on": "app", "do": {"click": "popupItem"}, "reach": {"state": "ReadAll", "within": "2s", "expect": {"log.text": "popupItem"}}, "continueOnFailure": true}

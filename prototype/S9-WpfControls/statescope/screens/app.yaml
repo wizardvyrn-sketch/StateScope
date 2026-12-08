@@ -1,0 +1,18 @@
+schema: 1
+terminal: app
+screens:
+  - { id: Main, title: "^S9 Controls$" }
+elements:
+  noIdBtn:  { name: "No id button" }
+  rowNames: { id: rowName, path: [lstTpl], all: true }
+  rowDel:   { id: rowDel, path: [lstTpl], all: true }
+  gridCells: { name: "Banana", path: [grid], all: true }
+  # 1.40A (W-9 / W-10)
+  cmbObjT:   { id: cmbObj, itemName: text }
+  lstTplT:   { id: lstTpl, itemName: text }
+  lvT:       { id: lv, itemName: text }
+  gridT:     { id: grid, itemName: text }
+  qtyBanana: { id: grid, itemName: text, cell: { row: Banana, column: Qty } }
+  doneApple: { id: grid, cell: { row: "0", column: Done } }
+  lvQty:     { id: lv, itemName: text, cell: { row: Cherry, column: "1" } }
+  nameRow9:  { id: grid, cell: { row: "9", column: Name } }

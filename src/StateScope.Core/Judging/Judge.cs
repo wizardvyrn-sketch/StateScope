@@ -389,7 +389,8 @@ public static partial class Judge
                 var xa = LastAtOrBefore(sa, t);
                 var xb = LastAtOrBefore(sb, t);
                 bool active = t < activeEnd && xa is not null && xb is not null && !Evaluator.IsInactive(xa.Value.S) && !Evaluator.IsInactive(xb.Value.S)
-                    && !Starting(ta, t) && !Starting(tb, t);
+                    && !Starting(ta, t) && !Starting(tb, t)
+                    && !Blocked(xa.Value.S) && !Blocked(xb.Value.S); // 1.37A(X-9): ふさがりの間の値は最後の値のまま(古い値で食い違いを数えない)
                 bool differ = active && !Agree(xa!.Value.S.Get(ka), xb!.Value.S.Get(kb), ag.IgnoreOrder);
                 if (differ && since is null) { since = t; va = ExpectValue.Text(xa!.Value.S.Get(ka)); vb = ExpectValue.Text(xb!.Value.S.Get(kb)); }
                 else if (!differ && since is not null)
@@ -521,6 +522,9 @@ public static partial class Judge
     }
 
     /// <summary>起動中の区間 [From, To)(1.36A)。ByGrace は、画面を認識しないまま上限で終わったもの。</summary>
+    /// <summary>ふさがり(1.37A、X-9、05 §5.1.1): エージェントが、操作の UIA の呼び出しが戻らない間と、その間に開いた窓が開いている間に付ける値。</summary>
+    internal static bool Blocked(TermState s) => s.Get("ui.blocked") is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+
     internal readonly record struct PhaseWindow(DateTimeOffset From, DateTimeOffset To, bool ByGrace);
 
     /// <summary>
@@ -679,6 +683,7 @@ public static partial class Judge
             "click" => $"click {key}",
             "type" => $"type {key}=\"{Cut(text)}\"",
             "select" => $"select {key}={Cut(text)}",
+            "addSelect" => $"addSelect {key}={Cut(text)}",
             "goto" => $"goto {Cut(text)}",
             "reload" => "reload",
             _ => $"{op} {key}".TrimEnd(),
@@ -952,6 +957,9 @@ public static partial class Judge
         if (s.Do?.Click is not null) parts.Add($"{s.On}: click {s.Do.Click}");
         if (s.Do?.Type is not null) parts.Add($"{s.On}: type " + string.Join(", ", s.Do.Type.Select(p => $"{p.Key}=\"{p.Value}\"")));
         if (s.Do?.Select is not null) parts.Add($"{s.On}: select " + string.Join(", ", s.Do.Select.Select(p => $"{p.Key}={p.Value}")));
+        if (s.Do?.AddSelect is not null) parts.Add($"{s.On}: addSelect " + string.Join(", ", s.Do.AddSelect.Select(p => $"{p.Key}={p.Value}")));
+        if (s.Do?.Expand is not null) parts.Add($"{s.On}: expand {s.Do.Expand}");
+        if (s.Do?.Collapse is not null) parts.Add($"{s.On}: collapse {s.Do.Collapse}");
         if (s.Wait is not null) parts.Add($"wait {s.Wait}");
         if (s.Reach is not null) parts.Add($"reach {s.Reach.Terminal ?? s.On}.{s.Reach.State} within {s.Reach.Within}");
         if (s.Capture is not null) parts.Add("capture " + string.Join(", ", s.Capture.Keys));

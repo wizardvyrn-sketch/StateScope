@@ -1,6 +1,7 @@
 // S-8 target. Args: [--winforms] [--title <t>] [--init-ms <n>]
 //   WPF (default): main window (title empty unless --title) with
 //     openDialog -> owned untitled modal Window (dlgName TextBox, dlgOk Button)
+//     openUnowned -> unowned untitled modal Window (uDlgName TextBox, uDlgOk Button) (S-8 rerun for 1.37A)
 //     amount TextBox -> typing "999" shows an untitled MessageBox from TextChanged (blocks the setter)
 //     confirm Button -> Yes/No MessageBox (untitled) from the click handler
 //     status / counter TextBlocks (counter ticks every 200ms, to see whether reads go on during a modal)
@@ -55,17 +56,19 @@ sealed class MainWin : Window
     {
         Title = title; Width = 380; Height = 260; Left = 0; Top = 0; WindowStartupLocation = WindowStartupLocation.Manual; ShowActivated = false;
         var open = Btn("openDialog", "Open dialog");
+        var openU = Btn("openUnowned", "Open unowned");
+        openU.Click += (_, _) => OpenDialog(owned: false);
         var confirm = Btn("confirm", "Confirm");
         var amount = new TextBox { Width = 100 };
         AutomationProperties.SetAutomationId(amount, "amount");
         AutomationProperties.SetAutomationId(_status, "status");
         AutomationProperties.SetAutomationId(_counter, "counter");
         AutomationProperties.SetAutomationId(_ready, "ready");
-        open.Click += (_, _) => OpenDialog();
+        open.Click += (_, _) => OpenDialog(owned: true);
         confirm.Click += (_, _) => _status.Text = MessageBox.Show(this, "Really?", "", MessageBoxButton.YesNo) == MessageBoxResult.Yes ? "yes" : "no";
         amount.TextChanged += (_, _) => { if (amount.Text == "999") { MessageBox.Show(this, "Amount too large", ""); _status.Text = "warned"; } };
         var p = new StackPanel { Margin = new Thickness(8) };
-        foreach (UIElement e in new UIElement[] { open, confirm, amount, _status, _counter, _ready }) p.Children.Add(e);
+        foreach (UIElement e in new UIElement[] { open, openU, confirm, amount, _status, _counter, _ready }) p.Children.Add(e);
         Content = p;
         int n = 0;
         var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) }; t.Tick += (_, _) => _counter.Text = (++n).ToString(); t.Start();
@@ -81,12 +84,13 @@ sealed class MainWin : Window
 
     static Button Btn(string id, string text) { var b = new Button { Content = text, Margin = new Thickness(0, 0, 0, 4) }; AutomationProperties.SetAutomationId(b, id); return b; }
 
-    void OpenDialog()
+    void OpenDialog(bool owned)
     {
+        string pre = owned ? "dlg" : "uDlg";
         var name = new TextBox { Width = 120 };
-        var ok = Btn("dlgOk", "OK");
-        AutomationProperties.SetAutomationId(name, "dlgName");
-        var d = new Window { Title = "", Owner = this, Width = 220, Height = 140, WindowStyle = WindowStyle.ToolWindow, ShowInTaskbar = false, Left = 40, Top = 40, WindowStartupLocation = WindowStartupLocation.Manual };
+        var ok = Btn(pre + "Ok", "OK");
+        AutomationProperties.SetAutomationId(name, pre + "Name");
+        var d = new Window { Title = "", Owner = owned ? this : null, Width = 220, Height = 140, WindowStyle = WindowStyle.ToolWindow, ShowInTaskbar = false, Left = 40, Top = 40, WindowStartupLocation = WindowStartupLocation.Manual };
         AutomationProperties.SetAutomationId(d, "nameDialog");
         ok.Click += (_, _) => { _status.Text = "dialog ok: " + name.Text; d.Close(); };
         var p = new StackPanel { Margin = new Thickness(8) }; p.Children.Add(name); p.Children.Add(ok);

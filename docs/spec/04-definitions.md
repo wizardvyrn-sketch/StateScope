@@ -20,6 +20,7 @@ terminals:
     role: 受付端末(WPF)
     poll: 100ms
     faults: [restart, kill]               # 1.8A: 許可する故障の注入(書かなければ注入できない)
+    # win32Dialogs: true                  # 1.37A(X-10、uia): 標準のダイアログのボタンを Win32 のメッセージで押してよい(既定 false)
     launch: { path: ../Reception/bin/Debug/net10.0-windows/Sample.Reception.exe, args: "", env: {}, ready: 30s }
   reception2:                             # 1.14A(G-2): 同じ種類の端末。画面の見分け方とモデルは reception と同じ
     agent: local
@@ -64,6 +65,7 @@ observe:                                   # 1.4A: 観測(statescope observe)の
 - 相対パスは定義フォルダから。
 - `commands` の `run` はホストで `cmd /c` として、定義フォルダを作業フォルダにして実行する。シナリオはここに書いた名前しか使えない（2.7-5）。
 - `adapter: log` のログはファイルから読む（起動した時点の末尾から追う。ファイルが作り直されたら先頭から）。標準出力にログを出すアプリは、`launch` を `cmd /c <起動> >> <ファイル> 2>&1` で包む（強制終了はプロセスの木ごとなので、包んでも閉じられる。Uptime Kuma のサンプル、案 G-7）。
+- `win32Dialogs`（1.37A、X-10、利用者の決定 2.7-6、`uia` の端末だけ）: 既定 false。true のときだけ、screens の要素の `button`（標準のダイアログのボタン）を Win32 のメッセージ `WM_COMMAND` で押せる（03 §3.1.3）。UIA の呼び出しの中で開いたモーダルは UIA では閉じられない（ボタンが Invoke のパターンを失う、S-8）ので、そうしたダイアログに答えて続けるシナリオに要る。エージェントもこの設定を確かめる（09）。
 - `faults`（1.8A）: シナリオ・探索から注入してよい故障。`restart`（閉じてから起動し直す）、`kill`（強制終了してから起動し直す）。`launch` のある端末だけ。エージェントも `kill` をこの設定で確かめる（09）。
 - `commands.*.attached`（1.4A）: `terminal` の端末を借りている（`run --attach`、06 §6.1.1）ときに代わりに行う初期化（`run` か `http` のどちらか1つ）。アプリが動いたままでもできる方法を書く。
 - `observe`（1.4A）: 観測の始め方の既定（06 §6.1）。`reset` は `commands` の名前、`launch` は端末の名前。
@@ -82,6 +84,8 @@ screens:                                   # 上から順に、最初に当て�
   - { id: Admin, url: "/$", exists: [btnCallNext] }
 dialogs:
   - { id: ErrorDialog, title: "^エラー$" }  # Web では alert などの表示文
+  # 1.37A(X-3、uia): class(窓のクラス、標準のダイアログは #32770)と text(本文。Win32 の Static の文字)でも見分ける。書いたものをすべて満たすもの
+  # - { id: AmountWarning, title: "^$", class: "^#32770$", text: "too large" }
 elements:                                  # 書かない要素は、キーをそのまま ID として探す
   lblNumber: { id: lblNumber, mask: [digits] }
   btnOk: { name: "OK" }
@@ -91,8 +95,20 @@ elements:                                  # 書かない要素は、キーを�
   # downNames: { css: ".list a.item:has(.badge.bg-danger) .name", all: true }   # 条件で絞った一覧(赤い札の行の名前)
   # 1.26A: UIA では id / name に当たるすべての子孫。path を書くと経路の最後の要素(入れ物)の下だけ(all では経路の各段も子孫。仮案-52)
   # rowStatus: { id: ProgressRowStatus, path: [ProgressList], all: true }
+  # 1.37A(X-4、uia): in でダイアログの窓の下を探す(持ち主の無いダイアログの中の要素は主ウィンドウの下に無い)
+  # dlgName: { id: uDlgName, in: NameDialog }
+  # 1.37A(X-10、uia、system.yaml の win32Dialogs が要る): 標準のダイアログのボタンを ID で(1 OK、2 キャンセル、6 はい、7 いいえ)。Win32 で読み・押す
+  # warnOk: { button: 2, in: AmountWarning }
 masks: [datetime, guid]                    # 既定。[] で無効
 ```
+
+ダイアログの規則（1.37A、X-3）: `title` / `class` / `text`（どれも正規表現）の、書いたものをすべて満たす最初の規則の ID。`uia` の端末では `class` は窓のクラス名、`text` は窓の子の Win32 の `Static` の文字を空白でつないだもの（標準のダイアログ・`MessageBox` の本文。WPF で作った窓には無いので空文字で比べる）。Web の端末は `title`（表示文）だけ。どれにも当たらない窓の ID は題名、題名が空なら `untitled <クラス>`（クラスの `[` から後は落とす。例 `untitled #32770`、`untitled HwndWrapper`）[仮案-67]。
+
+要素の `in`（1.37A、X-4、`uia`）: ダイアログの規則の ID。その ID に当たる窓の下を探す（主ウィンドウの下でなく）。ダイアログが無い間は見つからない。要素の `button`（1.37A、X-10、`uia`）: 標準のダイアログのボタンの ID（整数）。`in` と組で書き、`id` / `name` / `path` / `all` / `css` とは書かない。読める属性は `exists` / `enabled` / `text`。操作は `click` だけ。system.yaml の端末に `win32Dialogs: true` が要る（03 §3.1.3）。
+
+要素の `itemName`（1.40A、S-9 の W-9、`uia`）: `text` を書くと、この要素（一覧・コンボ・表・ツリー）の項目の名前を、項目の Name でなく**項目の中の最初の文字の要素（Text）の Name** にする。オブジェクトにバインドした項目の Name は `ToString()` になり（`DisplayMemberPath`・DataTemplate・GridView の列を使っていても同じ、S-9）、表示の名前で書けないための書き方。効くのは `items` / `selected` / `selectedItems` / 選択から読む `value` と、`select` / `addSelect` の項目の探し方。中に文字の要素が無い項目は Name のまま。**閉じているコンボの選ばれた項目**（`selected` / `value`）は中身が木に無く、コンボ自身も選択の欄の文字を出さないので Name（`ToString()`）のまま（S-9。`select` は開いてから探すので表示の名前で選べる）。仮想化で木に無い項目は、この名前では探せない（ItemContainer の検索は Name でしか探せない）[仮案-72]。
+
+要素の `cell`（1.40A、W-10、`uia`）: `{ row, column }`。`id` / `name` / `path` で表（Grid パターンを持つ要素: DataGrid、GridView の ListView）を指し、その中のセルを 1 つ読む・操作する。`row` は行の番号（0 から）か行の名前（行の項目の Name。表の要素の `itemName: text` があれば中の最初の文字）、`column` は列の番号（0 から）か見出しの文字。行の増減で位置が変わるので、表だけを保持し、**読むたびにセルを探し直す**。読める属性: `exists`（セルがある）、`value`（セルの ValuePattern、無ければ Name）、`text`（Name）、`checked`（セルか中の最初のチェックボックスの Toggle）、`enabled`。操作: `type`（セルの ValuePattern に設定。DataGrid ではそのまま値が確定した、S-9）、`click`（中にチェックボックスがあれば切り替え、無ければセルの Invoke）。`all` / `button` / `css` と一緒に書けない。見出しの文字と行の名前にはマスクをかけずに比べる [仮案-73]。
 
 主ウィンドウの見分け方 `main`（1.36A、X-2、`uia` の端末だけ）: `title`（窓の題名の正規表現。題名の無い窓は空文字で比べる）と `class`（窓のクラス名の正規表現）の、書いたものをすべて満たす持ち主の無い窓だけを主ウィンドウにする。書かなければ、持ち主の無い窓のうち題名のあるもの、無ければ題名の無いもの（03 §3.1.1）。起動し直した後の確認窓のように、主ウィンドウの代わりに出る窓をダイアログとして記録させたいときに書く（当てはまらない窓しか無い間は、記号の `dialog` にその窓の ID が入る）。題名の無い主ウィンドウは、書かなくても選ばれる（1.35A までは起動できなかった）。画面の規則は `exists` で書く（`title` は空の題名に当たる `^$` でもよい）。
 
@@ -220,13 +236,13 @@ explore:                     # 1.8A: steps の後に自動の探索を流す(06 
 
 起動の上書き `setup.launchWith`（1.30A、運用試行の改善案 T-3）: 端末の名前 → `args`（文字列）/ `env`（名前 → 値）。`args` は system.yaml の `args` を**置き換え**（足すと引数の順序・重なりの意味が対象ごとに違うため）、`env` は system.yaml の `env` に**重ねる**（同じ名前はシナリオが勝つ）。`${defs}` と `${env:NAME}` は system.yaml と同じく置き換えるが、置き換えは**起動するとき**にホストで行う（記録の `scenario.start` の定義には書いたままの形が残り、ホストの環境変数の値は入らない）。実行ファイル（`path`）・作業フォルダ・Web の `url` は変えられない（エージェントが起動するものを system.yaml に限るため）。効くのは、シナリオの準備の起動、故障の注入の起動し直し（`restart` / `kill` の後）、探索の再現・縮めのシナリオ（`setup` を写すので）。借りた端末（`--attach`）には効かない（起動しないため。実行の初めに `warning: launchWith for <端末> is ignored (attached)` を出す）。`check`・ライブ表示・観測はシナリオが無いので効かない。上書きの計算は `Core/Definitions/LaunchOverrides`（純粋関数）。
 
-ステップの中の順序: `wait` → `onlyIn`（1.8A、`on` の端末がこの状態でなければ、このステップを飛ばす。記録の `skip`）→ `do` → `parallel` → `quiet` → `reach` → `capture` → `hold`（1.20A、G-12。このステップを終えた後、その時間は次のステップに進まない。到達しなかったステップでは待たない。`parallel` の中には書けない）。`do` は `type` → `select` → `click` の順に、書いたものすべてを行う（1.8A。以前は1つだけ）。1.23A（機能案 P-6）: `goto`（URL、または今のページからの相対のパス。`${変数}` は使えるが `${secret:}` は使えない（履歴やサーバーのログに残るため））と `reload: true` は、Web の端末だけ・`do` に単独で書く。行き先は `launch.url` と同じオリジン（スキーム・ホスト・ポート）だけ [仮案-50]。ページの読み込み（`load`）まで待ち、10 秒で失敗（操作の失敗 → 中断）。記録の `action` は `op: goto`（`data.text` = 書いたままの行き先）/ `op: reload`。1.31A（運用試行の改善案 T-2）: `probe: <1 行>` は、対象のプローブの命令の受け口へその文を送る（`uia` / `log` の端末だけ、`do` に単独で書く）。押せる要素の無い対象（Canvas に描くゲームなど）を動かすため。`${変数}` と `${secret:}` は `type` と同じく置き換える（記録の `action` は `op: probe`、`data.text` は置き換える前の形）。対象がどう受け取ったかは、続く `reach` で確かめる（エージェントは書けたら成功とする [仮案-58]）。プローブが受け口を登録していなければ操作の失敗（中断）。故障の注入（`restart` / `kill`）は単独で書き、`on` は要らない。`quiet`（1.8A）は、状態記号が来なくなってからその時間待つ（最大 5 秒。行き先の状態が決まっていない操作の後に使う）。
+ステップの中の順序: `wait` → `onlyIn`（1.8A、`on` の端末がこの状態でなければ、このステップを飛ばす。記録の `skip`）→ `do` → `parallel` → `quiet` → `reach` → `capture` → `hold`（1.20A、G-12。このステップを終えた後、その時間は次のステップに進まない。到達しなかったステップでは待たない。`parallel` の中には書けない）。`do` は `type` → `select` → `click` の順に、書いたものすべてを行う（1.8A。以前は1つだけ）。1.39A（S-9 の W-6・W-7、UIA の端末だけ）: `expand: <要素>` / `collapse: <要素>`（ExpandCollapse パターン。ツリーのノード・Expander・コンボ・子のあるメニューの項目。パターンが無ければ操作の失敗 `element <要素> cannot be expanded`）と `addSelect: { <要素>: <項目> }`（複数選択の一覧で、今の選択を残して足す。SelectionItem の `AddToSelection`）。順序は `expand` → `type` → `select` → `addSelect` → `click` → `collapse`。Web の端末には書けない（検証の誤り）。探索の操作（`actions`）には書けない。`select` の広げ（1.39A、W-7、UIA）: (1) 項目は SelectionItem パターンを持つ子孫だけから名前で探す（1.38A までは名前の同じ中の文字（TextBlock）にも当たり `cannot be selected` で中断した）。(2) 見つからなければ ItemContainer パターンの `FindItemByProperty`（Name）で探し、仮想化で木に無い項目は `Realize` してから選ぶ（画面外の行）。(3) 項目を ` > ` でつないで書くと経路（`select: { tree: "Fruits > Apple" }`）: 途中の項目を順に探して開き（ExpandCollapse）、最後の項目を選ぶ。項目の名前に ` > ` を含むものは選べない [仮案-70]。UIA の端末で、ValuePattern が無く RangeValue パターンを持つ要素（Slider など）への `type` は、文字を数（不変カルチャ）として `SetValue` する（1.39A、W-6。数でなければ操作の失敗 `element <要素> needs a number`、範囲の外は UIA の誤りのまま）。1.23A（機能案 P-6）: `goto`（URL、または今のページからの相対のパス。`${変数}` は使えるが `${secret:}` は使えない（履歴やサーバーのログに残るため））と `reload: true` は、Web の端末だけ・`do` に単独で書く。行き先は `launch.url` と同じオリジン（スキーム・ホスト・ポート）だけ [仮案-50]。ページの読み込み（`load`）まで待ち、10 秒で失敗（操作の失敗 → 中断）。記録の `action` は `op: goto`（`data.text` = 書いたままの行き先）/ `op: reload`。1.31A（運用試行の改善案 T-2）: `probe: <1 行>` は、対象のプローブの命令の受け口へその文を送る（`uia` / `log` の端末だけ、`do` に単独で書く）。押せる要素の無い対象（Canvas に描くゲームなど）を動かすため。`${変数}` と `${secret:}` は `type` と同じく置き換える（記録の `action` は `op: probe`、`data.text` は置き換える前の形）。対象がどう受け取ったかは、続く `reach` で確かめる（エージェントは書けたら成功とする [仮案-58]）。プローブが受け口を登録していなければ操作の失敗（中断）。故障の注入（`restart` / `kill`）は単独で書き、`on` は要らない。`quiet`（1.8A）は、状態記号が来なくなってからその時間待つ（最大 5 秒。行き先の状態が決まっていない操作の後に使う）。
 
 不合格で止める `stopOnFailure`（1.35A、運用試行の改善案 U-2(A)、D-2-1）: 途中の判定（1 秒ごと、06 §6.1）で不合格の種類の指摘（`forbidden` / `constraint` / `agreement`）が 1 つでも確定したら、そのときのステップの待ち（`wait` / `quiet` / `reach` / `hold`）を打ち切り、後ろのステップと探索を行わずに後片付けへ進む。期限前の到達・制約は保留なので、それだけでは止まらない。**既定は true**（1.34A までは最後まで流していた。動きの変更）。シナリオに `false` を書くか、コマンド行の `--no-stop-on-failure` で今までどおり最後まで流す（`--stop-on-failure` / `--no-stop-on-failure` はシナリオより優先）。観測（`observe`）には効かない（人が操作している最中に打ち切らない）。探索の `explore.stopOnFailure`（探索の手順を選ぶのをやめる）は今までどおりで、シナリオの `stopOnFailure` は steps と探索の両方に効く。止めたときは出力・レポート・記録（`scenario.stop`）に理由を出し、後ろのステップは `not executed (stopped)` と出す（後ろは試していないことが分かるように）。
 
 早めにあきらめる `reach.giveUpAfter`（1.35A、U-2(B)、D-2-2 / D-2-3）: 次をすべて満たして `giveUpAfter` の間続いたら、`within` を待たずに到達しなかったことにする（指摘は同じ `unreached`、文は `gave up on …`、05 §5.2）: (1) 端末の今の画面が目当ての状態の `screen` と同じ、(2) 状態の `expect`（と `reach.expect`）のどれかが外れている、(3) **その端末の状態（読んでいる値すべて・画面・ダイアログ）が 1 つも変わっていない**（端末全体で見る。外れていないキーが動いていれば、まだ処理の途中とみなす。測り始めは待ちの開始と最後の変化の遅い方）。画面が違う間・値が動いている間・状態に `screen` が無いときはあきらめない。既定はモデルの `settings.reachGiveUpAfter`、それも無ければあきらめない（変化の無いまま遅れて正しい値が来る対象で早く止まりすぎないよう opt-in）。長い `within`（曲の終わりを待つ 3 分など）の到達に付けるとよい。規則は `Core/Judging/ReachWatch`（純粋関数）で、実行があきらめた時点を記録（`reach.giveup`）に残し、判定はその時点までで到達を判定する（rejudge でも同じ判定）。
 
-操作の前の待ち `settings.actWait`（1.36A、X-5、[仮案-59]）: `do` の `click` / `type` / `select` は、要素が見つかり押せる（enabled）ようになるまで、この時間まで待ってから操作する（既定 3s。Web の端末は 1.35A までも Playwright が 3 秒待っていたので、その上限をこの値にする）。起動の直後のように、窓は出たがまだ押せない間の操作で中断しない（S-8 では窓が出たのが 0.65 秒、押せるのが 1.0 秒だった）。待った時間は記録の `action` の `data.waitedMs`。上限で押せなければ今までどおり操作の失敗（中断）で、文に `(waited 3.0s)` を付ける。`"0s"` で待たない。
+操作の前の待ち `settings.actWait`（1.36A、X-5、[仮案-59]）: `do` の `click` / `type` / `select` は、要素が見つかり押せる（enabled）ようになるまで、この時間まで待ってから操作する（既定 3s。Web の端末は 1.35A までも Playwright が 3 秒待っていたので、その上限をこの値にする）。起動の直後のように、窓は出たがまだ押せない間の操作で中断しない（S-8 では窓が出たのが 0.65 秒、押せるのが 1.0 秒だった）。待った時間は記録の `action` の `data.waitedMs`。上限で押せなければ今までどおり操作の失敗（中断）で、文に `(waited 3.0s)` を付ける。`"0s"` で待たない。 1.38A（W-11）: UIA の端末で、読み取り専用の欄（ValuePattern の `IsReadOnly`）への `type` は待たずに操作の失敗 `element <要素> is read-only`（1.37A までは UIA の例外の文 `Operation is not valid due to the current state of the object.` だった、S-9）。
 
 故障の後の到達（1.36A、X-1、Q-1、[仮案-62]）: 故障の注入（`restart` / `kill`）の後の最初の到達（注入したステップ自身の `reach`、または注入の後で最初に `reach` を持つステップ）は、**注入より後に端末の状態が変わってから**満たしたものだけを数える。注入の直後、まだ何も気づいていない端末が前の状態のまま到達を通してしまう（試用 E: サーバーの再起動の 23ms 後に、切断に気づく前の状態で「再接続した」が通り、再接続は一度も確かめていなかった）のを防ぐ。故障に関係しない端末が変わらないことを確かめるときは `reach.allowUnchanged: true`。実行の待ちと判定（05 §5.2）が同じ規則を使う。
 
@@ -240,8 +256,15 @@ explore:                     # 1.8A: steps の後に自動の探索を流す(06 
 
 スキーマ（読み込み時）に加えて、端末・エージェント・状態・コマンドの参照、正規表現、時間の書き方、`do` と `forbidden` の「1つだけ」、制約の `data` の参照先の端末、シナリオ ID の重複を調べる。1.8A から: 故障が system.yaml の `faults` で許可されていること、`parallel` の中身（2つ以上、`on` / `do` / `wait` / `note` だけ）、探索の設定（手数が正、割合が 0〜1、端末に `actions` があること）、探索の操作（`click` / `type` / `select` のどれか、または単独の `goto` / `reload`（1.24A、Web の端末だけ）、値の候補は `values` か `from` のどちらか1つ、`from` の参照先の端末、同じ状態で名前が重ならないこと）。1.25A から: `covered` 属性（03 §3.1.2）を UIA の端末の `expect`（状態・禁止状態・制約の `then.expect`・`reach.expect`）に書いていないこと。1.5A から: 出来事の `log` / `probe` の「1つだけ」、ログの出来事はログの端末だけ、制約のきっかけの「1つだけ」、参照する出来事が `events` にあること、出来事の側の `data` が `event.<名前>` でログのパターンにそのグループがあること。
 
+1.37A: ダイアログの規則に `title` / `class` / `text` の少なくとも 1 つがあり正規表現であること、`class` / `text` は `uia` の端末だけ。要素の `in` が同じ端末のダイアログの規則の ID であること、`uia` の端末だけ。`button` は正の整数で、`in` があり、`id` / `name` / `path` / `all` / `css` が無いこと、その端末が `uia` で `win32Dialogs: true` であること。`win32Dialogs` は `uia` の端末だけ。
+
 ## 4.6 未決事項・仮案
 
+- [仮案-70] `select` の経路は項目の名前を ` > ` でつないで書く（1.39A、W-7）。代案: リストで書く（`select: { tree: [Fruits, Apple] }`。`select` の値の型が変わる）/ 区切りを `/`（日付の `2026/12/24` と重なる）。確かめる条件: 実際の対象のツリーで書きやすいか、名前に ` > ` を含む項目が無いか
+- [仮案-71] 複数選択への追加は別の操作 `addSelect` にする（1.39A、W-7）。代案: `select` にリストを書くと全部を選ぶ（値の型が変わる）。確かめる条件: 実際の対象の複数選択の一覧で困らないか
+- [仮案-72] 項目の名前を中の最初の文字の要素から取る `itemName: text`（1.40A、W-9）。代案: 中のすべての文字をつなぐ（GridView の行が `Apple 1` になる）/ 項目の Name を正規表現で置き換える。確かめる条件: 実際の対象の DataTemplate で、最初の文字が名前になっているか
+- [仮案-73] 表のセルは要素の `cell: { row, column }`（行は番号か名前、列は番号か見出し）で、読むたびに探し直す（1.40A、W-10）。代案: 列ごとに `all` で読む（行と列の組が分からない）/ 表全体を 2 次元の値で読む属性（大きな表で記号が重い）。確かめる条件: 実際の対象の表（数百行、列の並べ替え）で速さと書きやすさ
+- [仮案-67] ダイアログの規則は `title` / `class` / `text` の書いたものすべてで当て、どれにも当たらない題名の無い窓の ID は `untitled <クラス>`（1.37A、X-3）。代案: 本文の先頭を ID にする（文言が変わると ID が変わる）/ 当たらない窓は空の ID（1.36A まで。何の窓か分からない、試用 E の Q-4）。
 - 第一版では、期待値に変数（`${num}`）は使えない（`do` の文字列だけ）。
 - [仮案-09] 未定義の状態の落ち着き時間 500ms。
 - [仮案-59] 操作の前の待ちの上限 `actWait` の既定 3s（1.36A、X-5）。Web の端末の上限と揃えた。代案: 1s（遅い対象で中断が残る）/ 10s（本物の「押せない」不具合の中断が遅れる）。確かめ方: 夜間の実行で `waitedMs` の分布を見る。

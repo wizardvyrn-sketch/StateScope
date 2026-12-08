@@ -1,0 +1,11 @@
+schema: 1
+scenario: j-modal-type-wf-win32
+title: "1.37A: a WinForms setter opens the MessageBox twice (TextChanged fires twice); both answered"
+setup: { launch: [wf] }
+steps:
+  - { on: wf, reach: { state: Ready, within: 5s } }
+  - { on: wf, do: { type: { wfAmount: "999" } } }
+  - { on: wf, reach: { state: AmountAsked, within: 3s } }
+  - { on: wf, do: { click: warnOk }, note: first box }
+  - { on: wf, do: { click: warnOk }, note: "second box (waits until it is there)" }
+  - { on: wf, reach: { state: Warned, within: 3s } }

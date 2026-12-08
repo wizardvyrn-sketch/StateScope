@@ -59,6 +59,9 @@ public sealed record TerminalConfig
     /// <summary>読む「要素.属性」のキー。</summary>
     public required List<string> Watch { get; init; }
 
+    /// <summary>1.42A(N-2): 操作する要素のキー(読まない)。エージェントは参照要素と一緒に先に探し、操作に使い回す([仮案-74]、03 §3.1.3)。</summary>
+    public List<string> Targets { get; init; } = new();
+
     public int PollMs { get; init; } = 100;
 
     /// <summary>送るプローブの出来事の名前(モデルの events に書いたものだけ。1.5A)。</summary>
@@ -66,6 +69,9 @@ public sealed record TerminalConfig
 
     /// <summary>許可した故障の注入(system.yaml の faults。1.8A)。エージェントは kill をこれに kill があるときだけ受ける。</summary>
     public List<string> Faults { get; init; } = new();
+
+    /// <summary>1.37A(X-10): 標準のダイアログのボタンを Win32 の WM_COMMAND で押してよい(system.yaml の win32Dialogs)。</summary>
+    public bool Win32Dialogs { get; init; }
 }
 
 /// <summary>要求の名前(op)。</summary>

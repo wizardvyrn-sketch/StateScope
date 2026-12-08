@@ -1,0 +1,21 @@
+schema: 1
+scenario: crop-large
+title: 大きい画像(1600x1200、約 2 MB)を続けて 2 回送り、1 回目は切り出し、2 回目はキャンセルする(2026-12-08)
+# 2 台構成では画像も切り出しも LAN を通る。転送の時間は記録(events.jsonl)と report.html の時系列で見る
+setup:
+  reset: [reset-db]
+  launch: [server, jobs, admin, cropper]
+steps:
+  - { on: cropper, reach: { state: Waiting, within: 10s } }
+  - { on: admin, reach: { state: Ready, within: 10s } }
+  - { on: admin, do: { click: btnSendLarge }, reach: { state: ImageSent, within: 3s } }
+  - { on: cropper, reach: { state: Editing, within: 5s, expect: { lblJob.text: J0001, lblImageSize.text: "1600 x 1200" } } }
+  # 下の端まで。X と Y を違う値にする(同じだと crop-offset のような縦横の取り違えが見えない)
+  - { note: 下の端まで, on: cropper, do: { type: { txtX: "600", txtY: "700", txtW: "600", txtH: "500" } }, reach: { state: Editing, within: 2s } }
+  - { on: cropper, do: { click: btnCrop }, reach: { state: Saved, within: 5s, expect: { lblLast.text: "J0001 を保存しました (600 x 500)" } } }
+  - { on: jobs, reach: { state: Saved, within: 3s, expect: { last.job: J0001, last.size: 600x500 } } }
+  - { note: 2 回目, on: admin, do: { click: btnSendLarge }, reach: { state: ImageSent, within: 3s } }
+  - { on: cropper, reach: { state: Editing, within: 5s, expect: { lblJob.text: J0002 } } }
+  - { on: cropper, do: { click: btnCancel }, reach: { state: Canceled, within: 5s, expect: { lblLast.text: "J0002 をキャンセルしました" } } }
+  - { on: jobs, reach: { state: Canceled, within: 3s, expect: { last.job: J0002 } } }
+  - { wait: 2s, note: 端末間の制約の期限まで待つ }

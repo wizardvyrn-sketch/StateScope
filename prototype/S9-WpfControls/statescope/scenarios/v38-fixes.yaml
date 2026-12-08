@@ -1,0 +1,20 @@
+schema: 1
+scenario: v38-fixes
+stopOnFailure: false
+setup: { launch: [app] }
+steps:
+  - { on: app, reach: { state: Ready, within: 10s } }
+  - { on: app, reach: { state: ReadAll, within: 2s, expect: { radA.checked: false, cmbPre.selected: South, cmbPre.selectedItems: [South], tabs.selected: General, lst.selectedItems: [], txt.selectedItems: { isNull: true } } }, continueOnFailure: true, note: "W-1 / W-2 before any action" }
+  - { on: app, do: { click: radB }, reach: { state: ReadAll, within: 2s, expect: { radB.checked: true, radA.checked: false } }, continueOnFailure: true, note: "W-1 radio" }
+  - { on: app, do: { click: chk3 } }
+  - { on: app, do: { click: chk3 }, reach: { state: ReadAll, within: 2s, expect: { chk3.checked: indeterminate } }, continueOnFailure: true, note: "W-1 three-state" }
+  - { on: app, do: { click: chk }, reach: { state: ReadAll, within: 2s, expect: { chk.checked: true } }, continueOnFailure: true }
+  - { on: app, do: { select: { tabs: Detail } }, reach: { state: ReadAll, within: 2s, expect: { tabs.selected: Detail, tabDetail.checked: true } }, continueOnFailure: true, note: "W-2 tabs" }
+  - { on: app, do: { select: { lstMulti: Two } }, reach: { state: ReadAll, within: 2s, expect: { lstMulti.selectedItems: [Two], lstMulti.selected: Two } }, continueOnFailure: true }
+  - { on: app, do: { type: { pwd: secret } }, reach: { state: ReadAll, within: 2s, expect: { pwd.value: filled } }, continueOnFailure: true, note: "W-3 password" }
+  - { on: app, do: { select: { cmb: Banana } }, reach: { state: ReadAll, within: 2s, expect: { cmb.selected: Banana, log.text: cmb=Banana } }, continueOnFailure: true }
+  - { on: app, do: { click: popupToggle }, reach: { state: ReadAll, within: 2s, expect: { popupItem.exists: true } }, continueOnFailure: true, note: "W-8 popup is not a dialog" }
+  - { on: app, do: { click: popupItem }, reach: { state: ReadAll, within: 2s, expect: { log.text: popupItem } }, continueOnFailure: true }
+  - { on: app, do: { click: menuFile }, reach: { state: ReadAll, within: 2s, expect: { menuOpen.exists: true } }, continueOnFailure: true, note: "W-8 submenu is not a dialog" }
+  - { on: app, do: { click: menuOpen }, reach: { state: ReadAll, within: 2s, expect: { log.text: menuOpen } }, continueOnFailure: true }
+  - { on: app, do: { click: openBorderless }, reach: { state: Borderless, within: 2s }, continueOnFailure: true, note: "a borderless window is still a dialog" }

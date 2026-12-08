@@ -14,7 +14,7 @@ StateScope makes debugging and regression-testing **multi-client systems** (seve
   - "needs review" items expose gaps between the specification and the implementation;
   - checks that needed several people watching several screens run unattended, with evidence attached.
 
-> **Status: 1.36A — pre-release.** Works end to end on the bundled sample system (WPF + WinForms + web + server), was evaluated on two open-source web applications, and was tried on an open-source native (Qt) multi-client system. Tested on the development PC, plus a sample run from the package on one more PC; many design choices are still tentative and the tool has not yet been used on a real project. Interfaces and file formats may change without notice. Version history: [docs/Version.md](docs/Version.md).
+> **Status: 1.42A — pre-release.** Works end to end on the bundled sample system (WPF + WinForms + web + server), was evaluated on two open-source web applications, and was tried on an open-source native (Qt) multi-client system. Tested on the development PC, plus a sample run from the package on one more PC; many design choices are still tentative and the tool has not yet been used on a real project. Interfaces and file formats may change without notice. Version history: [docs/Version.md](docs/Version.md).
 
 ## What it does
 
@@ -92,10 +92,12 @@ powershell -ExecutionPolicy Bypass -File deploy/build.ps1
 
 ## Known limitations
 
-- Tested on the development PC (host, agent and sample on the same machine), plus a sample run from the package on one more PC. Web terminals were checked with installed Edge and Chrome and with Playwright's Firefox. Multiple PCs over a LAN, the tray mode and starting at logon are untested.
+- Tested on the development PC (host, agent and sample on the same machine), plus a sample run from the package on one more PC, and the sample split across two machines (the PC and a VirtualBox VM on it, `sample/lan/`). On the two machines the planted race between two near-simultaneous registrations is caught in only about half of the runs, because the VM's UI Automation calls are slower; a timed `parallel` is planned. Web terminals were checked with installed Edge and Chrome and with Playwright's Firefox. Multiple PCs over a LAN, the tray mode and starting at logon are untested.
 - Communication between host and agent is LAN-only and **not encrypted** (shared-token auth + host-IP allow list). Do not expose the agent to untrusted networks. See [SECURITY.md](SECURITY.md).
 - WPF evidence screenshots show a blank client area while the display is off (start the agent with `--keep-awake` on test PCs; it keeps the display on without synthetic input, but an inactivity lock enforced by policy still applies); while a screen saver runs, UI Automation operations take about 2 seconds each and timing-sensitive checks can miss bugs (the agent warns before a run).
 - Element lookup right after a screen change can be slow on very large UIs (thousands of elements); measured only on small screens. UIA `all: true` searches again at every read — narrow it with `path`.
+- If the target opens a modal dialog while handling a UIA call (for example in a text-changed handler during `type`, or a WinForms button handler), the target's UI Automation stalls until the dialog closes. Since 1.37A the action returns as pending and the run goes on (the dialog is judged from window titles, classes and text); a standard dialog (`MessageBox`, class `#32770`) can be answered with a Win32 button element on terminals that allow it (`win32Dialogs: true`). A modal built with WPF / WinForms controls cannot be answered while it blocks (answer it through a probe command instead). Checked on the bundled sample and a small WPF / WinForms test app only.
+- WPF standard controls were surveyed on one test app (spike S-9, `prototype/review/spike-S-9-2026-12-08.md`). Not yet possible: reading the off-screen rows of a virtualized list (selecting them works since 1.39A), typing into a rich text box. List items bound to objects are named by their `ToString()` unless the element says `itemName: text` (1.40A); a closed combo box still shows `ToString()` for its selected item. Toggling a check box through UI Automation does not raise its `Click` event. Context menus cannot be opened (no synthetic input). WinForms and third-party controls were not surveyed.
 - The desktop app was checked at 100% display scaling with one agent. Saving Setup rewrites `system.yaml` without its comments (the previous file is kept as `system.yaml.bak`).
 - Observing manual tests: actions outside the watched screens trigger constraints only if the model ties them to an internal event. Data-source terminals (`adapter: http`) read only unauthenticated GET endpoints and poll, so very short intermediate states can be missed.
 - Rejudging a past run can only use values that were recorded.
@@ -141,7 +143,7 @@ MIT — see [LICENSE](LICENSE). Third-party packages keep their own licenses: [T
   - 「要確認」が、仕様と実装のすき間を見せる。
   - 何人もで何台もの画面を見張っていた確認を、証拠付きで無人で流せる。
 
-> **状態: 1.36A — 公開前の試行版。** 同梱のサンプルシステム（WPF・WinForms・Web・サーバー）で端から端まで動き、OSS の Web アプリ 2 つで評価し、OSS のネイティブ（Qt）のクライアント複数のシステムで試した。確かめたのは開発に使う PC と、配布物でサンプルを流したもう 1 台の PC だけで、多くの決定は仮案のまま、実案件での運用はまだ。形式や使い方は予告なく変わる。版の履歴は [docs/Version.md](docs/Version.md)。
+> **状態: 1.42A — 公開前の試行版。** 同梱のサンプルシステム（WPF・WinForms・Web・サーバー）で端から端まで動き、OSS の Web アプリ 2 つで評価し、OSS のネイティブ（Qt）のクライアント複数のシステムで試した。確かめたのは開発に使う PC と、配布物でサンプルを流したもう 1 台の PC だけで、多くの決定は仮案のまま、実案件での運用はまだ。形式や使い方は予告なく変わる。版の履歴は [docs/Version.md](docs/Version.md)。
 
 ### できること
 
@@ -200,10 +202,12 @@ UI の操作を台本にした試験（Selenium・Playwright のスクリプト�
 
 ### 既知の制限
 
-- 確かめたのは、開発に使う PC（ホスト・エージェント・サンプルを同じ PC）と、配布物でサンプルを流したもう 1 台の PC だけ。Web の端末は、インストール済みの Edge・Chrome と Playwright の Firefox で確かめた。LAN の複数の PC、トレイ常駐、ログオン時の起動は未確認。
+- 確かめたのは、開発に使う PC（ホスト・エージェント・サンプルを同じ PC）と、配布物でサンプルを流したもう 1 台の PC、サンプルを 2 台（PC とその上の VirtualBox の VM、`sample/lan/`）に分けた構成だけ。2 台の構成では、ほぼ同時の 2 つの登録の競合（仕込みバグ）を見つけるのは半分ほどの回だけ（VM の UI Automation の呼び出しが遅いため。時刻を合わせる `parallel` を予定）。Web の端末は、インストール済みの Edge・Chrome と Playwright の Firefox で確かめた。LAN の複数の PC、トレイ常駐、ログオン時の起動は未確認。
 - ホストとエージェントの通信は LAN 内専用で、**暗号化しない**（共有トークンの認証と、ホストの IP の許可）。信頼できないネットワークにエージェントを出さない（[SECURITY.md](SECURITY.md)）。
 - ディスプレイの電源が切れている間は、WPF の証拠のスクリーンショットの中身が白くなる。試験 PC ではエージェントを `--keep-awake` で起動する（疑似の入力は使わないので、ポリシーで決まった無操作のロックは止まらない）。スクリーンセーバーの間は UIA の操作が 1 回 2 秒ほどかかり、時間に敏感な検出が弱くなる（実行の前に警告が出る）。
 - 非常に大きな画面（数千の要素）では、画面が変わった直後の要素の探し直しが遅いことがある（小さな画面でだけ測った）。UIA の `all: true` は読むたびに探し直すので、`path` で範囲を絞る。
+- 対象が UIA の呼び出しの処理の中でモーダルのダイアログを開くと（`type` の入力の変更の処理の中、WinForms のボタンの処理など）、閉じるまで対象の UI Automation が止まる。1.37A から操作は「途中」で返って実行は続き（ダイアログは窓の題名・クラス・本文で判定する）、標準のダイアログ（`MessageBox`、クラス `#32770`）は許可した端末（`win32Dialogs: true`）で Win32 のボタンの要素で答えられる。WPF / WinForms の部品で作ったモーダルは、止まっている間は答えられない（プローブの命令で答える）。確かめたのは同梱のサンプルと小さな WPF / WinForms の試験用アプリだけ。
+- WPF の標準コントロールは、1 つの試験用アプリで調べた（スパイク S-9、`prototype/review/spike-S-9-2026-12-08.md`）。まだできないこと: 仮想化した一覧の画面外の行を読むこと（選ぶのは 1.39A からできる）、リッチテキストへの入力。オブジェクトにバインドした一覧の項目の名前は、要素に `itemName: text`（1.40A）を書かなければ `ToString()` になる。閉じているコンボの選ばれた項目は `ToString()` のまま。UI Automation でチェックボックスを切り替えても `Click` のイベントは起きない。右クリックのメニューは開けない（疑似の入力を使わないため）。WinForms とサードパーティのコントロールは調べていない。
 - デスクトップ画面は、表示倍率 100%・エージェント 1 台でだけ確かめた。設定の保存は `system.yaml` を書き直すので、コメントが残らない（元のファイルは `system.yaml.bak` に残す）。
 - 手動試験の見張り: 見張っている画面の外の操作は、モデルが内部の出来事に結び付けたときだけ制約のきっかけになる。データ源の端末（`adapter: http`）は認証の無い GET だけを周期的に読むので、ごく短い途中の状態は読み落とす。
 - 過去の実行の再判定に使えるのは、記録にある値だけ。

@@ -297,4 +297,23 @@ public class EventTests
         Assert.Empty(d.Validate());
         Assert.Contains("lblAllText.text", d.WatchKeys("display"));
     }
+
+    [Fact]
+    public void Operated_elements_are_sent_to_the_agent_as_targets()
+    {
+        // 1.42A(N-2): シナリオの do(parallel の中も)とモデルの探索の操作の要素。読む要素ではない
+        var d = DefinitionSet.Load(CliTests.SampleDefs());
+        var keys = d.ActionKeys("reception2");
+        Assert.Contains("btnSubmit", keys);  // concurrent-register の do: { click: btnSubmit }
+        Assert.Contains("txtName", keys);    // do: { type: { txtName: ... } }
+        Assert.Contains("btnNew", keys);
+        Assert.DoesNotContain("btnSubmit.enabled", keys);
+        d.Scenarios.Add(new ScenarioDef
+        {
+            Scenario = "par",
+            Steps = [new StepDef { Parallel = [new StepDef { On = "display", Do = new ActionDef { Click = "btnInParallel" } }] }],
+        });
+        Assert.Contains("btnInParallel", d.ActionKeys("display"));
+        Assert.DoesNotContain("btnInParallel", d.ActionKeys("reception2"));
+    }
 }

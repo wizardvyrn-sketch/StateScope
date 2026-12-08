@@ -10,7 +10,7 @@ param([string]$Scenario = '', [string]$Bugs = '', [switch]$KeepAgent)
 $ErrorActionPreference = 'Stop'
 # the planted bugs of the sample (keep in step with Bugs.On("...") in sample/Shared and Server, sample/README.md)
 $knownBugs = @('slow-display', 'double-register', 'cancel-no-notify', 'name-exception', 'flash-dialog', 'crash-input',
-    'race-number', 'stale-notify', 'recall-no-notify', 'cancel-reuse')
+    'race-number', 'stale-notify', 'recall-no-notify', 'cancel-reuse', 'display-no-reconnect', 'name-check-modal')
 $bugList = @($Bugs -split '[,\s]+' | Where-Object { $_ })
 $unknown = @($bugList | Where-Object { $knownBugs -notcontains $_ })
 if ($unknown.Count -gt 0) { throw "unknown bug name(s): $($unknown -join ', '). Known: $($knownBugs -join ', ')" }

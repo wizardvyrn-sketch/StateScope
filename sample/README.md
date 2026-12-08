@@ -1,15 +1,19 @@
 # sample/
 
-StateScope の検証用のマルチクライアントシステム「受付・呼出システム」（concept §5.5, U-1）と、その定義ファイル。
+StateScope の検証用のマルチクライアントシステム「受付・呼出システム」（concept §5.5, U-1）と、その定義ファイル。2026-12-08 から、画像を利用者の端末に送って切り出してもらう流れ（下の「画像の切り出し」）も持つ。
 
 | フォルダ | 内容 |
 |---|---|
 | `Server/` | ASP.NET Core ＋ SQLite。端末への通知は SignalR。管理画面（Web: 呼び出し、取消）もここから配る。ログは JSON（1行1件）でファイルに出す |
-| `Reception/` | 受付端末（WPF）。ホーム → 入力 → 完了。受付番号を発行する。プローブ SDK（C#）で `app.sending` などを申告する。1.31A: プローブへの命令 `new`（ホームの「新規受付」と同じ。シナリオ `name-symbol` が `do: { probe: new }` で使う） |
+| `Reception/` | 受付端末（WPF）。ホーム → 入力 → 完了。起動の準備として、窓が出てから 0.8 秒は「新規受付」を押せない（バグではない。操作が押せるまで待つことを確かめるため）。受付番号を発行する。プローブ SDK（C#）で `app.sending` などを申告する。1.31A: プローブへの命令 `new`（ホームの「新規受付」と同じ。シナリオ `name-symbol` が `do: { probe: new }` で使う） |
 | `Display/` | 呼出表示端末（WinForms）。待ちの番号（`lstWaiting`）と呼出中の番号（`lblCalling`）。画面 ID をプローブで申告する |
+| `Cropper/` | 切り出し端末（WPF、2026-12-08）。サーバーから届いた画像の範囲（X・Y・幅・高さ。画像の上のドラッグでも決まる）を決めて「切り出す」と、切り出した PNG をサーバーに送る。「キャンセル」では何も送らず、取り消しだけを伝える。プローブで `crop.requested` / `crop.canceled` を申告する |
 | `Shared/Bugs.cs` | 仕込んだバグのスイッチ |
+| `Shared/TestImage.cs` | 切り出しの題材の画像（作り物の画素。どの画素も名前と座標から計算できる）と、PNG の書き出し・読み込み。サーバーはこれで、受け取った切り出しが依頼した範囲の画素と一致するかを確かめる |
 | `statescope/` | このシステム用の定義ファイル: `system.yaml`, `screens/`, `model/`, `scenarios/` |
-| `eval.ps1` | 検出率・誤検出の計測（バグなし＋バグ1つずつ） |
+| `eval.ps1` | 検出率・誤検出の計測（バグなし＋バグ1つずつ）。見つけるはずのシナリオと照らし、見逃し・バグ無しでの不合格があれば終了コード 1。`-Defs` で別の定義（2 台構成など）で流す |
+| `nightly.ps1` | 夜間の無人運用の 1 晩分（タスク スケジューラーから）。エージェントの応答を確かめ、`eval.ps1` を流し、`runs/nightly-<日時>.md` に結果・ロックの状態・遅延・時計のずれ・証拠の画像の数を書く |
+| `lan/` | 端末を 2 台の Windows（PC と VM など）に分けて動かす仕組みと手順書（[lan/README.md](lan/README.md)）。`make-defs.ps1` が 2 台構成の定義 `statescope-lan/`（Git の対象外）を作る |
 
 ## 動かし方（1台の PC で5端末）
 
@@ -45,11 +49,39 @@ dotnet run --project src/StateScope.Host -- run sample/statescope
 | `stale-notify` | server | 登録の前に作った一覧を表示端末に通知する（新しい番号が表示に出ないまま、次の変化まで食い違う。1.6A） | register。見張りでは一致の規則（表示とサーバーのデータ）で見つかる |
 | `recall-no-notify` | server | 続けて呼び出したとき（前の呼出が残っているとき）は表示端末に通知しない（1.5A） | call-twice。管理画面の状態は Called のままなので、状態に入ったことをきっかけにする制約では見えない |
 | `cancel-reuse` | server | 取消のたびに番号の数を1つ戻す（2件受け付けて1件目を取り消してから受け付けると、2件目と同じ番号になる。順序のバグ、1.8A） | どのシナリオでも出ない（書いていない順序）。自動の探索（`explore`）で見つける |
+| `display-no-reconnect` | display | サーバーが起動し直した後につなぎ直さない（自動の再接続を付けない。古い一覧を出し続ける。試用 E で見つかった型） | server-restart（表示端末の到達が、変化の無いまま 12 秒であきらめる `giveUpAfter`） |
+| `name-check-modal` | reception | 名前に `!` を入れた時点で、入力の変更の処理の中でモーダルの「エラー」を出す（S-8 の d と同じ形） | name-symbol（禁止のダイアログで不合格。1.37A から入力は「途中」で返る。1.36A までは値の設定の呼び出しが戻らず 18 秒後に中断した） |
+| `slow-image` | server | 切り出しの画像の転送を 4 秒遅らせる | crop-save, crop-cancel, crop-large（送った画像が 3 秒以内に端末で開く制約） |
+| `crop-offset` | cropper | 縦の位置に横の位置を使って切り出す（依頼した範囲と違う画素を送る） | crop-save, crop-large（サーバーの画素の検査がエラーのログを出す。データ源 `jobs` の禁止状態でも見える） |
+| `cancel-uploads` | cropper | キャンセルでも今の範囲の切り出しを送る（画面は「キャンセルしました」なのに、サーバーに保存される） | crop-cancel, crop-large（キャンセルが 2 秒以内にサーバーで取り消される制約、保存したら端末が「保存しました」になる制約） |
 
 ```powershell
 $env:SAMPLE_BUGS = "slow-display"; dotnet run --project src/StateScope.Host -- run sample/statescope
-powershell -File sample/eval.ps1     # すべてのバグを順に（10 分ほど）
+powershell -File sample/eval.ps1     # すべてのバグを順に（12 分ほど）
 ```
+
+`eval.ps1` は、バグごとに「合格しないはずのシナリオ」（スクリプトの `$Expect`）と、出力に出るはずの文（`$ExpectText`: `display-no-reconnect` では `gave up on Listing`）を照らし、表の `check` の列と最後の行（`check: N ok, M missed or unexpected, K flaky miss`）に出す。見逃しか、バグ無しでの不合格があれば終了コード 1。`race-number` は 2 台の登録の間隔に依るので、見逃しても `missed (flaky)` として数えない。`cancel-reuse` は探索でだけ見つかるので照らさない。
+
+起動し直しのシナリオ `server-restart`（S1、2026-12-07）: 起動の直後に「新規受付」を押し（0.8 秒の準備を待つ）、1 件受け付けた後にサーバーを起動し直し、表示端末がつなぎ直して（`再接続中` → `接続中`）一覧を読み直すことと、その後の受付が表示に出ることを確かめる。操作が押せるまで待つ（1.36A X-5）、故障の後の到達（1.36A X-1）、早めにあきらめる到達の実行時（1.35A `giveUpAfter`）を関門で通るためのシナリオ。
+
+## 画像の切り出し（2026-12-08）
+
+利用者の端末へ画像を送り、利用者が範囲を決めて切り出し、サーバーが取り込む流れ。2 台構成では切り出し端末が VM で動くので、画像（`photo-b` は約 2 MB）と切り出した PNG が LAN を通る。
+
+1. 管理画面の「画像 A」（`btnSendImage`、640x480）か「画像 B」（`btnSendLarge`、1600x1200）で依頼 `J0001…` を作る。サーバーは SignalR で切り出し端末に知らせ、ログに `image sent J0001 photo-a 640x480` を出す。
+2. 切り出し端末は画像を取り（`image delivered`）、編集の画面を出す。範囲が画像の外なら「切り出す」を押せない（状態 `Invalid`）。
+3. 「切り出す」: 端末が切り出した PNG を `POST /api/jobs/{job}/result?x=&y=&w=&h=` で送る。サーバーは画素を検査して `<db>.crops/J0001.png` に保存し、`crop saved J0001 200x150 at 40,100 match` を出す（合わなければ `mismatch` とエラーのログ）。
+4. 「キャンセル」: 何も送らず `POST /api/jobs/{job}/cancel`。サーバーは `crop canceled J0001` を出し、画像を保存しない。
+
+| 定義 | 内容 |
+|---|---|
+| `system.yaml` の `cropper` | 切り出し端末（UIA）。2 台構成では VM（`make-defs.ps1` の既定の VM の端末に入れた） |
+| `system.yaml` の `jobs` | データ源（`GET /api/jobs`）。最後の依頼の状態・大きさ・ファイルの有無、キャンセルしたのに画像がある依頼の数、画素が合わない依頼の数 |
+| `model/cropper.yaml` | 切り出し端末の状態（待機・受信中・編集・範囲の誤り・送信中・保存しました・キャンセルしました）と `jobs` の状態・禁止状態 |
+| `model/constraints.yaml` | 送った画像が 3 秒以内に開く／切り出すと決めた範囲が 2 秒以内に同じ大きさで保存される／キャンセルが 2 秒以内に取り消される／保存したら端末が「保存しました」になる |
+| `scenarios/crop-save.yaml`・`crop-cancel.yaml`・`crop-large.yaml` | 保存、キャンセル、大きい画像を続けて 2 回（保存とキャンセル） |
+
+範囲は UIA の値の設定（`type: { txtX: "40", … }`）で入れるので、合成の入力は要らない。人が試すときは画像の上をドラッグしてもよい。
 
 ## 自動の探索（1.8A）
 

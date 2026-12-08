@@ -1,0 +1,7 @@
+schema: 1
+scenario: b11-virtual
+stopOnFailure: false
+setup: { launch: [app] }
+steps:
+  - { on: app, reach: { state: Ready, within: 10s } }
+  - {"on": "app", "do": {"select": {"lstVirt": "Item 0500"}}, "note": "not realized", "reach": {"state": "ReadAll", "within": "2s", "expect": {"log.text": "lstVirt=Item 0500"}}, "continueOnFailure": true}

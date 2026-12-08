@@ -142,8 +142,19 @@ public sealed class ActionDef
     /// <summary>要素 → 入力する文字列。</summary>
     public Dictionary<string, string>? Type { get; set; }
 
-    /// <summary>要素 → 選ぶ項目の表示名。</summary>
+    /// <summary>
+    /// 要素 → 選ぶ項目の表示名。1.39A(W-7、UIA): 項目を " &gt; " でつなぐと経路(途中を開いて最後を選ぶ、ツリー)[仮案-70]。
+    /// </summary>
     public Dictionary<string, string>? Select { get; set; }
+
+    /// <summary>1.39A(W-7、UIA だけ): 要素 → 今の選択を残して足す項目(複数選択の一覧、AddToSelection)[仮案-71]。</summary>
+    public Dictionary<string, string>? AddSelect { get; set; }
+
+    /// <summary>1.39A(W-6、UIA だけ): 開く要素(ExpandCollapse。ツリーのノード・Expander・コンボ・メニュー)。type などより先に行う。</summary>
+    public string? Expand { get; set; }
+
+    /// <summary>1.39A(W-6、UIA だけ): 閉じる要素。click の後に行う。</summary>
+    public string? Collapse { get; set; }
 
     /// <summary>故障の注入: この端末の対象アプリを閉じて起動し直す(1.8A)。</summary>
     public string? Restart { get; set; }
@@ -162,6 +173,12 @@ public sealed class ActionDef
     /// ${変数} と ${secret:} は type と同じく置き換える。届いたかは続く reach で確かめる。
     /// </summary>
     public string? Probe { get; set; }
+
+    /// <summary>要素への操作(click / type / select / addSelect / expand / collapse)があるか。</summary>
+    public bool HasElementAction => Click is not null || Type is not null || Select is not null || AddSelect is not null || Expand is not null || Collapse is not null;
+
+    /// <summary>UIA の端末だけの操作(1.39A: addSelect / expand / collapse)があるか。</summary>
+    public bool HasUiaOnlyAction => AddSelect is not null || Expand is not null || Collapse is not null;
 
     /// <summary>故障の注入か。</summary>
     public bool IsFault => Restart is not null || Kill is not null;

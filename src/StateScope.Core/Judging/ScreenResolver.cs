@@ -6,6 +6,9 @@ namespace StateScope.Core.Judging;
 /// <summary>トップレベルの窓1つ(主ウィンドウの選び方に使う形、1.36A)。Owned は持ち主(Owner)のある窓。</summary>
 public sealed record WindowInfo(string Title, string ClassName, bool Owned);
 
+/// <summary>ダイアログの窓(1.37A、X-3)。Text は本文(Win32 の Static の文字)を読む関数(規則に text があるときだけ呼ぶ)。</summary>
+public sealed record DialogWindow(string Title, string ClassName, Func<string> Text);
+
 /// <summary>画面判定ルールとダイアログの名前づけ(エージェントが使う純粋関数、2.3-2)。</summary>
 public static class ScreenResolver
 {
@@ -45,13 +48,28 @@ public static class ScreenResolver
     private static bool Fits(MainWindowRule r, WindowInfo w) =>
         (r.Title is null || Regex.IsMatch(w.Title, r.Title)) && (r.Class is null || Regex.IsMatch(w.ClassName, r.Class));
 
-    /// <summary>ダイアログの ID。名前づけに当てはまらなければタイトルそのもの。</summary>
-    public static string? DialogId(IReadOnlyList<DialogRule> rules, string? title)
+    /// <summary>ダイアログの ID(web の表示文など、題名だけで見分けるとき)。名前づけに当てはまらなければタイトルそのもの。</summary>
+    public static string? DialogId(IReadOnlyList<DialogRule> rules, string? title) =>
+        title is null ? null : DialogFor(rules, new DialogWindow(title, "", () => ""));
+
+    /// <summary>
+    /// ダイアログの ID(1.37A、X-3、[仮案-67])。title / class / text の書いたものをすべて満たす最初の規則。
+    /// 当たらなければ題名、題名が空なら <c>untitled &lt;クラス&gt;</c>(クラスの '[' から後は落とす。WPF の HwndWrapper[…;;guid] は毎回変わるため)。
+    /// 本文(Text)は規則に text があるときだけ読む。
+    /// </summary>
+    public static string DialogFor(IReadOnlyList<DialogRule> rules, DialogWindow w)
     {
-        if (title is null) return null;
+        string? text = null;
         foreach (var d in rules)
-            if (Regex.IsMatch(title, d.Title)) return d.Id;
-        return title;
+        {
+            if (d.Title is not null && !Regex.IsMatch(w.Title, d.Title)) continue;
+            if (d.Class is not null && !Regex.IsMatch(w.ClassName, d.Class)) continue;
+            if (d.Text is not null && !Regex.IsMatch(text ??= w.Text(), d.Text)) continue;
+            return d.Id;
+        }
+        if (w.Title.Length > 0 || w.ClassName.Length == 0) return w.Title;
+        int i = w.ClassName.IndexOf('[');
+        return "untitled " + (i > 0 ? w.ClassName[..i] : w.ClassName);
     }
 }
 

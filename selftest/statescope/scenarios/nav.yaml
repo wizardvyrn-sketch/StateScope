@@ -11,7 +11,7 @@ steps:
       within: 20s
       expect: { VersionLabel.text: { pattern: "^STATESCOPE [0-9]+\\.[0-9]+[A-Z]$" }, StatusText.text: "STATUS // IDLE" }
   - { on: desktop, reach: { state: RunIdle, within: 5s, expect: { ScenarioList.items: { contains: name-hash } } } }
-  - { on: desktop, do: { click: NavSetup }, reach: { state: Setup, within: 5s, expect: { TerminalList.count: 6 } } }
+  - { on: desktop, do: { click: NavSetup }, reach: { state: Setup, within: 5s, expect: { TerminalList.count: 8 } } }
   - { on: desktop, do: { click: NavLive }, reach: { state: LiveIdle, within: 5s } }
   - { on: desktop, do: { click: NavReview }, reach: { state: Review, within: 5s } }
   - { on: desktop, do: { click: NavSetup }, reach: { state: Setup, within: 5s } }

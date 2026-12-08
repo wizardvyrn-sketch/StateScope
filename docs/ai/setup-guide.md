@@ -26,7 +26,7 @@ You are setting StateScope up for a **target system** the user wants to debug or
 | Adapter | How a terminal is read: `uia` (WPF / WinForms / Win32 via UI Automation), `web` (Playwright: installed Edge / Chrome, or Playwright's Firefox), `log` (log file or stdout of a process), `http` (polls a JSON GET endpoint). |
 | Agent | `StateScope.Agent.exe`, one per test PC, in a logged-on unlocked desktop session. Starts/stops targets, reads them, sends **state symbols** (screen ID + only the values the model references, as diffs). |
 | Screen | ID derived from window title / URL / presence of elements (`screens/<terminal>.yaml`), or reported by a probe. |
-| Element key | `element.attribute`, e.g. `btnNew.enabled`, `lstWaiting.items`. Attributes: `exists visible enabled value text checked count items selected`, web also `covered`. Probe values use the same key shape. |
+| Element key | `element.attribute`, e.g. `btnNew.enabled`, `lstWaiting.items`. Attributes: `exists visible enabled value text checked count items selected selectedItems`, uia also `expanded`, web also `covered`. UIA `checked` is `true` / `false` / `"indeterminate"` (TogglePattern), or whether the item is selected (radio buttons, tabs). Probe values use the same key shape. |
 | State | `screen` + `expect` conditions (+ optional `dialog`). First match from the top wins. Steps wait to `reach` states. |
 | Forbidden state | Must never appear, even for an instant: dialog, crash, screen, value condition, log line, event. Optionally scoped to states (`in:`). |
 | Event | Something that happened, from a log line (regex, named groups = values) or a probe event. Used as constraint trigger/target and in forbidden states. |
@@ -68,7 +68,7 @@ Fill this table. Unknown cells: ask the user or find out with `statescope explor
 
 | Target | Adapter | Screen ID | Elements | Watch out |
 |---|---|---|---|---|
-| WPF / WinForms / Win32 | `uia` | `title:` regex; if titles don't change, `exists: [<button only that page has>]`; else probe `screen` | AutomationId (WPF `AutomationProperties.AutomationId` or `x:Name`; WinForms `Name`); `name:` as fallback; `path:` to narrow | Elements inside dialogs that have an owner (WPF `Owner` + `ShowDialog`, `MessageBox` with an owner) are found and operable like main-window elements; dialogs without an owner are not (1.36A). Untitled main windows are fine (1.36A): describe screens with `exists:`; add `main: { class: … }` when another window (a "restore settings?" prompt after a crash) can appear instead of the main window, so it is recorded as a dialog. Virtualised `ListBox` hides off-screen items. Row texts in templates: same `x:Name` per row + `all: true` + `path:` to the list. |
+| WPF / WinForms / Win32 | `uia` | `title:` regex; if titles don't change, `exists: [<button only that page has>]`; else probe `screen` | AutomationId (WPF `AutomationProperties.AutomationId` or `x:Name`; WinForms `Name`); `name:` as fallback; `path:` to narrow | Elements inside dialogs that have an owner (WPF `Owner` + `ShowDialog`, `MessageBox` with an owner) are found and operable like main-window elements; dialogs without an owner are not (1.36A). Untitled main windows are fine (1.36A): describe screens with `exists:`; add `main: { class: … }` when another window (a "restore settings?" prompt after a crash) can appear instead of the main window, so it is recorded as a dialog. Virtualised `ListBox` hides off-screen items from `items`, but `select` reaches them (1.39A). Row texts in templates: same `x:Name` per row + `all: true` + `path:` to the list. Standard controls (1.39A): `select: { tree: "Fruits > Apple" }` opens the path; `expand:` / `collapse:` (tree nodes, expanders, menus) with attribute `expanded`; `addSelect:` adds to a multi-selection; `type: { slider: "42" }` sets a slider; `value` of a slider / non-editable combo / rich text box is the number / selected item / text. Items bound to objects are named by their `ToString()` (a failed `select` lists the names it saw). A check box toggled through UIA does not raise `Click` (handle `Checked` / bind `IsChecked`). Context menus cannot be opened. WPF popups (combo lists, submenus) are not dialogs (1.38A). |
 | Canvas / game without operable elements | `uia` (or `log`) | probe `screen` | probe values | Drive it with probe commands: `do: { probe: "key return" }` + `reach` (1.31A); the target puts commands on its own input queue. Don't build a timed autopilot inside the target. |
 | Web page / SPA | `web` | `url:` regex + `exists:` | `data-testid` / `id` by default; else `css:`. `all: true` = all matches (`:has()` filters rows) | Wording follows the browser language: avoid text selectors or fix `launch.locale: en-US`. `items` of a non-`all` element are the **children** of the first match. Toasts can cover buttons (`covered`). Deep pages: `do: { goto: /path }`. |
 | Server / daemon | `log` | none | none; log lines → `events` (`log:`), internal state → probe | stdout logs: `log: { stdout: true }` (agent-launched only). Start is complete when `launch.url` answers. |
@@ -137,6 +137,7 @@ Modelling rules:
 - **Long waits** (1.35A): a `reach` with a long `within` (waiting for the end of a song, a long job) should get `giveUpAfter: 3s` — it stops waiting once the target screen shows the wrong values and nothing changes for 3 s (or set `settings.reachGiveUpAfter`). Scenarios stop about 1 s after a failure becomes certain (`stopOnFailure`, default true); write `stopOnFailure: false` only for a scenario whose later steps must run anyway.
 - **Faults** (1.36A): the first `reach` after `restart` / `kill` only counts states after the terminal changed following the fault (a terminal that has not noticed yet cannot pass on its old state). For a terminal the fault must not affect, write `allowUnchanged: true` on that reach.
 - **Startup and readiness** (1.36A): no `wait: 1s` after launch — actions wait until their element exists and is enabled (`settings.actWait`, default 3 s). While a GUI has no recognised screen yet after (re)start (up to `settings.startupGrace`, 10 s), undefined states, agreements and constraints toward it are not judged; teardown is not judged either.
+- **Modal dialogs** (1.37A): if an input or button handler opens a modal (`MessageBox` in `TextChanged`, a WinForms button), the action comes back as `pending` and the run continues; model the dialog as a state (`{ screen: Main, dialog: AmountWarning }`). Name dialogs by `class: '^#32770$'` and `text: <regex>` when they have no title. To answer a standard dialog, set `win32Dialogs: true` on the terminal and add `<name>: { button: <id>, in: <dialog> }` to screens (1 OK, 2 Cancel, 6 Yes, 7 No; an OK-only MessageBox uses 2), then `click` it. Elements inside an unowned dialog need `in: <dialog>`. A modal built from WPF / WinForms controls cannot be answered while it blocks — use a probe command or ask for the modal to be opened asynchronously.
 - **Timing**: `within` longer than the other side's update period. Scenario end waits for open deadlines (up to `settings.deadlineWait`, default 30 s); no need to add a trailing reach.
 - **Holding a change**: if the target detects changes periodically, keep state-changing actions long enough with `hold:` on that step/action (e.g. monitor interval 2 s → `hold: 3s`).
 - **Transient values** (list rebuilt, page reload) are smoothed by `transientSettle` (300 ms); triggers use settled values.
@@ -230,11 +231,13 @@ elements:                                       # unlisted keys are used as Auto
   btnOk:     { name: "OK" }                     # uia Name
   txtMemo:   { id: txtMemo, path: [pnlEdit, grpMemo] }      # uia: walk children by AutomationId
   rowStatus: { id: RowStatus, path: [OrderList], all: true } # uia all: every descendant match under the container (path steps walked as descendants)
+  orders:    { id: OrderGrid, itemName: text }              # uia (1.40A): item names from the first text inside each item, not ToString()
+  qtyOfA1:   { id: OrderGrid, itemName: text, cell: { row: A-001, column: Qty } }   # uia (1.40A): one grid cell; row/column = 0-based number or name/header
   cart:      { css: "ul.cart" }                             # web
   downNames: { css: ".list a.item:has(.badge.down) .name", all: true }   # web all: items = texts of all matches
 masks: [datetime, guid]                         # default; [] disables
 ```
-`covered` exists only on web elements. `all: true` with `css` on web; with `id`/`name` on uia.
+`covered` exists only on web elements. `all: true` with `css` on web; with `id`/`name` on uia. `itemName` / `cell` only on uia; `cell` reads `exists value text checked enabled`, takes `type` (commits the cell) and `click` (toggles a check box column); a closed combo box still names its selected item by `ToString()`.
 
 ### model/*.yaml
 ```yaml
@@ -308,7 +311,7 @@ steps:
   - { wait: 2s, continueOnFailure: false }
 explore: { steps: 30, seed: 1, terminals: [app], parallel: 0.2, faults: [{ restart: server }], faultRate: 0.05, quiet: 500ms, stopOnFailure: true }
 ```
-Order inside a step: `wait` → `onlyIn` → `do` (`type` → `select` → `click`) → `parallel` → `quiet` → `reach` → `capture` → `hold`.
+Order inside a step: `wait` → `onlyIn` → `do` (`expand` → `type` → `select` → `addSelect` → `click` → `collapse`; `expand` / `collapse` / `addSelect` on uia terminals only, 1.39A) → `parallel` → `quiet` → `reach` → `capture` → `hold`.
 
 ---
 

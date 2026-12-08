@@ -1,0 +1,7 @@
+schema: 1
+scenario: v39-not-number
+stopOnFailure: false
+setup: { launch: [app] }
+steps:
+  - { on: app, reach: { state: Ready, within: 10s } }
+  - { on: app, do: { type: { sld: abc } }, note: "expect the abort: element sld needs a number" }

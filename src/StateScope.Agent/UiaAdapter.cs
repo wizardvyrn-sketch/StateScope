@@ -805,10 +805,20 @@ sealed class UiaAdapter : IAdapter
     /// 1.37A(X-8、03 §3.1.4): UIA の呼び出しは専用のスレッドで行い、戻るか、対象に新しい窓が出るか、1 秒で返す(戻らなければ pending)。
     /// 1.37A(X-10): Win32 の button の要素は WM_COMMAND を送って押す(端末の win32Dialogs が要る)。
     /// </summary>
-    public Task<ActResult> ActAsync(string action, string key, string? text, TimeSpan wait) => Task.Run(async () =>
+    public Task<ActResult> ActAsync(string action, string key, string? text, TimeSpan wait) =>
+        Task.Run(async () => await (await PrepareCoreAsync(action, key, text, wait)).Call());
+
+    /// <summary>
+    /// 1.43A(N-3): 操作の準備。ActAsync と同じに要素を探し押せると確かめ(待ちと使い回しも同じ)、呼び出しは返す Call で行う。
+    /// Win32 のボタン(X-10)は準備をせず、Call で探して押す。
+    /// </summary>
+    public Task<PreparedAct> PrepareAsync(string action, string key, string? text, TimeSpan wait) =>
+        Task.Run(() => PrepareCoreAsync(action, key, text, wait));
+
+    private async Task<PreparedAct> PrepareCoreAsync(string action, string key, string? text, TimeSpan wait)
     {
         var def = _config.Screens.Elements.GetValueOrDefault(key);
-        if (def is { Button: int bid, In: string bin }) return await PressButtonAsync(action, key, bid, bin, wait);
+        if (def is { Button: int bid, In: string bin }) return new PreparedAct(0, null, false, () => PressButtonAsync(action, key, bid, bin, wait));
 
         var sw = System.Diagnostics.Stopwatch.StartNew();
         int tries = 0;
@@ -905,8 +915,9 @@ sealed class UiaAdapter : IAdapter
             },
             _ => throw new ArgumentException($"unknown action '{action}'"),
         };
-        return await CallAsync(action, key, call, pidNow, waited) with { FindMs = findMs, Reused = reused };
-    });
+        int pidCall = pidNow;
+        return new PreparedAct(waited, findMs, reused, async () => await CallAsync(action, key, call, pidCall, waited) with { FindMs = findMs, Reused = reused });
+    }
 
     /// <summary>
     /// UIA の呼び出しを専用のスレッドで行う(1.37A、X-8、[仮案-64])。戻ればその結果(誤りは投げる)。

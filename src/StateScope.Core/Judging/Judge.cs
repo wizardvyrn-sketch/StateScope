@@ -948,7 +948,7 @@ public static partial class Judge
     {
         if (s.Note is not null) return s.Note;
         var parts = new List<string>();
-        if (s.Parallel is not null) parts.Add("parallel [" + string.Join(" | ", s.Parallel.Select(Label)) + "]");
+        if (s.Parallel is not null) parts.Add((s.Sync ? "parallel sync [" : "parallel [") + string.Join(" | ", s.Parallel.Select(Label)) + "]");
         if (s.Do?.Restart is not null) parts.Add($"restart {s.Do.Restart}");
         if (s.Do?.Kill is not null) parts.Add($"kill {s.Do.Kill}");
         if (s.Do?.Goto is not null) parts.Add($"{s.On}: goto {s.Do.Goto}");

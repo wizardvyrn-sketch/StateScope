@@ -221,6 +221,45 @@ public class ExploreTests
     }
 
     [Fact]
+    public void Sync_parallel_steps_are_validated()
+    {
+        // 1.43A(N-3): 同じ時刻に呼ぶのは、別々の端末の要素への操作 1 つずつ
+        var d = Sample();
+        d.Scenarios.Add(new ScenarioDef
+        {
+            Schema = 1,
+            Scenario = "sync",
+            Steps =
+            [
+                new StepDef { Sync = true, Parallel = [ new StepDef { On = "reception", Do = new ActionDef { Click = "btnSubmit" } },
+                                                        new StepDef { On = "reception2", Do = new ActionDef { Type = new() { ["txtName"] = "x" } } } ] },   // よい
+                new StepDef { Sync = true, On = "reception", Do = new ActionDef { Click = "btnNew" } },
+                new StepDef { Sync = true, Parallel = [ new StepDef { On = "reception", Do = new ActionDef { Click = "btnSubmit" } },
+                                                        new StepDef { On = "reception", Wait = "1s", Do = new ActionDef { Type = new() { ["txtName"] = "x" }, Click = "btnSubmit" } } ] },
+                new StepDef { Sync = true, Parallel = [ new StepDef { On = "reception", Do = new ActionDef { Probe = "go" } },
+                                                        new StepDef { On = "server", Do = new ActionDef { Click = "x" } } ] },
+            ],
+        });
+        var errors = d.Validate();
+        Assert.DoesNotContain(errors, e => e.Contains("step 1"));
+        Assert.Contains(errors, e => e.Contains("step 2: sync needs parallel"));
+        Assert.Contains(errors, e => e.Contains("step 3 parallel 2: wait and onlyIn are not allowed in a sync parallel step"));
+        Assert.Contains(errors, e => e.Contains("step 3 parallel 2: terminal 'reception' appears twice"));
+        Assert.Contains(errors, e => e.Contains("step 3 parallel 2: do in a sync parallel step needs exactly one element action"));
+        Assert.Contains(errors, e => e.Contains("step 4 parallel 1: do in a sync parallel step needs exactly one element action"));
+        Assert.Contains(errors, e => e.Contains("step 4 parallel 2: terminal 'server' cannot be operated (adapter log)"));
+    }
+
+    [Fact]
+    public void Actions_are_ordered_as_documented()
+    {
+        var a = new ActionDef { Click = "b", Type = new() { ["t1"] = "x", ["t2"] = "y" }, Expand = "e", Collapse = "c", Select = new() { ["s"] = "i" } };
+        Assert.Equal(["expand e", "type t1", "type t2", "select s", "click b", "collapse c"], a.Ordered().Select(x => $"{x.Action} {x.Key}"));
+        Assert.Equal([("goto", "", (string?)"/p")], new ActionDef { Goto = "/p" }.Ordered());
+        Assert.Empty(new ActionDef { Restart = "server" }.Ordered());
+    }
+
+    [Fact]
     public void Faults_parallel_steps_and_actions_are_validated()
     {
         var d = Sample();

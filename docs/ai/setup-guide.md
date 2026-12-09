@@ -308,6 +308,10 @@ steps:
       - { on: app, do: { click: btnSubmit } }
       - { on: app2, do: { click: btnSubmit } }
     reach: { terminal: display, state: Listing, within: 3s }
+  - parallel:                                         # 1.43A: sync = prepare on each agent, then call at the same time T
+      - { on: app, do: { click: btnSubmit } }         # sync: on + exactly one element action, distinct terminals, uia / web only
+      - { on: app2, do: { click: btnSubmit } }
+    sync: true
   - { wait: 2s, continueOnFailure: false }
 explore: { steps: 30, seed: 1, terminals: [app], parallel: 0.2, faults: [{ restart: server }], faultRate: 0.05, quiet: 500ms, stopOnFailure: true }
 ```

@@ -82,6 +82,8 @@ public static class Ops
     public const string Launch = "launch";        // args: { term } → { pid?, browser? }
     public const string Close = "close";          // args: { term }
     public const string Act = "act";              // args: { term, action: click|type|select|goto|reload, key, text? }
+    public const string Prepare = "prepare";      // 1.43A(N-3): args は act と同じ(要素への操作だけ)→ { findMs, waitedMs, reused?, readMs? }。探して押せると確かめ、呼ばずに保持する
+    public const string Fire = "fire";            // 1.43A(N-3): args: { term, at }(at はエージェントの時計)→ act の応答 + { lateMs }。準備した操作を時刻 at に呼ぶ
     public const string Full = "full";            // args: { term } → 全体の状態記号を送らせる
     public const string Screenshot = "screenshot"; // args: { term } → { png: base64 }
     public const string Tree = "tree";            // args: { term } → 要素ツリー

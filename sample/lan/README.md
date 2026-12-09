@@ -17,7 +17,7 @@ VM は、この PC の上の VirtualBox でも、別の機械の上でもかま�
 | `vm-setup.ps1` | VM の準備(VM で)。配布物・トークン・ランタイムを確かめ、ファイアウォールの規則とログオン時の起動を作る |
 | `vm-push.ps1` | 新しい配布物を VM の共有フォルダ(`ss`)の `update` に写す(PC で)。`-Build` で先に作る |
 | `vm-update.ps1` | 共有フォルダの新しい配布物で VM の `C:\StateScope` を置き換え、エージェントを起動し直す(VM で) |
-| `latency.ps1` | 実行の記録から遅延・時計のずれ・操作の時間の内訳（1.41A から）・証拠の画像の数を表にする |
+| `latency.ps1` | 実行の記録から遅延・時計のずれ・操作の時間の内訳（1.41A から。1.43A から `sync` の操作の遅れ `late`）・証拠の画像の数を表にする |
 | `watch-procs.ps1` | エージェント・ブラウザー・サンプルのアプリのメモリ・ハンドルを 1 分ごとに CSV に書き、まとめる(長い運転の確認。`nightly.ps1` が PC で使う) |
 | `prune-runs.ps1` | `runs/` の古い記録を、名前の日付で消す(実行のフォルダ、`eval-*.md`、`nightly-*`。ほかは残す)。`nightly.ps1` が毎晩、流す前に使う。`-WhatIf` で消すものだけ数える |
 | `../nightly.ps1` | 夜間の 1 回分(PC のタスク スケジューラーから)。エージェントの応答を確かめ、`eval.ps1` を流して `runs/nightly-<日時>.md` を書く |
@@ -202,6 +202,16 @@ VM の `C:\StateScope` を、PC で作った新しい配布物に置き換えま
 
    最後に `agent 1.41A started and listening` のように版が出れば終わりです。
 3. 戻すとき: エージェントを止め、`C:\StateScope` の `bin`・`probes`・`sample\apps` を消して、`previous` の中のものを元の場所に移します。
+
+## D5. 同じ時刻に押すを測る(1.43A、N-3)
+
+1.43A から `concurrent-register` の 2 つの登録は `parallel` の `sync: true` で押します(各端末で要素を探し終えてから、時計のずれで直した同じ時刻に呼ぶ)。2 台の構成で競合を毎回見つけられるかを測ります。
+
+1. PC と VM のエージェントを 1.43A 以降にします(VM は D4)。1.42A までのエージェントでは、このシナリオは `unknown op 'prepare' (sync needs an agent of 1.43A or later)` で中断します。
+2. 2 台用の定義を作り直します(サンプルのシナリオが変わったため。B の `make-defs.ps1` と同じ引数で)。
+3. D3 の 2. と 3. のとおり、`concurrent-register` を 10 回流して表を出します。
+   - 「action time」の `click btnSubmit (sync)` の行: `late` / `late max` = 決めた時刻より何 ms 遅れて呼び始めたか(0〜数 ms が目安)。`ms` は両方の端末の準備と 100 ms の間を含むので、`rest` は出しません。
+   - 2 つの登録がサーバーに着いた時刻の差は、`sample\statescope-lan\runs\server.jsonl` の `registered A0001` / `registered A0002` の `time` の差です。
 
 ## E. 夜間に回す(PC のタスク スケジューラー)
 

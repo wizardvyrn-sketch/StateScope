@@ -12,10 +12,13 @@ steps:
   - { on: reception2, do: { click: btnNew }, reach: { state: Editing, within: 3s } }
   - { on: reception, do: { type: { txtName: "同時 一郎" } } }
   - { on: reception2, do: { type: { txtName: "同時 二郎" } } }
-  # 2台の「登録」を続けて押す(同時に押す仕組みは無いので、待たずに続ける。間隔は数十ミリ秒)
-  - { on: reception, do: { click: btnSubmit }, note: 1台目の登録(待たない) }
+  # 2台の「登録」を同じ時刻に押す(1.43A、sync: 各端末で要素を探し終えてから、時計のずれで直した同じ時刻に呼ぶ)
+  - parallel:
+      - { on: reception, do: { click: btnSubmit } }
+      - { on: reception2, do: { click: btnSubmit } }
+    sync: true
+    note: 2台の登録を同じ時刻に押す
   - on: reception2
-    do: { click: btnSubmit }
     reach: { state: Sent, within: 5s }
     capture: { num2: lblNumber.value }
   - on: reception

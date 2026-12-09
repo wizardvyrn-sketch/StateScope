@@ -14,7 +14,7 @@ StateScope makes debugging and regression-testing **multi-client systems** (seve
   - "needs review" items expose gaps between the specification and the implementation;
   - checks that needed several people watching several screens run unattended, with evidence attached.
 
-> **Status: 1.42A — pre-release.** Works end to end on the bundled sample system (WPF + WinForms + web + server), was evaluated on two open-source web applications, and was tried on an open-source native (Qt) multi-client system. Tested on the development PC, plus a sample run from the package on one more PC; many design choices are still tentative and the tool has not yet been used on a real project. Interfaces and file formats may change without notice. Version history: [docs/Version.md](docs/Version.md).
+> **Status: 1.43A — pre-release.** Works end to end on the bundled sample system (WPF + WinForms + web + server), was evaluated on two open-source web applications, and was tried on an open-source native (Qt) multi-client system. Tested on the development PC, plus a sample run from the package on one more PC; many design choices are still tentative and the tool has not yet been used on a real project. Interfaces and file formats may change without notice. Version history: [docs/Version.md](docs/Version.md).
 
 ## What it does
 
@@ -92,7 +92,7 @@ powershell -ExecutionPolicy Bypass -File deploy/build.ps1
 
 ## Known limitations
 
-- Tested on the development PC (host, agent and sample on the same machine), plus a sample run from the package on one more PC, and the sample split across two machines (the PC and a VirtualBox VM on it, `sample/lan/`). On the two machines the planted race between two near-simultaneous registrations is caught in only about half of the runs, because the VM's UI Automation calls are slower; a timed `parallel` is planned. Web terminals were checked with installed Edge and Chrome and with Playwright's Firefox. Multiple PCs over a LAN, the tray mode and starting at logon are untested.
+- Tested on the development PC (host, agent and sample on the same machine), plus a sample run from the package on one more PC, and the sample split across two machines (the PC and a VirtualBox VM on it, `sample/lan/`). On the two machines the planted race between two near-simultaneous registrations (a 0.3 s window) is caught in 8 of 10 runs with 1.43A's `sync: true`, which starts both actions at the same moment (within a few ms); the misses come from the VM's UI Automation calls themselves taking up to 0.3 s, which the tool cannot shorten (1.42A without it: 5 of 10). Web terminals were checked with installed Edge and Chrome and with Playwright's Firefox. Multiple PCs over a LAN, the tray mode and starting at logon are untested.
 - Communication between host and agent is LAN-only and **not encrypted** (shared-token auth + host-IP allow list). Do not expose the agent to untrusted networks. See [SECURITY.md](SECURITY.md).
 - WPF evidence screenshots show a blank client area while the display is off (start the agent with `--keep-awake` on test PCs; it keeps the display on without synthetic input, but an inactivity lock enforced by policy still applies); while a screen saver runs, UI Automation operations take about 2 seconds each and timing-sensitive checks can miss bugs (the agent warns before a run).
 - Element lookup right after a screen change can be slow on very large UIs (thousands of elements); measured only on small screens. UIA `all: true` searches again at every read — narrow it with `path`.
@@ -143,7 +143,7 @@ MIT — see [LICENSE](LICENSE). Third-party packages keep their own licenses: [T
   - 「要確認」が、仕様と実装のすき間を見せる。
   - 何人もで何台もの画面を見張っていた確認を、証拠付きで無人で流せる。
 
-> **状態: 1.42A — 公開前の試行版。** 同梱のサンプルシステム（WPF・WinForms・Web・サーバー）で端から端まで動き、OSS の Web アプリ 2 つで評価し、OSS のネイティブ（Qt）のクライアント複数のシステムで試した。確かめたのは開発に使う PC と、配布物でサンプルを流したもう 1 台の PC だけで、多くの決定は仮案のまま、実案件での運用はまだ。形式や使い方は予告なく変わる。版の履歴は [docs/Version.md](docs/Version.md)。
+> **状態: 1.43A — 公開前の試行版。** 同梱のサンプルシステム（WPF・WinForms・Web・サーバー）で端から端まで動き、OSS の Web アプリ 2 つで評価し、OSS のネイティブ（Qt）のクライアント複数のシステムで試した。確かめたのは開発に使う PC と、配布物でサンプルを流したもう 1 台の PC だけで、多くの決定は仮案のまま、実案件での運用はまだ。形式や使い方は予告なく変わる。版の履歴は [docs/Version.md](docs/Version.md)。
 
 ### できること
 
@@ -202,7 +202,7 @@ UI の操作を台本にした試験（Selenium・Playwright のスクリプト�
 
 ### 既知の制限
 
-- 確かめたのは、開発に使う PC（ホスト・エージェント・サンプルを同じ PC）と、配布物でサンプルを流したもう 1 台の PC、サンプルを 2 台（PC とその上の VirtualBox の VM、`sample/lan/`）に分けた構成だけ。2 台の構成では、ほぼ同時の 2 つの登録の競合（仕込みバグ）を見つけるのは半分ほどの回だけ（VM の UI Automation の呼び出しが遅いため。時刻を合わせる `parallel` を予定）。Web の端末は、インストール済みの Edge・Chrome と Playwright の Firefox で確かめた。LAN の複数の PC、トレイ常駐、ログオン時の起動は未確認。
+- 確かめたのは、開発に使う PC（ホスト・エージェント・サンプルを同じ PC）と、配布物でサンプルを流したもう 1 台の PC、サンプルを 2 台（PC とその上の VirtualBox の VM、`sample/lan/`）に分けた構成だけ。2 台の構成では、ほぼ同時の 2 つの登録の競合（仕込みバグ、窓 0.3 秒）を、1.43A の `sync: true`（2 つの操作を同じ時刻に、数 ms 以内で呼び始める）で 10 回中 8 回見つけた。見逃しは VM の UI Automation の呼び出しそのものが最大 0.3 秒かかるためで、ツールからは縮められない（1.42A では 10 回中 5 回）。Web の端末は、インストール済みの Edge・Chrome と Playwright の Firefox で確かめた。LAN の複数の PC、トレイ常駐、ログオン時の起動は未確認。
 - ホストとエージェントの通信は LAN 内専用で、**暗号化しない**（共有トークンの認証と、ホストの IP の許可）。信頼できないネットワークにエージェントを出さない（[SECURITY.md](SECURITY.md)）。
 - ディスプレイの電源が切れている間は、WPF の証拠のスクリーンショットの中身が白くなる。試験 PC ではエージェントを `--keep-awake` で起動する（疑似の入力は使わないので、ポリシーで決まった無操作のロックは止まらない）。スクリーンセーバーの間は UIA の操作が 1 回 2 秒ほどかかり、時間に敏感な検出が弱くなる（実行の前に警告が出る）。
 - 非常に大きな画面（数千の要素）では、画面が変わった直後の要素の探し直しが遅いことがある（小さな画面でだけ測った）。UIA の `all: true` は読むたびに探し直すので、`path` で範囲を絞る。

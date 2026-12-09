@@ -599,6 +599,8 @@ steps:
   - { on: admin, do: { goto: /admin } }      <span class="c"># Web: 決まった URL へ（同じサイトの中だけ）。reload: true で読み直す</span>
   - { on: ops1, do: { type: { password: "${secret:admin-pass}" } } }   <span class="c"># secrets/admin-pass の中身。記録には残らない</span>
   - { on: admin, do: { click: btnPause }, hold: 3s }   <span class="c"># この後 3 秒は次へ進まない</span>
+  - parallel: [ { on: reception, do: { click: btnSubmit } }, { on: reception2, do: { click: btnSubmit } } ]
+    sync: true   <span class="c"># 2 台で同じ時刻に押す（各端末で要素への操作 1 つ。エージェントは 1.43A 以降）</span>
   - { on: reception, do: { probe: new } }   <span class="c"># 対象のプローブへ命令を 1 行（押せる要素の無い対象。12.1）</span>
   - { wait: 2s, note: 端末間の制約の期限まで待つ }</code></pre>
 <p>ステップの中は <code>wait</code> → <code>onlyIn</code>（その状態のときだけ行う）→ <code>do</code>（<code>expand</code> → <code>type</code> → <code>select</code> → <code>addSelect</code> → <code>click</code> → <code>collapse</code>）→ <code>parallel</code> → <code>quiet</code> → <code>reach</code> → <code>capture</code> → <code>hold</code> の順。故障の注入は <code>do: { restart: server }</code> / <code>do: { kill: display }</code>（<code>faults</code> で許したもの）。<code>launchWith</code>（1.30A）は、端末ごとに <code>args</code>（system.yaml の <code>args</code> を置き換える）と <code>env</code>（system.yaml の <code>env</code> に重ね、同じ名前はシナリオが勝つ）を書く。<code>${defs}</code> と <code>${env:NAME}</code> が使える。実行ファイル・作業フォルダ・URL は変えられない。故障の注入の起動し直しにも効き、借りた端末（<code>--attach</code>）には効かない。自動操作の台本や乱数の種をシナリオごとに変えたいとき、ファイルを差し替える代わりに使う。操作は UIA のパターンかブラウザーの中で行い、疑似のキー入力は使わない。</p>

@@ -414,8 +414,20 @@ public sealed partial class DefinitionSet
                         }
                         if (sub.Wait is not null) Dur(sub.Wait, pw + ": wait");
                         if (sub.Do is null && sub.Wait is null) errors.Add($"{pw}: empty step");
+                        if (st.Sync)
+                        {
+                            // 1.43A(N-3): 同じ時刻に呼ぶのは、別々の端末の要素への操作 1 つずつ
+                            if (sub.Wait is not null || sub.OnlyIn is not null) errors.Add($"{pw}: wait and onlyIn are not allowed in a sync parallel step");
+                            if (sub.On is null) errors.Add($"{pw}: a sync parallel step needs on");
+                            else if (st.Parallel.Take(j).Any(o => o.On == sub.On)) errors.Add($"{pw}: terminal '{sub.On}' appears twice in a sync parallel step (one action per terminal)");
+                            if (sub.Do is { } sd && (sd.IsFault || sd.Ordered().Count != 1 || !sd.HasElementAction))
+                                errors.Add($"{pw}: do in a sync parallel step needs exactly one element action (click, type, select, addSelect, expand or collapse)");
+                            if (sub.On is not null && terms.TryGetValue(sub.On, out var std) && std.Adapter is not ("uia" or "web"))
+                                errors.Add($"{pw}: terminal '{sub.On}' cannot be operated (adapter {std.Adapter})");
+                        }
                     }
                 }
+                else if (st.Sync) errors.Add($"{sw}: sync needs parallel");
                 if (st.Quiet is not null) Dur(st.Quiet, sw + ": quiet");
                 if (st.Hold is not null) Dur(st.Hold, sw + ": hold");
                 if (st.OnlyIn is not null)

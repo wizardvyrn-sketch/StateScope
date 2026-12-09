@@ -6,6 +6,8 @@
 #           breakdown (find the element and see it enabled / the call itself); read = the terminal's last read;
 #           rest = ms - find - call (transport and waiting inside the agent). Runs before 1.41A have no timings.
 #           reused = how many of them used an element the agent already held (1.42A, N-2; find is then one UIA call)
+#           (sync) rows = actions of a parallel step with sync: true (1.43A, N-3): ms covers prepare on every terminal,
+#           the 100 ms lead and the call; late / late max = how long after the agreed time T the agent began the call
 #   evidence images per run (count, smallest file): a locked or blank screen gives small, uniform images
 # Usage: powershell -File sample\lan\latency.ps1 <run dir> [<run dir> ...]   (prints Markdown)
 param([Parameter(Mandatory = $true, ValueFromRemainingArguments = $true)][string[]]$RunDirs)
@@ -15,7 +17,7 @@ $symbolRx = [regex]'^\{"ev":"symbol","rt":"([^"]+)".*?"symbol":\{"kind":"\w+","t
 $clockRx = [regex]'^\{"ev":"clock","rt":"[^"]+","data":\{"agent":"([^"]+)","rttMs":([-0-9.E]+),"skewMs":([-0-9.E]+)\}'
 $inv = [Globalization.CultureInfo]::InvariantCulture
 $actionRx = [regex]'^\{"ev":"action",.*?"term":"([^"]+)","op":"([^"]+)","ok":true,"data":\{"key":"([^"]*)"'
-$partRx = @{ ms = [regex]'[{,]"ms":(\d+)'; find = [regex]'"findMs":(\d+)'; call = [regex]'"callMs":(\d+)'; read = [regex]'"readMs":(\d+)' }
+$partRx = @{ ms = [regex]'[{,]"ms":(\d+)'; find = [regex]'"findMs":(\d+)'; call = [regex]'"callMs":(\d+)'; read = [regex]'"readMs":(\d+)'; late = [regex]'"lateMs":(\d+)' }
 
 function Pct([double[]]$sorted, [double]$p) {
     if ($sorted.Count -eq 0) { return [double]::NaN }
@@ -64,6 +66,7 @@ foreach ($dir in $RunDirs) {
             $p['reused'] = $line.Contains('"reused":true')  # 1.42A (N-2): the agent used an element it already held
             if ([double]::IsNaN($p.ms)) { continue }
             $name = "$($m.Groups[1].Value) | $($m.Groups[2].Value) $($m.Groups[3].Value)".TrimEnd()
+            if ($line.Contains('"sync":true')) { $name += ' (sync)' }  # 1.43A (N-3)
             if (-not $actions.ContainsKey($name)) { $actions[$name] = New-Object System.Collections.Generic.List[object] }
             $actions[$name].Add($p)
             continue
@@ -97,7 +100,7 @@ foreach ($t in ($delays.Keys | Sort-Object)) {
 $out += @('', '### action time (ms, median unless noted)', '')
 if ($actions.Count -eq 0) { $out += '(no action timings: the runs were made before 1.41A)' }
 else {
-    $out += @('| terminal | action | count | reused | ms | ms p95 | ms max | find | call | read | rest |', '|---|---|---|---|---|---|---|---|---|---|---|')
+    $out += @('| terminal | action | count | reused | ms | ms p95 | ms max | find | call | read | rest | late | late max |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|')
     function Med($list, [string]$k) { Pct ([double[]]($list | ForEach-Object { $_[$k] } | Where-Object { -not [double]::IsNaN($_) } | Sort-Object)) 0.5 }
     foreach ($a in ($actions.Keys | Sort-Object)) {
         $l = $actions[$a]
@@ -106,7 +109,9 @@ else {
         $rest = @($l | Where-Object { -not [double]::IsNaN($_.call) } | ForEach-Object { $_.ms - $_.call - $(if ([double]::IsNaN($_.find)) { 0 } else { $_.find }) })
         $restMed = Pct ([double[]]($rest | Sort-Object)) 0.5
         $t, $op = $a -split ' \| ', 2
-        $out += "| $t | $op | $($l.Count) | $(@($l | Where-Object { $_.reused }).Count) | $(F (Pct $ms 0.5)) | $(F (Pct $ms 0.95)) | $(F $ms[$ms.Count - 1]) | $(F (Med $l 'find')) | $(F (Med $l 'call')) | $(F (Med $l 'read')) | $(F $restMed) |"
+        if ($op.EndsWith('(sync)')) { $restMed = [double]::NaN }  # ms includes the other terminals' prepare and the lead
+        $late = [double[]]($l | ForEach-Object { $_.late } | Where-Object { -not [double]::IsNaN($_) } | Sort-Object)
+        $out += "| $t | $op | $($l.Count) | $(@($l | Where-Object { $_.reused }).Count) | $(F (Pct $ms 0.5)) | $(F (Pct $ms 0.95)) | $(F $ms[$ms.Count - 1]) | $(F (Med $l 'find')) | $(F (Med $l 'call')) | $(F (Med $l 'read')) | $(F $restMed) | $(F (Pct $late 0.5)) | $(F $(if ($late.Count) { $late[$late.Count - 1] } else { [double]::NaN })) |"
     }
 }
 $out += @('', '### evidence images', '', '| run | images | smallest bytes |', '|---|---|---|')

@@ -176,6 +176,9 @@ sealed class Agent : IDisposable
             Ops.Kill => await runtime.KillAsync(),
             Ops.Act => await runtime.ActAsync(args["action"]!.GetValue<string>(), args["key"]!.GetValue<string>(), args["text"]?.GetValue<string>(),
                 TimeSpan.FromMilliseconds(args["waitMs"]?.GetValue<int>() ?? 0)),
+            Ops.Prepare => await runtime.PrepareAsync(args["action"]!.GetValue<string>(), args["key"]!.GetValue<string>(), args["text"]?.GetValue<string>(),
+                TimeSpan.FromMilliseconds(args["waitMs"]?.GetValue<int>() ?? 0)),   // 1.43A(N-3)
+            Ops.Fire => await runtime.FireAsync(args["at"]!.GetValue<DateTimeOffset>()),
             Ops.Full => runtime.RequestFull(),
             Ops.Screenshot => await runtime.ScreenshotAsync(),
             Ops.Tree => await runtime.TreeAsync(),

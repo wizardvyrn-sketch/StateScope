@@ -21,6 +21,11 @@ sealed record Observation(string? Screen, string? Dialog, Dictionary<string, Jso
 /// </summary>
 sealed record ActResult(int WaitedMs, bool Pending = false, string? Window = null, string? Method = null, int? FindMs = null, int? CallMs = null, bool Reused = false);
 
+/// <summary>
+/// 1.43A(N-3): 準備した操作。要素を探し押せると確かめたところまで(FindMs / WaitedMs / Reused)。Call で呼ぶ。
+/// </summary>
+sealed record PreparedAct(int WaitedMs, int? FindMs, bool Reused, Func<Task<ActResult>> Call);
+
 /// <summary>プラットフォームアダプタ(2.9-2)。UIA / Web / ログ転送 / データ源(http、1.6A)。</summary>
 interface IAdapter : IDisposable
 {
@@ -43,6 +48,13 @@ interface IAdapter : IDisposable
     Observation Observe(ProbeState probe);
     /// <summary>操作する。wait は要素が見つかり押せるようになるまで待つ上限(1.36A、X-5)。</summary>
     Task<ActResult> ActAsync(string action, string key, string? text, TimeSpan wait);
+
+    /// <summary>
+    /// 1.43A(N-3): 操作の準備(探して押せると確かめるところまで)。呼び出しは返した Call で行う。
+    /// 既定は準備をせず、Call で操作の全体を行う(Web: Playwright は探すと呼ぶを分けない)。
+    /// </summary>
+    Task<PreparedAct> PrepareAsync(string action, string key, string? text, TimeSpan wait) =>
+        Task.FromResult(new PreparedAct(0, null, false, () => ActAsync(action, key, text, wait)));
 
     /// <summary>pending で返した操作の呼び出しが後で戻った(1.37A、X-8)。data: action, key, ms, timedOut?, error?</summary>
     event Action<JsonObject>? ActionDone { add { } remove { } }
@@ -249,6 +261,48 @@ sealed class TerminalRuntime : IDisposable
         }
         var r = await _adapter.ActAsync(action, key, text, wait);
         _wake.Set();
+        return ResultJson(r);
+    }
+
+    private PreparedAct? _prepared;
+
+    /// <summary>
+    /// 1.43A(N-3、03 の prepare): 操作を準備して保持する(前に準備したものは捨てる)。要素への操作だけ。
+    /// 応答は { waitedMs, findMs?, reused?, readMs? }。
+    /// </summary>
+    public async Task<JsonNode?> PrepareAsync(string action, string key, string? text, TimeSpan wait)
+    {
+        if (action is "probe" or "goto" or "reload") throw new InvalidOperationException($"{action} cannot be prepared (sync works only for element actions)");
+        Interlocked.Exchange(ref _prepared, null);
+        var p = await _adapter.PrepareAsync(action, key, text, wait);
+        Interlocked.Exchange(ref _prepared, p);
+        var res = new JsonObject { ["waitedMs"] = p.WaitedMs };
+        if (p.FindMs is { } findMs) res["findMs"] = findMs;
+        if (p.Reused) res["reused"] = true;
+        if (_lastReadMs >= 0) res["readMs"] = _lastReadMs;
+        return res;
+    }
+
+    /// <summary>
+    /// 1.43A(N-3、03 の fire): 準備した操作を、この機械の時計で時刻 at に呼ぶ。最後の 20 ms は回して待つ(S-10: Task.Delay だけでは
+    /// −1〜+7 ms ずれた)。応答は act と同じに lateMs(呼び始めた時刻 − at。負にはならない)を足したもの。
+    /// </summary>
+    public async Task<JsonNode?> FireAsync(DateTimeOffset at)
+    {
+        var p = Interlocked.Exchange(ref _prepared, null) ?? throw new InvalidOperationException("nothing is prepared on this terminal");
+        var remaining = at - DateTimeOffset.UtcNow;
+        if (remaining > TimeSpan.FromSeconds(5)) throw new InvalidOperationException($"fire time is {remaining.TotalSeconds:0.0}s ahead (clock skew?)");
+        await TimedWait.UntilAsync(remaining);
+        int late = (int)Math.Round((DateTimeOffset.UtcNow - at).TotalMilliseconds);
+        var r = await p.Call();
+        _wake.Set();
+        var res = ResultJson(r with { WaitedMs = Math.Max(p.WaitedMs, r.WaitedMs), FindMs = p.FindMs ?? r.FindMs, Reused = p.Reused || r.Reused });
+        res["lateMs"] = Math.Max(0, late);
+        return res;
+    }
+
+    private JsonObject ResultJson(ActResult r)
+    {
         var res = new JsonObject { ["waitedMs"] = r.WaitedMs };
         // 1.41A(N-1): 時間の内訳。readMs は直前の読み取り 1 回の時間(読み取りと操作は対象の同じ UI スレッドに問い合わせる)
         if (r.FindMs is { } findMs) res["findMs"] = findMs;

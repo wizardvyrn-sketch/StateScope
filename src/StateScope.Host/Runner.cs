@@ -783,17 +783,8 @@ public sealed partial class Runner
         else if (step.Do is not null && step.On is not null)
         {
             // type / select は書いた順にすべての要素へ(1.2B: 以前は最初の1つだけで、残りを黙って捨てていた)。1.8A: type → select → click の順に、書いたものすべて
-            var actions = new List<(string, string, string?)>();
-            if (step.Do.Expand is { } ex) actions.Add(("expand", ex, null));   // 1.39A(W-6): 開いてから中を操作する
-            if (step.Do.Type is { } t) actions.AddRange(t.Select(p => ("type", p.Key, (string?)p.Value)));
-            if (step.Do.Select is { } se) actions.AddRange(se.Select(p => ("select", p.Key, (string?)p.Value)));
-            if (step.Do.AddSelect is { } ads) actions.AddRange(ads.Select(p => ("addSelect", p.Key, (string?)p.Value))); // 1.39A(W-7)
-            if (step.Do.Click is { } c) actions.Add(("click", c, null));
-            if (step.Do.Collapse is { } co) actions.Add(("collapse", co, null));
-            if (step.Do.Goto is { } g) actions.Add(("goto", "", g));        // 1.23A(P-6): key は空、text が行き先
-            if (step.Do.Reload) actions.Add(("reload", "", null));
-            if (step.Do.Probe is { } pr) actions.Add(("probe", "", pr));      // 1.31A(T-2): key は空、text が命令の1行
-            foreach (var (action, key, raw) in actions)
+            // 1.39A(W-6): 開いてから中を操作する。1.23A(P-6) goto / 1.31A(T-2) probe は key が空で text が値
+            foreach (var (action, key, raw) in step.Do.Ordered())
             {
                 // 記録には ${secret:名前} のまま残し、対象に送るものだけ置き換える(1.16A、G-11)
                 var text = raw is null ? null : VarPattern().Replace(raw, m => vars.TryGetValue(m.Groups[1].Value, out var v) ? v : m.Value);
@@ -837,7 +828,13 @@ public sealed partial class Runner
             }
         }
 
-        if (step.Parallel is { } par)
+        if (step.Parallel is { } syncPar && step.Sync)
+        {
+            // 1.43A(N-3): 準備してから同じ時刻に呼ぶ
+            var bad = await RunSyncAsync(syncPar, vars, ct);
+            if (bad is not null) return bad;
+        }
+        else if (step.Parallel is { } par)
         {
             // 同時の操作(1.8A、ロードマップ C-4): 中のステップを待たずに一度に出し、すべて終わってから先へ
             var results = await Task.WhenAll(par.Select(sub => RunStepAsync(sub, vars, ct)));
@@ -889,6 +886,87 @@ public sealed partial class Runner
             await Task.Delay(Duration.Parse(step.Hold, TimeSpan.Zero), Wct(ct));
         return outcome;
     }
+
+    /// <summary>1.43A(N-3): 準備がそろってから呼ぶ時刻までの間(エージェントへ fire が届き、待ちに入るまでの余裕)。</summary>
+    private static readonly TimeSpan SyncLead = TimeSpan.FromMilliseconds(100);
+
+    /// <summary>
+    /// 1.43A(N-3、04 §4.4): sync の parallel。各端末に prepare(要素を探し押せると確かめて保持)を同時に送り、
+    /// すべてそろったら、ホストの時刻 T = 今 + <see cref="SyncLead"/> を各エージェントの時計に直して(接続のときに測ったずれ)fire を送る。
+    /// 記録の action は fire の応答の後に端末ごとに書く(data.sync、data.lateMs = エージェントが呼び始めた時刻 − T)。失敗したら結果、成功なら null。
+    /// </summary>
+    private async Task<string?> RunSyncAsync(List<StepDef> par, Dictionary<string, string> vars, CancellationToken ct)
+    {
+        if (_stopped) return "stopped";
+        var actWait = Duration.Parse(_defs.Model.Settings?.ActWait, DefaultActWait);
+        var items = new List<(string Term, string Action, string Key, string? Text, JsonObject Args)>();
+        foreach (var sub in par)
+        {
+            var (action, key, raw) = sub.Do!.Ordered()[0]; // 検証で 1 つだけ
+            var text = raw is null ? null : VarPattern().Replace(raw, m => vars.TryGetValue(m.Groups[1].Value, out var v) ? v : m.Value);
+            string? sent;
+            try { sent = text is null ? null : Secrets.Expand(text, name => Secrets.ReadFrom(_defs.Root, name)); }
+            catch (DefinitionException e)
+            {
+                Write("action", term: sub.On, op: action, ok: false, error: e.Message, data: new JsonObject { ["key"] = key, ["text"] = text });
+                return "action-failed";
+            }
+            items.Add((sub.On!, action, key, text, new JsonObject { ["term"] = sub.On, ["action"] = action, ["key"] = key, ["text"] = sent, ["waitMs"] = (int)actWait.TotalMilliseconds }));
+        }
+        var sw = Stopwatch.StartNew();
+        var prep = await Task.WhenAll(items.Select(async it =>
+        {
+            try { return (Res: await AgentOf(it.Term).RequestAsync(Ops.Prepare, it.Args, TimeSpan.FromSeconds(15) + actWait, ct), Err: (string?)null); }
+            catch (AgentException e) { return (Res: (JsonNode?)null, Err: SyncError(e.Message)); }
+        }));
+        string? Fail(int i, string error)
+        {
+            var it = items[i];
+            Write("action", term: it.Term, op: it.Action, ok: false, error: error, data: new JsonObject { ["key"] = it.Key, ["text"] = it.Text, ["sync"] = true });
+            Evidence(it.Term, "action-failed");
+            return AgentOf(it.Term).Connected ? "action-failed" : "agent-lost";
+        }
+        string? result = null;
+        for (int i = 0; i < items.Count; i++)
+            if (prep[i].Err is { } err) result ??= Fail(i, err);
+        if (result is not null) return result;
+
+        var at = DateTimeOffset.Now + SyncLead;
+        var fired = await Task.WhenAll(items.Select(async it =>
+        {
+            try { return (Res: await AgentOf(it.Term).RequestAsync(Ops.Fire, new JsonObject { ["term"] = it.Term, ["at"] = AgentTime(it.Term, at) }, TimeSpan.FromSeconds(15), ct), Err: (string?)null); }
+            catch (AgentException e) { return (Res: (JsonNode?)null, Err: SyncError(e.Message)); }
+        }));
+        int ms = (int)sw.ElapsedMilliseconds;
+        for (int i = 0; i < items.Count; i++)
+        {
+            var it = items[i];
+            if (fired[i].Err is { } err) { result ??= Fail(i, err); continue; }
+            var r = fired[i].Res;
+            var data = new JsonObject { ["key"] = it.Key, ["text"] = it.Text, ["sync"] = true, ["ms"] = ms };
+            if (prep[i].Res?["waitedMs"] is { } waited && waited.GetValue<int>() > 0) data["waitedMs"] = waited.GetValue<int>();
+            if (prep[i].Res?["findMs"] is { } f) data["findMs"] = f.GetValue<int>();
+            if (prep[i].Res?["reused"]?.GetValue<bool>() == true) data["reused"] = true;
+            foreach (var part in (string[])["callMs", "readMs", "lateMs"])
+                if (r?[part] is { } v) data[part] = v.GetValue<int>();
+            if (r?["pending"]?.GetValue<bool>() == true)
+            {
+                data["pending"] = true;
+                if (r["window"] is { } win) data["window"] = win.GetValue<string>();
+            }
+            if (r?["method"] is { } method) data["method"] = method.GetValue<string>();
+            Write("action", term: it.Term, op: it.Action, ok: true, data: data);
+        }
+        return result;
+    }
+
+    /// <summary>1.43A: prepare / fire を知らない古いエージェントには、その旨を足す。</summary>
+    private static string SyncError(string message) =>
+        message.Contains("unknown op", StringComparison.Ordinal) ? message + " (sync needs an agent of 1.43A or later)" : message;
+
+    /// <summary>ホストの時刻を、その端末のエージェントの時計に直す(接続のときに測ったずれ。skew = エージェント − ホスト)。</summary>
+    private DateTimeOffset AgentTime(string term, DateTimeOffset hostTime) =>
+        _skewMs.TryGetValue(AgentOf(term).Name, out var skew) ? hostTime.AddMilliseconds(skew) : hostTime;
 
     /// <summary>
     /// 故障の注入(1.8A、ロードマップ C-3): restart は閉じてから、kill は強制終了してから起動し直す。system.yaml の faults で

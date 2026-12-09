@@ -121,6 +121,13 @@ public sealed class StepDef
     public List<StepDef>? Parallel { get; set; }
 
     /// <summary>
+    /// 1.43A(N-3): parallel の操作を同じ時刻に呼ぶ。ホストは各端末に操作の準備(要素を探し押せると確かめる)をさせ、
+    /// すべての準備ができたら、時計のずれで直した同じ時刻 T に呼ばせる。中のステップは on と、要素への操作を 1 つだけ書いた do(と note)。
+    /// 端末はすべて別。判定には触れない(操作の出し方だけ。記録の action に data.sync / data.lateMs)。
+    /// </summary>
+    public bool Sync { get; set; }
+
+    /// <summary>
     /// on の端末がこの状態のときだけ行い、違えば飛ばす(1.8A)。探索が作るステップに付く(操作を選んだときの状態)。
     /// 縮めた再現の手順で前の手順を抜いても、前提の崩れた操作で中断せずに先へ進める。
     /// </summary>
@@ -173,6 +180,25 @@ public sealed class ActionDef
     /// ${変数} と ${secret:} は type と同じく置き換える。届いたかは続く reach で確かめる。
     /// </summary>
     public string? Probe { get; set; }
+
+    /// <summary>
+    /// 書いた操作を行う順に(expand → type → select → addSelect → click → collapse → goto / reload / probe、1.8A・1.39A)。
+    /// goto / reload / probe は Key が空で Text が値。故障の注入は入らない。
+    /// </summary>
+    public List<(string Action, string Key, string? Text)> Ordered()
+    {
+        var list = new List<(string, string, string?)>();
+        if (Expand is { } ex) list.Add(("expand", ex, null));
+        if (Type is { } t) list.AddRange(t.Select(p => ("type", p.Key, (string?)p.Value)));
+        if (Select is { } se) list.AddRange(se.Select(p => ("select", p.Key, (string?)p.Value)));
+        if (AddSelect is { } ads) list.AddRange(ads.Select(p => ("addSelect", p.Key, (string?)p.Value)));
+        if (Click is { } c) list.Add(("click", c, null));
+        if (Collapse is { } co) list.Add(("collapse", co, null));
+        if (Goto is { } g) list.Add(("goto", "", g));
+        if (Reload) list.Add(("reload", "", null));
+        if (Probe is { } pr) list.Add(("probe", "", pr));
+        return list;
+    }
 
     /// <summary>要素への操作(click / type / select / addSelect / expand / collapse)があるか。</summary>
     public bool HasElementAction => Click is not null || Type is not null || Select is not null || AddSelect is not null || Expand is not null || Collapse is not null;

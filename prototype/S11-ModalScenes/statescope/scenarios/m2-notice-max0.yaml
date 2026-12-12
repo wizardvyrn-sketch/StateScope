@@ -1,0 +1,10 @@
+schema: 1
+scenario: m2-notice-max0
+title: "1.45A: max 0 -> the notice is not answered and a dialog finding names it"
+setup:
+  launch: [s11n]
+  dialogs: { s11n: { Notice: { do: { click: noticeLater }, max: 0 } } }
+steps:
+  - { on: s11n, reach: { state: Idle, within: 5s } }
+  - { on: s11n, wait: 3s }
+  - { on: s11n, do: { click: next }, reach: { state: Next, within: 3s } }

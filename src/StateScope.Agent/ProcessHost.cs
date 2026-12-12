@@ -247,6 +247,26 @@ sealed class ProcessHost : IDisposable
     public static bool IsPopup(IntPtr hwnd) =>
         StateScope.Core.Judging.WindowKinds.IsPopup(GetWindowLongPtr(hwnd, -16 /* GWL_STYLE */).ToInt64() & 0xFFFFFFFFL, GetWindowLongPtr(hwnd, -20 /* GWL_EXSTYLE */).ToInt64() & 0xFFFFFFFFL);
 
+    [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+
+    /// <summary>窓が Win32 で押せるか(1.44A、D-0)。WPF はモーダルの間、持ち主の窓を無効にするが UIA の IsEnabled は true のまま(S-11)。</summary>
+    public static bool Enabled(IntPtr hwnd) => IsWindowEnabled(hwnd);
+
+    /// <summary>窓がまだあり、そのプロセスのものか(1.44A、D-3。隠れていてもよい)。</summary>
+    public static bool Alive(IntPtr hwnd, int pid) =>
+        hwnd != IntPtr.Zero && IsWindow(hwnd) && GetWindowThreadProcessId(hwnd, out uint wpid) != 0 && wpid == pid;
+
+    /// <summary>窓の状態 normal / minimized / maximized / hidden(1.44A、D-3、記号の値 window.state)。</summary>
+    public static string StateOf(IntPtr hwnd) =>
+        StateScope.Core.Judging.WindowKinds.State(IsWindowVisible(hwnd), IsIconic(hwnd), IsZoomed(hwnd));
+
+    /// <summary>子の窓を含むトップレベルの窓(GA_ROOT。持ち主はたどらない)。</summary>
+    public static IntPtr RootOf(IntPtr hwnd) => GetAncestor(hwnd, 2 /* GA_ROOT */);
+
     public static string Title(IntPtr hwnd)
     {
         var sb = new StringBuilder(512);

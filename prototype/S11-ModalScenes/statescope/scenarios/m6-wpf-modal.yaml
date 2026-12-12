@@ -1,0 +1,9 @@
+schema: 1
+scenario: m6-wpf-modal
+title: "M-6: a WPF modal (no Win32 buttons) opens inside the setter"
+setup: { launch: [s11] }
+steps:
+  - { on: s11, reach: { state: Idle, within: 5s } }
+  - { on: s11, do: { type: { wpfAmount: "999" } } }
+  - { on: s11, reach: { state: AmountAsked, within: 3s } }
+  - { on: s11, reach: { state: Warned, within: 3s }, note: "nothing can answer it on 1.43A" }

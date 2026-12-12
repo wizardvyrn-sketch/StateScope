@@ -1,0 +1,9 @@
+schema: 1
+scenario: m3-login
+title: "M-3: the main window hides while an unowned Sign in dialog is open"
+setup: { launch: [s11] }
+steps:
+  - { on: s11, reach: { state: Idle, within: 5s } }
+  - { on: s11, do: { click: login }, reach: { state: SigningIn, within: 3s } }
+  - { on: s11, do: { type: { signName: alice } } }
+  - { on: s11, do: { click: signOk }, reach: { state: SignedIn, within: 3s } }

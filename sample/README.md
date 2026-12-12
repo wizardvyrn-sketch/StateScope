@@ -51,6 +51,7 @@ dotnet run --project src/StateScope.Host -- run sample/statescope
 | `cancel-reuse` | server | 取消のたびに番号の数を1つ戻す（2件受け付けて1件目を取り消してから受け付けると、2件目と同じ番号になる。順序のバグ、1.8A） | どのシナリオでも出ない（書いていない順序）。自動の探索（`explore`）で見つける |
 | `display-no-reconnect` | display | サーバーが起動し直した後につなぎ直さない（自動の再接続を付けない。古い一覧を出し続ける。試用 E で見つかった型） | server-restart（表示端末の到達が、変化の無いまま 12 秒であきらめる `giveUpAfter`） |
 | `name-check-modal` | reception | 名前に `!` を入れた時点で、入力の変更の処理の中でモーダルの「エラー」を出す（S-8 の d と同じ形） | name-symbol（禁止のダイアログで不合格。1.37A から入力は「途中」で返る。1.36A までは値の設定の呼び出しが戻らず 18 秒後に中断した） |
+| `notice-loop` | reception | 起動の 1 秒後に「お知らせ」（WPF のモーダル）を出し、「後で」を押しても 0.7 秒後にまた出す（1.45A） | register, call, cancel, call-twice（モデルはお知らせに「後で」で答える扱い `do` を `max: 2` で書いてあり、2 回までは答えて進み、3 回目で `dialog` の指摘 `appeared 3 times (max 2)`。1.5 秒ごとにしたときは、短いシナリオでは 3 回目が後片付けの後になり見逃した） |
 | `slow-image` | server | 切り出しの画像の転送を 4 秒遅らせる | crop-save, crop-cancel, crop-large（送った画像が 3 秒以内に端末で開く制約） |
 | `crop-offset` | cropper | 縦の位置に横の位置を使って切り出す（依頼した範囲と違う画素を送る） | crop-save, crop-large（サーバーの画素の検査がエラーのログを出す。データ源 `jobs` の禁止状態でも見える） |
 | `cancel-uploads` | cropper | キャンセルでも今の範囲の切り出しを送る（画面は「キャンセルしました」なのに、サーバーに保存される） | crop-cancel, crop-large（キャンセルが 2 秒以内にサーバーで取り消される制約、保存したら端末が「保存しました」になる制約） |

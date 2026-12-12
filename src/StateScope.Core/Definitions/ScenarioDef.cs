@@ -72,6 +72,9 @@ public sealed class SetupDef
     /// args は system.yaml の args を置き換え、env は重ねる。${defs} / ${env:NAME} は起動するときに置き換える(<see cref="LaunchOverrides"/>)。
     /// </summary>
     public Dictionary<string, LaunchOverrideDef>? LaunchWith { get; set; }
+
+    /// <summary>1.45A(D-1): 端末 → ダイアログの ID → 扱い。このシナリオの間、モデルの dialogs を上書きする(off で無くす)。</summary>
+    public Dictionary<string, Dictionary<string, DialogHandleDef>>? Dialogs { get; set; }
 }
 
 /// <summary>起動の上書き1つ(1.30A)。実行ファイル・作業フォルダ・URL は変えられない。</summary>
@@ -135,6 +138,9 @@ public sealed class StepDef
 
     /// <summary>操作の後、状態記号が来なくなってからこの時間待つ(落ち着く待ち、最大 5 秒。1.8A)。到達の状態が決まっていない操作の後に使う。</summary>
     public string? Quiet { get; set; }
+
+    /// <summary>1.45A(D-1): ダイアログの ID → 扱い。このステップの間、on の端末のモデル・シナリオの扱いを上書きする(off で無くす)。</summary>
+    public Dictionary<string, DialogHandleDef>? Dialogs { get; set; }
 }
 
 /// <summary>
@@ -201,15 +207,19 @@ public sealed class ActionDef
     }
 
     /// <summary>要素への操作(click / type / select / addSelect / expand / collapse)があるか。</summary>
+    [YamlDotNet.Serialization.YamlIgnore, System.Text.Json.Serialization.JsonIgnore] // 1.45A: 計算した値は書かない(like の写しで読み直すため)
     public bool HasElementAction => Click is not null || Type is not null || Select is not null || AddSelect is not null || Expand is not null || Collapse is not null;
 
     /// <summary>UIA の端末だけの操作(1.39A: addSelect / expand / collapse)があるか。</summary>
+    [YamlDotNet.Serialization.YamlIgnore, System.Text.Json.Serialization.JsonIgnore] // 1.45A: 計算した値は書かない(like の写しで読み直すため)
     public bool HasUiaOnlyAction => AddSelect is not null || Expand is not null || Collapse is not null;
 
     /// <summary>故障の注入か。</summary>
+    [YamlDotNet.Serialization.YamlIgnore, System.Text.Json.Serialization.JsonIgnore] // 1.45A: 計算した値は書かない(like の写しで読み直すため)
     public bool IsFault => Restart is not null || Kill is not null;
 
     /// <summary>ページの移動(goto / reload)か。</summary>
+    [YamlDotNet.Serialization.YamlIgnore, System.Text.Json.Serialization.JsonIgnore] // 1.45A: 計算した値は書かない(like の写しで読み直すため)
     public bool IsNavigation => Goto is not null || Reload;
 }
 

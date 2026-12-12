@@ -16,4 +16,13 @@ public static class WindowKinds
     /// </summary>
     public static bool IsPopup(long style, long exStyle) =>
         (style & WsPopup) != 0 && (exStyle & WsExToolWindow) != 0 && (exStyle & WsExNoActivate) != 0;
+
+    /// <summary>
+    /// 窓の状態(1.44A、D-3、spec 03 §3.1): 記号の値 <c>window.state</c>。隠れている(表示されていない)が先、次に最小化・最大化。
+    /// </summary>
+    public static string State(bool visible, bool minimized, bool maximized) =>
+        !visible ? "hidden" : minimized ? "minimized" : maximized ? "maximized" : "normal";
+
+    /// <summary><c>window.state</c> の値の一覧(検証で使う)。</summary>
+    public static readonly IReadOnlyList<string> States = ["normal", "minimized", "maximized", "hidden"];
 }

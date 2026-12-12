@@ -8,7 +8,8 @@ namespace StateScope.Agent;
 ///   --allow-attach: 開発者が起動した対象アプリ(launch.path と同じ実行ファイル)を借りて操作することを許す(1.4A、run --attach)。既定は許さない
 ///   --listen: 待ち受けるアドレス(既定 127.0.0.1。他のマシンのホストから使うときは 0.0.0.0 か自分の LAN のアドレス)
 ///   --allow : 接続を受け付けるホストの IP(既定 127.0.0.1)。これ以外からの接続は切る(2.7-5)
-///   --keep-awake: 動いている間、ディスプレイの電源オフ・スリープ・それに続くロックを止める(1.28A、KeepAwake。疑似の入力は使わない)
+///   --keep-awake: 動いている間、ディスプレイの電源オフ・スリープ・それに続くロックを止める(1.28A、KeepAwake。疑似の入力は使わない)。
+///                 1.45A: 動き出したスクリーンセーバーを閉じる(ScreenSaverGuard。ポリシー・ロックつきのものは触らない)
 /// </summary>
 static class Program
 {
@@ -35,6 +36,7 @@ static class Program
         var agent = new Agent(options, token);
         agent.Start();
         using var awake = options.KeepAwake ? KeepAwake.Start() : null;
+        using var saver = options.KeepAwake ? ScreenSaverGuard.Start() : null;   // 1.45A: 動き出したスクリーンセーバーを閉じる
 
         if (options.NoTray)
         {

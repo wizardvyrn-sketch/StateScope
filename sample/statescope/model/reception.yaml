@@ -2,6 +2,8 @@
 schema: 1
 terminals:
   reception:
+    dialogs:                             # 1.45A(D-1): いつ出るか分からない「お知らせ」には「後で」で答える。1 シナリオで 2 回まで(3 回目は指摘)
+      Notice: { do: { click: noticeLater }, max: 2 }
     states:
       Home:
         screen: Home

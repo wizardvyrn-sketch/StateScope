@@ -217,6 +217,8 @@ public sealed partial class DefinitionSet
             // 1.37A(X-4 / X-10): in(ダイアログの窓の下を探す)と button(標準のダイアログのボタン、Win32)
             foreach (var (en, ed) in s.Elements)
             {
+                // 1.44A(D-3): window は記号の値 window.state の名前。ui(ui.blocked)・process(process.state)も同じくエージェントが自分で読む
+                if (en is "window" or "ui" or "process") errors.Add($"screens/{s.Terminal}: element name '{en}' is reserved ({en}.* is read by the agent)");
                 if (ed.In is { } inId)
                 {
                     if (!s.Dialogs.Any(d => d.Id == inId)) errors.Add($"screens/{s.Terminal}: element '{en}': in '{inId}' is not a dialog of this terminal");
@@ -264,6 +266,7 @@ public sealed partial class DefinitionSet
         {
             if (!terms.ContainsKey(name)) errors.Add($"model: unknown terminal '{name}'");
             var screenIds = Screens.TryGetValue(name, out var sd) ? sd.Screens.Select(r => r.Id).ToHashSet() : null;
+            DialogHandling(name, tm.Dialogs, $"model: {name}: dialogs", allowOff: false);
             foreach (var f in tm.Forbidden.Where(f => f.In is not null))
             {
                 string fw = $"model: {name}: forbidden '{Judging.Evaluator.Name(f)}': in";
@@ -389,11 +392,18 @@ public sealed partial class DefinitionSet
                          .SelectMany(Secrets.Names).Distinct(StringComparer.Ordinal))
                 if (!File.Exists(Path.Combine(Root, Secrets.RelativePath(name))))
                     errors.Add($"{where}: secret '{name}' not found (secrets/{name}; secrets/ is not in Git, create it on each machine)");
+            foreach (var (term, handles) in s.Setup.Dialogs ?? new())
+                DialogHandling(term, handles, $"{where}: setup.dialogs.{term}", allowOff: true);
             for (int i = 0; i < s.Steps.Count; i++)
             {
                 var st = s.Steps[i];
                 string sw = $"{where}: step {i + 1}";
                 if (st.On is not null && !terms.ContainsKey(st.On)) errors.Add($"{sw}: unknown terminal '{st.On}'");
+                if (st.Dialogs is not null)
+                {
+                    if (st.On is null) errors.Add($"{sw}: dialogs needs on (the terminal whose dialogs it handles)");
+                    else DialogHandling(st.On, st.Dialogs, $"{sw}: dialogs", allowOff: true);
+                }
                 if (st.Do is not null) Do(st, sw);
                 if (st.Parallel is not null)
                 {
@@ -505,6 +515,32 @@ public sealed partial class DefinitionSet
                 errors.Add($"{sw}: addSelect, expand and collapse work only on uia terminals ('{st.On}' is {ut.Adapter})");
         }
 
+        // 1.45A(D-1): ダイアログの扱い。uia の端末だけ、ID は screens の dialogs にあるもの、wait / do / allow / off のどれか 1 つ
+        void DialogHandling(string term, Dictionary<string, DialogHandleDef> handles, string where, bool allowOff)
+        {
+            if (handles.Count == 0) return;
+            if (!terms.TryGetValue(term, out var td)) { errors.Add($"{where}: unknown terminal '{term}'"); return; }
+            if (td.Adapter != "uia") errors.Add($"{where}: dialog handling works only on uia terminals ('{term}' is {td.Adapter})");
+            var known = Screens.TryGetValue(term, out var dsd) ? dsd.Dialogs.Select(d => d.Id).ToHashSet(StringComparer.Ordinal) : new HashSet<string>();
+            foreach (var (id, h) in handles)
+            {
+                string hw = $"{where}.{id}";
+                if (!known.Contains(id)) errors.Add($"{hw}: '{id}' is not a dialog of screens/{term} (name it under dialogs)");
+                int kinds = (h.Wait is null ? 0 : 1) + (h.Do is null ? 0 : 1) + (h.Allow ? 1 : 0) + (h.Off ? 1 : 0);
+                if (kinds != 1) { errors.Add($"{hw}: write exactly one of wait, do, allow, off"); continue; }
+                if (h.Off && !allowOff) errors.Add($"{hw}: off works only in a scenario (setup.dialogs) or a step (dialogs)");
+                if (h.Max is not null && h.Do is null) errors.Add($"{hw}: max works only with do");
+                if (h.Max is < 0) errors.Add($"{hw}: max must be 0 or more");
+                if (h.Wait is not null && (!Duration.TryParse(h.Wait, out var wt) || wt <= TimeSpan.Zero)) errors.Add($"{hw}: wait must be a positive duration");
+                if (h.Do is { } d)
+                {
+                    if (d.IsFault || d.IsNavigation) errors.Add($"{hw}: do can click, type, select or send a probe command (not restart, kill, goto or reload)");
+                    else if (d.Probe is not null && d.HasElementAction) errors.Add($"{hw}: write probe alone in do");
+                    else if (d.Probe is null && !d.HasElementAction) errors.Add($"{hw}: do needs click, type, select or probe");
+                }
+            }
+        }
+
         // 1.23A / 1.24A(P-6): goto / reload は Web の端末だけ、単独で、秘密なし(シナリオの do と探索の操作で同じ決まり)
         void Navigation(string? go, bool reload, bool others, string? term, string where)
         {
@@ -540,6 +576,15 @@ public sealed partial class DefinitionSet
             // 1.25A(G-13): covered は Web だけ(UIA には中心の点で一番上の要素を調べる手段を入れていない)
             if (key.EndsWith(".covered", StringComparison.Ordinal) && terminal is not null && terms.TryGetValue(terminal, out var td) && td.Adapter == "uia")
                 errors.Add($"{where}: {key}: covered is read only on web terminals ('{terminal}' is uia)");
+            // 1.44A(D-3): window.state は UIA の端末の主ウィンドウの状態(03 §3.1)。window に state のほかの属性は無い
+            if (key.StartsWith("window.", StringComparison.Ordinal))
+            {
+                if (key != "window.state") errors.Add($"{where}: {key}: window has only the attribute state");
+                else if (terminal is not null && terms.TryGetValue(terminal, out var wtd) && wtd.Adapter != "uia")
+                    errors.Add($"{where}: {key}: window.state is read only on uia terminals ('{terminal}' is {wtd.Adapter})");
+                else if (ev.Equal is { } wv && !Judging.WindowKinds.States.Contains(wv))
+                    errors.Add($"{where}: {key}: '{wv}' is not a window state ({string.Join(" / ", Judging.WindowKinds.States)})");
+            }
             Regex(ev.Pattern, $"{where}: {key}: pattern");
         }
 

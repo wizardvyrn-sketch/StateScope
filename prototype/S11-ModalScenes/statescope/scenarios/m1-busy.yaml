@@ -1,0 +1,9 @@
+schema: 1
+scenario: m1-busy
+title: "M-1: a self-closing modal is open; the next action targets the main window (1.44A expectation)"
+setup: { launch: [s11] }
+steps:
+  - { on: s11, reach: { state: Idle, within: 5s } }
+  - { on: s11, do: { click: busy }, reach: { state: Busy, within: 2s } }
+  - { on: s11, do: { click: next }, note: "1.44A: waits until Working closes (a person cannot press it before)" }
+  - { on: s11, reach: { state: Next, within: 5s } }

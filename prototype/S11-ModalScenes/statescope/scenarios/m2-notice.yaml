@@ -1,0 +1,12 @@
+schema: 1
+scenario: m2-notice
+title: "M-2: an update notice opens at 2.5 s while the scenario goes on"
+setup: { launch: [s11n] }
+steps:
+  - { on: s11n, reach: { state: Idle, within: 5s } }
+  - { on: s11n, wait: 1s }
+  - { on: s11n, do: { click: next } }
+  - { on: s11n, wait: 1s }
+  - { on: s11n, do: { click: next } }
+  - { on: s11n, wait: 1s }
+  - { on: s11n, do: { click: next }, reach: { state: Next3, within: 3s } }

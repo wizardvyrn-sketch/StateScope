@@ -45,6 +45,18 @@ public static class ScreenResolver
         return candidates.Count > 0 ? candidates[0] : -1;
     }
 
+    /// <summary>
+    /// 隠れた主ウィンドウを保つか(1.44A、D-3、spec 03 §3.1.1、[仮案-76])。今の主ウィンドウが表示中の窓に無くなったとき、
+    /// その窓がまだある(同じプロセスで破棄されていない)なら、ほかに主ウィンドウに選べる窓が無い間と、選べる窓がダイアログの規則
+    /// (screens の dialogs)で名前づけされる間は保つ(ログインの窓などで主ウィンドウを隠す対象、S-11 の M-3)。
+    /// 名前づけされない窓が選べるなら乗り換える(隠して残すスプラッシュから本当の主ウィンドウへ)。
+    /// </summary>
+    /// <param name="alive">隠れた主ウィンドウがまだある。</param>
+    /// <param name="candidate">表示中の窓から <see cref="MainWindow"/> で選べた窓がある。</param>
+    /// <param name="candidateIsNamedDialog">その窓がダイアログの規則に当てはまる。</param>
+    public static bool KeepHiddenMain(bool alive, bool candidate, bool candidateIsNamedDialog) =>
+        alive && (!candidate || candidateIsNamedDialog);
+
     private static bool Fits(MainWindowRule r, WindowInfo w) =>
         (r.Title is null || Regex.IsMatch(w.Title, r.Title)) && (r.Class is null || Regex.IsMatch(w.ClassName, r.Class));
 

@@ -56,6 +56,16 @@ interface IAdapter : IDisposable
     Task<PreparedAct> PrepareAsync(string action, string key, string? text, TimeSpan wait) =>
         Task.FromResult(new PreparedAct(0, null, false, () => ActAsync(action, key, text, wait)));
 
+    /// <summary>
+    /// 1.45A(D-1): wait の扱いのダイアログ(ID → 上限)つきの操作。そのダイアログが開いている間は、待ちの期限を「開いた時刻 + 上限」まで延ばす。
+    /// 既定はダイアログを見ない(UIA の端末だけが延ばす)。
+    /// </summary>
+    Task<ActResult> ActAsync(string action, string key, string? text, TimeSpan wait, IReadOnlyDictionary<string, TimeSpan>? dialogWaits) =>
+        ActAsync(action, key, text, wait);
+
+    Task<PreparedAct> PrepareAsync(string action, string key, string? text, TimeSpan wait, IReadOnlyDictionary<string, TimeSpan>? dialogWaits) =>
+        PrepareAsync(action, key, text, wait);
+
     /// <summary>pending で返した操作の呼び出しが後で戻った(1.37A、X-8)。data: action, key, ms, timedOut?, error?</summary>
     event Action<JsonObject>? ActionDone { add { } remove { } }
     Task<JsonNode?> ScreenshotAsync();
@@ -251,7 +261,7 @@ sealed class TerminalRuntime : IDisposable
     /// <summary>直前の読み取り(Observe)1 回にかかった時間。まだ読んでいなければ -1(1.41A、N-1)。</summary>
     private volatile int _lastReadMs = -1;
 
-    public async Task<JsonNode?> ActAsync(string action, string key, string? text, TimeSpan wait)
+    public async Task<JsonNode?> ActAsync(string action, string key, string? text, TimeSpan wait, IReadOnlyDictionary<string, TimeSpan>? dialogWaits = null)
     {
         if (action == "probe")
         {
@@ -259,7 +269,7 @@ sealed class TerminalRuntime : IDisposable
             _wake.Set();
             return null;
         }
-        var r = await _adapter.ActAsync(action, key, text, wait);
+        var r = await _adapter.ActAsync(action, key, text, wait, dialogWaits);
         _wake.Set();
         return ResultJson(r);
     }
@@ -270,11 +280,11 @@ sealed class TerminalRuntime : IDisposable
     /// 1.43A(N-3、03 の prepare): 操作を準備して保持する(前に準備したものは捨てる)。要素への操作だけ。
     /// 応答は { waitedMs, findMs?, reused?, readMs? }。
     /// </summary>
-    public async Task<JsonNode?> PrepareAsync(string action, string key, string? text, TimeSpan wait)
+    public async Task<JsonNode?> PrepareAsync(string action, string key, string? text, TimeSpan wait, IReadOnlyDictionary<string, TimeSpan>? dialogWaits = null)
     {
         if (action is "probe" or "goto" or "reload") throw new InvalidOperationException($"{action} cannot be prepared (sync works only for element actions)");
         Interlocked.Exchange(ref _prepared, null);
-        var p = await _adapter.PrepareAsync(action, key, text, wait);
+        var p = await _adapter.PrepareAsync(action, key, text, wait, dialogWaits);
         Interlocked.Exchange(ref _prepared, p);
         var res = new JsonObject { ["waitedMs"] = p.WaitedMs };
         if (p.FindMs is { } findMs) res["findMs"] = findMs;

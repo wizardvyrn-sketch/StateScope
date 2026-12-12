@@ -15,79 +15,79 @@ binary releases must include those full texts (see `docs/publishing.md`).
 | Microsoft.Bcl.AsyncInterfaces | 6.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
 | Microsoft.Extensions.AI.Abstractions | 10.11.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
 | Microsoft.Extensions.Caching.Abstractions | 10.0.14 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.Configuration.Abstractions | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.Configuration.Binder | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.Configuration.CommandLine | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.Configuration.EnvironmentVariables | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.Configuration.FileExtensions | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.Configuration.Json | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.Configuration.UserSecrets | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.Configuration | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.DependencyInjection.Abstractions | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.DependencyInjection | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.Diagnostics.Abstractions | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.Diagnostics | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.FileProviders.Abstractions | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.FileProviders.Physical | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.FileSystemGlobbing | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.Hosting.Abstractions | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.Hosting | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.Logging.Abstractions | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.Logging.Configuration | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.Logging.Console | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.Logging.Debug | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.Logging.EventLog | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.Logging.EventSource | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.Logging | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.Options.ConfigurationExtensions | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.Options | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.Primitives | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.Configuration.Abstractions | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.Configuration.Binder | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.Configuration.CommandLine | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.Configuration.EnvironmentVariables | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.Configuration.FileExtensions | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.Configuration.Json | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.Configuration.UserSecrets | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.Configuration | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.DependencyInjection.Abstractions | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.DependencyInjection | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.Diagnostics.Abstractions | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.Diagnostics | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.FileProviders.Abstractions | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.FileProviders.Physical | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.FileSystemGlobbing | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.Hosting.Abstractions | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.Hosting | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.Logging.Abstractions | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.Logging.Configuration | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.Logging.Console | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.Logging.Debug | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.Logging.EventLog | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.Logging.EventSource | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.Logging | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.Options.ConfigurationExtensions | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.Options | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.Primitives | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
 | Microsoft.NETCore.Platforms | 1.1.0 | http://go.microsoft.com/fwlink/?LinkId=329770 | © Microsoft Corporation.  All rights reserved. |
 | Microsoft.Playwright | 1.65.2 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
 | ModelContextProtocol.Core | 2.4.1 | [Apache-2.0](https://spdx.org/licenses/Apache-2.0.html) | © Model Context Protocol a Series of LF Projects, LLC. |
 | ModelContextProtocol | 2.4.1 | [Apache-2.0](https://spdx.org/licenses/Apache-2.0.html) | © Model Context Protocol a Series of LF Projects, LLC. |
 | NETStandard.Library | 2.0.3 | https://github.com/dotnet/standard/blob/master/LICENSE.TXT | .NET Foundation and Contributors |
 | System.ComponentModel.Annotations | 5.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| System.Diagnostics.DiagnosticSource | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| System.Diagnostics.EventLog | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| System.IO.Pipelines | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| System.Text.Encodings.Web | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| System.Text.Json | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| System.Diagnostics.DiagnosticSource | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| System.Diagnostics.EventLog | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| System.IO.Pipelines | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| System.Text.Encodings.Web | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| System.Text.Json | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
 | YamlDotNet | 18.1.0 | [MIT](https://spdx.org/licenses/MIT.html) | Copyright (c) Antoine Aubry and contributors |
 
 ## Sample system (sample/, for evaluation only)
 
 | Package | Version | License | Copyright |
 |---|---|---|---|
-| Microsoft.AspNetCore.Connections.Abstractions | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.AspNetCore.Http.Connections.Client | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.AspNetCore.Http.Connections.Common | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.AspNetCore.SignalR.Client.Core | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.AspNetCore.SignalR.Client | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.AspNetCore.SignalR.Common | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.AspNetCore.SignalR.Protocols.Json | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Bcl.AsyncInterfaces | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Bcl.TimeProvider | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Data.Sqlite.Core | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Data.Sqlite | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.DependencyInjection.Abstractions | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.DependencyInjection | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.Features | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.Logging.Abstractions | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.Logging | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.Options | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| Microsoft.Extensions.Primitives | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.AspNetCore.Connections.Abstractions | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.AspNetCore.Http.Connections.Client | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.AspNetCore.Http.Connections.Common | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.AspNetCore.SignalR.Client.Core | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.AspNetCore.SignalR.Client | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.AspNetCore.SignalR.Common | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.AspNetCore.SignalR.Protocols.Json | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Bcl.AsyncInterfaces | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Bcl.TimeProvider | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Data.Sqlite.Core | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Data.Sqlite | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.DependencyInjection.Abstractions | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.DependencyInjection | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.Features | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.Logging.Abstractions | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.Logging | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.Options | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Microsoft.Extensions.Primitives | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
 | SQLite | 3.53.4 | see below (LICENSE.txt) | Copyright 2014-2026 SourceGear, LLC |
 | SQLitePCLRaw.bundle_e_sqlite3 | 3.0.5 | [Apache-2.0](https://spdx.org/licenses/Apache-2.0.html) | Copyright 2014-2026 SourceGear, LLC |
 | SQLitePCLRaw.config.e_sqlite3 | 3.0.5 | [Apache-2.0](https://spdx.org/licenses/Apache-2.0.html) | Copyright 2014-2026 SourceGear, LLC |
 | SQLitePCLRaw.core | 3.0.5 | [Apache-2.0](https://spdx.org/licenses/Apache-2.0.html) | Copyright 2014-2025 SourceGear, LLC |
 | SQLitePCLRaw.provider.e_sqlite3 | 3.0.5 | [Apache-2.0](https://spdx.org/licenses/Apache-2.0.html) | Copyright 2014-2025 SourceGear, LLC |
-| System.Diagnostics.DiagnosticSource | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| System.IO.Pipelines | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| System.Net.ServerSentEvents | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| System.Text.Encodings.Web | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| System.Text.Json | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
-| System.Threading.Channels | 11.0.0 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| System.Diagnostics.DiagnosticSource | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| System.IO.Pipelines | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| System.Net.ServerSentEvents | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| System.Text.Encodings.Web | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| System.Text.Json | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| System.Threading.Channels | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
 
 ## Fonts bundled with StateScope Desktop / デスクトップ画面に同梱のフォント
 

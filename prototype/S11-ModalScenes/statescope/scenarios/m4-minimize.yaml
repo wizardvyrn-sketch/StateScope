@@ -1,0 +1,9 @@
+schema: 1
+scenario: m4-minimize
+title: "M-4: the main window minimizes itself; the scenario goes on"
+setup: { launch: [s11] }
+steps:
+  - { on: s11, reach: { state: Idle, within: 5s } }
+  - { on: s11, do: { click: minimize } }
+  - { on: s11, wait: 1s }
+  - { on: s11, do: { click: next }, reach: { state: Next, within: 3s } }

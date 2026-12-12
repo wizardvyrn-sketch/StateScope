@@ -1,0 +1,12 @@
+schema: 1
+terminal: s11
+screens:
+  - { id: Main, title: "^S11 " }
+dialogs:
+  - { id: Working, title: "^Working$" }
+  - { id: Notice, title: "^Update notice$" }
+  - { id: SignIn, title: "^Sign in$" }
+  - { id: AmountWarning, title: "^Amount warning$" }
+elements:
+  signName: { id: signName, in: SignIn }
+  signOk: { id: signOk, in: SignIn }

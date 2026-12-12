@@ -6,3 +6,4 @@ screens:                      # ウィンドウのタイトルで画面を決め
   - { id: Done, title: "^受付 - 完了$" }
 dialogs:
   - { id: ErrorDialog, title: "^エラー$" }
+  - { id: Notice, title: "^お知らせ$" }        # バグ notice-loop の「お知らせ」(1.45A)

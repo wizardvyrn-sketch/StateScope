@@ -105,6 +105,12 @@ public sealed partial class Runner : IAsyncDisposable
     private readonly Dictionary<string, DateTimeOffset> _lastChangeAt = new(StringComparer.Ordinal); // 端末の状態が最後に変わった時点(1.35A、giveUpAfter)
     private DateTimeOffset? _faultAt; // 1.36A(Q-1): 最後の故障の注入。次の到達はこれより後の変化だけを数える(到達を待ったら消す)
     private CancellationTokenSource? _stopCts;  // 1.35A(U-2(A)): 不合格が確定したらシナリオの待ちを打ち切る
+    // 1.45A(D-1): ダイアログの扱い。今のシナリオ・ステップ(有効な扱いを決める)、端末ごとのダイアログの区間(記号を受け取った時刻)、答えた回数
+    private ScenarioDef? _scenarioDef;
+    private StepDef? _stepDef;
+    private bool _teardown;
+    private readonly Dictionary<string, List<DialogEpisode>> _dialogEpisodes = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string Term, string Id), int> _dialogCount = new();
     private volatile bool _stopped;
 
     /// <summary>待ちに使う取り消し: 実行の取り消しか、不合格の確定で止めたとき(1.35A)。操作の要求には使わない(途中で切らない)。</summary>
@@ -249,7 +255,7 @@ public sealed partial class Runner : IAsyncDisposable
                     error: interactive ? null : "desktop is locked or not interactive (R-8)");
                 if (!interactive) { ok = false; _out.WriteLine($"  agent {name}: desktop is not interactive (locked?)"); }
                 if (status?["screensaver"]?.GetValue<bool>() == true)
-                    _out.WriteLine($"  agent {name}: warning: the screen saver is running; UI operations take about 2 s each, so timing-sensitive checks may miss bugs");
+                    _out.WriteLine($"  agent {name}: warning: the screen saver is running; UI operations take about 2 s each, so timing-sensitive checks may miss bugs (an agent started with --keep-awake closes it)");
                 await MeasureClockAsync(client, ct);
                 await ConfigureAsync(client, ct);
             }
@@ -392,16 +398,26 @@ public sealed partial class Runner
                     return;
                 }
                 TermState snapshot;
+                string? openedDialog = null;
                 lock (_lock)
                 {
                     if (!_live.TryGetValue(s.Terminal, out var st)) _live[s.Terminal] = st = new TermState();
                     var before = st.ToJson().ToJsonString();
+                    var dialogBefore = st.Dialog;
                     st.Apply(s);
                     snapshot = st.Clone();
                     _lastSymbolAt = DateTimeOffset.Now;
                     if (st.ToJson().ToJsonString() != before) _lastChangeAt[s.Terminal] = _lastSymbolAt;
-                    Write("symbol", symbol: s, term: s.Terminal);
+                    var rec = Write("symbol", symbol: s, term: s.Terminal);
+                    if (st.Dialog != dialogBefore && _scenario is not null)
+                    {
+                        // 1.45A(D-1): ダイアログの区間(判定の DialogHandles.Episodes と同じ区切り)
+                        if (!_dialogEpisodes.TryGetValue(s.Terminal, out var eps)) _dialogEpisodes[s.Terminal] = eps = new();
+                        if (eps.Count > 0 && eps[^1].To is null) eps[^1] = eps[^1] with { To = rec.Rt };
+                        if (st.Dialog is not null) { eps.Add(new DialogEpisode(st.Dialog, rec.Rt, null)); openedDialog = st.Dialog; }
+                    }
                 }
+                if (openedDialog is not null) OnDialogOpened(s.Terminal, openedDialog);
                 WatchForEvidence(s.Terminal, snapshot);
                 Pulse();
                 break;
@@ -446,7 +462,7 @@ public sealed partial class Runner
         _step = null;
         _evidenceCount = 0;
         _faultAt = null; // 1.36A: 故障の後の到達の規則はシナリオの中だけ(判定と同じ)
-        lock (_lock) { _evidenceTaken.Clear(); _undefinedSince.Clear(); _lastState.Clear(); }
+        lock (_lock) { _evidenceTaken.Clear(); _undefinedSince.Clear(); _lastState.Clear(); _dialogEpisodes.Clear(); _dialogCount.Clear(); _scenarioDef = s; _stepDef = null; _teardown = false; }
         var vars = new Dictionary<string, string>(StringComparer.Ordinal);
         var sw = Stopwatch.StartNew();
         Write("scenario.start", data: new JsonObject { ["def"] = RecordJson.ToObject(s) });
@@ -514,6 +530,7 @@ public sealed partial class Runner
             {
                 _step = i + 1;
                 var step = s.Steps[i];
+                lock (_lock) _stepDef = step;
                 Write("step.start", data: new JsonObject { ["def"] = RecordJson.ToObject(step) });
                 string outcome = await RunStepAsync(step, vars, ct);
                 Write("step.end", data: new JsonObject { ["outcome"] = outcome });
@@ -528,6 +545,7 @@ public sealed partial class Runner
         finally
         {
             _stopCts = null;
+            lock (_lock) { _teardown = true; _stepDef = null; }
             Write("teardown.start", data: new JsonObject { ["close"] = new JsonArray(launched.Select(t => (JsonNode?)t).ToArray()) }); // 1.35A: ここから後は後片付け(U-4 の下準備)
             Task[] pending;
             lock (_lock) pending = _evidenceTasks.ToArray();
@@ -575,6 +593,7 @@ public sealed partial class Runner
             }
             _scenario = null;
             _launchWith = null;
+            lock (_lock) { _scenarioDef = null; _stepDef = null; }
         }
     }
 
@@ -715,7 +734,7 @@ public sealed partial class Runner
             foreach (var f in sv.Steps.SelectMany(x => x.Findings))
             {
                 if (!seen.Add(Judge.FindingKey(f))) continue;
-                if (stop && !_stopped && f.Kind is "forbidden" or "constraint" or "agreement")
+                if (stop && !_stopped && f.Kind is "forbidden" or "constraint" or "agreement" or "dialog") // 1.45A: dialog も(上限を過ぎてから出るので確定)
                 {
                     // 1.35A(U-2(A)): 不合格が確定した。理由を記録に残してから、待ちを打ち切る(判定は記録から同じ結果になる)
                     _stopped = true;
@@ -800,9 +819,10 @@ public sealed partial class Runner
                     // 1.36A(X-5): 要素が押せるようになるまで settings.actWait まで待たせる。待った時間は記録に残す
                     var actWait = Duration.Parse(_defs.Model.Settings?.ActWait, DefaultActWait);
                     var actSw = System.Diagnostics.Stopwatch.StartNew(); // 1.41A(N-1): 送ってから応答まで
+                    var (dialogWaits, longest) = DialogWaits(step.On); // 1.45A(D-1): wait のダイアログが開いている間は待ちを延ばす
                     var r = await AgentOf(step.On).RequestAsync(Ops.Act,
-                        new JsonObject { ["term"] = step.On, ["action"] = action, ["key"] = key, ["text"] = sent, ["waitMs"] = (int)actWait.TotalMilliseconds },
-                        TimeSpan.FromSeconds(15) + actWait, ct);
+                        new JsonObject { ["term"] = step.On, ["action"] = action, ["key"] = key, ["text"] = sent, ["waitMs"] = (int)actWait.TotalMilliseconds, ["dialogWaits"] = dialogWaits },
+                        TimeSpan.FromSeconds(15) + actWait + longest, ct);
                     var data = new JsonObject { ["key"] = key, ["text"] = text };
                     if (r?["waitedMs"] is { } waited && waited.GetValue<int>() > 0) data["waitedMs"] = waited.GetValue<int>();
                     // 1.41A(N-1): 操作の時間の内訳(判定には使わない)。ms - (findMs + callMs) が通信とエージェントの中の待ち
@@ -911,12 +931,12 @@ public sealed partial class Runner
                 Write("action", term: sub.On, op: action, ok: false, error: e.Message, data: new JsonObject { ["key"] = key, ["text"] = text });
                 return "action-failed";
             }
-            items.Add((sub.On!, action, key, text, new JsonObject { ["term"] = sub.On, ["action"] = action, ["key"] = key, ["text"] = sent, ["waitMs"] = (int)actWait.TotalMilliseconds }));
+            items.Add((sub.On!, action, key, text, new JsonObject { ["term"] = sub.On, ["action"] = action, ["key"] = key, ["text"] = sent, ["waitMs"] = (int)actWait.TotalMilliseconds, ["dialogWaits"] = DialogWaits(sub.On!).Map }));
         }
         var sw = Stopwatch.StartNew();
         var prep = await Task.WhenAll(items.Select(async it =>
         {
-            try { return (Res: await AgentOf(it.Term).RequestAsync(Ops.Prepare, it.Args, TimeSpan.FromSeconds(15) + actWait, ct), Err: (string?)null); }
+            try { return (Res: await AgentOf(it.Term).RequestAsync(Ops.Prepare, it.Args, TimeSpan.FromSeconds(15) + actWait + DialogWaits(it.Term).Longest, ct), Err: (string?)null); }
             catch (AgentException e) { return (Res: (JsonNode?)null, Err: SyncError(e.Message)); }
         }));
         string? Fail(int i, string error)
@@ -999,6 +1019,83 @@ public sealed partial class Runner
         }
     }
 
+    /// <summary>1.45A(D-1): 今のシナリオ・ステップで有効なダイアログの扱い。</summary>
+    private Dictionary<string, DialogHandleDef> HandlesNow(string term)
+    {
+        lock (_lock) return DialogHandles.Effective(_defs.Model, _scenarioDef, _stepDef, term);
+    }
+
+    /// <summary>1.45A(D-1): 操作の要求に付ける wait の扱い(ダイアログの ID → ミリ秒)と、その最大(ホストの要求の待ちに足す)。</summary>
+    private (JsonObject Map, TimeSpan Longest) DialogWaits(string term)
+    {
+        var map = new JsonObject();
+        var longest = TimeSpan.Zero;
+        foreach (var (id, h) in HandlesNow(term).Where(p => p.Value.KindOf() == "wait"))
+        {
+            var w = DialogHandles.WaitOf(h);
+            map[id] = (int)w.TotalMilliseconds;
+            if (w > longest) longest = w;
+        }
+        return (map, longest);
+    }
+
+    /// <summary>1.45A(D-1): その端末で wait の扱いのダイアログが開いていた区間(今のシナリオ)。</summary>
+    private List<(DateTimeOffset From, DateTimeOffset? To)> WaitIntervals(string term)
+    {
+        var handles = HandlesNow(term);
+        lock (_lock)
+            return _dialogEpisodes.TryGetValue(term, out var eps)
+                ? eps.Where(ep => handles.GetValueOrDefault(ep.Id)?.KindOf() == "wait").Select(ep => (ep.From, ep.To)).ToList()
+                : [];
+    }
+
+    /// <summary>
+    /// 1.45A(D-1): ダイアログが開いた。有効な扱いが do なら、max 回まで答える(記録の action に data.handler)。観測・後片付けの間は答えない。
+    /// </summary>
+    private void OnDialogOpened(string term, string id)
+    {
+        if (_o.Observe is not null) return; // 観測は操作しない(do は allow と同じ扱いで判定だけ)
+        DialogHandleDef? h;
+        int n;
+        lock (_lock)
+        {
+            if (_scenario is null || _teardown) return;
+            h = DialogHandles.Effective(_defs.Model, _scenarioDef, _stepDef, term).GetValueOrDefault(id);
+            if (h?.Do is null) return;
+            n = _dialogCount[(term, id)] = _dialogCount.GetValueOrDefault((term, id)) + 1;
+        }
+        if (n > DialogHandles.MaxOf(h)) return; // 判定が「回数を超えた」と指摘する
+        var task = Task.Run(() => AnswerAsync(term, id, h.Do));
+        lock (_lock) _evidenceTasks.Add(task); // 後片付けの前に終わるのを待つ
+    }
+
+    private async Task AnswerAsync(string term, string id, ActionDef answer)
+    {
+        var actWait = Duration.Parse(_defs.Model.Settings?.ActWait, DefaultActWait);
+        foreach (var (action, key, raw) in answer.Ordered())
+        {
+            if (Live(term)?.Dialog != id) return; // もう閉じた(自分で閉じた、人が閉じた)
+            var data = new JsonObject { ["key"] = key, ["text"] = raw, ["handler"] = id };
+            try
+            {
+                var sent = raw is null ? null : Secrets.Expand(raw, name => Secrets.ReadFrom(_defs.Root, name));
+                var sw = Stopwatch.StartNew();
+                var r = await AgentOf(term).RequestAsync(Ops.Act,
+                    new JsonObject { ["term"] = term, ["action"] = action, ["key"] = key, ["text"] = sent, ["waitMs"] = (int)actWait.TotalMilliseconds },
+                    TimeSpan.FromSeconds(15) + actWait, CancellationToken.None);
+                data["ms"] = (int)sw.ElapsedMilliseconds;
+                if (r?["pending"]?.GetValue<bool>() == true) data["pending"] = true;
+                if (r?["method"] is { } method) data["method"] = method.GetValue<string>();
+                Write("action", term: term, op: action, ok: true, data: data);
+            }
+            catch (Exception e) when (e is AgentException or DefinitionException)
+            {
+                Write("action", term: term, op: action, ok: false, error: e.Message, data: data);
+                return;
+            }
+        }
+    }
+
     private TermState? Live(string term)
     {
         lock (_lock) return _live.TryGetValue(term, out var s) ? s.Clone() : null;
@@ -1024,6 +1121,8 @@ public sealed partial class Runner
                 cur = _live.TryGetValue(term, out var st) ? st.Clone() : null;
                 lastChange = _lastChangeAt.GetValueOrDefault(term, DateTimeOffset.MinValue);
             }
+            // 1.45A(D-1): 扱いのあるダイアログは当てはめで見えないもの(判定と同じ DialogHandles.MatchView)
+            if (cur is not null) cur = DialogHandles.MatchView(_defs.Model.Terminals.GetValueOrDefault(term), HandlesNow(term), cur);
             var now = DateTimeOffset.Now;
             var quietSince = lastChange > from ? lastChange : from;
             var status = ReachWatch.Evaluate(def, reach.Expect, cur, quietSince, now, giveUp, out var mismatches);
@@ -1042,7 +1141,8 @@ public sealed partial class Runner
             }
             if (_stopped) return "stopped";
             if (ct.IsCancellationRequested) return "timeout"; // 実行の取り消し(Ctrl+C): 今までどおり到達しなかった扱いで中断へ
-            var left = within - sw.Elapsed;
+            // 1.45A(D-1): wait の扱いのダイアログが開いていた時間だけ期限を延ばす(判定と同じ規則)
+            var left = DialogHandles.ExtendedDeadline(from, within, WaitIntervals(term), now) - now;
             if (left <= TimeSpan.Zero) return "timeout";
             var tick = TimeSpan.FromMilliseconds(100);
             await Task.WhenAny(changed, Task.Delay(left < tick ? left : tick, wct));
@@ -1195,7 +1295,7 @@ public sealed partial class Runner
 
     // ---------------------------------------------------------------- 記録
 
-    private void Write(string ev, string? term = null, StateSymbol? symbol = null, string? op = null, bool? ok = null, string? error = null,
+    private RunEvent Write(string ev, string? term = null, StateSymbol? symbol = null, string? op = null, bool? ok = null, string? error = null,
         string? level = null, string? message = null, JsonObject? data = null, string? scenario = null, int? step = null)
     {
         var e = new RunEvent
@@ -1215,6 +1315,7 @@ public sealed partial class Runner
         };
         _rec?.Write(e);
         try { EventWritten?.Invoke(e); } catch { } // 画面側の失敗で実行を止めない
+        return e;
     }
 
     /// <summary>記録に書いた出来事(進捗の表示用。受け取る側は別のスレッドから呼ばれる前提で扱う)。</summary>

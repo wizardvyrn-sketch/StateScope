@@ -54,6 +54,13 @@ public static class Reporter
 
     private static string E(string? s) => WebUtility.HtmlEncode(s ?? "");
 
+    /// <summary>1.45A(D-1): シナリオの中で扱いの do が答えたダイアログ(端末・ID ごとの答えの回数、失敗の数、最初と最後の時刻)。</summary>
+    public static List<(string Terminal, string Dialog, int Count, int Failed, DateTimeOffset First, DateTimeOffset Last)> AnsweredDialogs(IReadOnlyList<RunEvent> events, string scenario) =>
+        events.Where(e => e.Ev == "action" && e.Scenario == scenario && e.Data?["handler"] is not null)
+            .GroupBy(e => (Terminal: e.Terminal ?? "", Dialog: (string?)e.Data!["handler"] ?? ""))
+            .Select(g => (g.Key.Terminal, g.Key.Dialog, g.Count(), g.Count(e => e.Ok == false), g.Min(e => e.Rt), g.Max(e => e.Rt)))
+            .OrderBy(x => x.Item5).ToList();
+
     public static string Markdown(IReadOnlyList<RunEvent> events, RunJudgement j, string systemName, JsonArray? triage)
     {
         var start = events.FirstOrDefault(e => e.Ev == "run.start");
@@ -73,6 +80,9 @@ public static class Reporter
         {
             var f = s.Steps.SelectMany(x => x.Findings).Select(x => $"[{x.Kind}] {x.Message}").ToList();
             var text = f.Count == 0 ? "" : string.Join("<br>", f.Take(3).Select(x => x.Replace("|", "\\|"))) + (f.Count > 3 ? $"<br>… {f.Count - 3} more" : "");
+            // 1.45A(D-1): 答えたダイアログ
+            if (AnsweredDialogs(events, s.Id) is { Count: > 0 } answered)
+                text += (text.Length > 0 ? "<br>" : "") + "answered: " + string.Join(", ", answered.Select(a => $"{a.Terminal} {a.Dialog} ×{a.Count}{(a.Failed > 0 ? $" ({a.Failed} failed)" : "")}"));
             sb.AppendLine($"| {s.Id} | {V(s.Verdict)}{(s.StoppedBy is not null ? " (stopped)" : s.Completed ? "" : " (aborted)")} | {text} |");
         }
         if (triage is { Count: > 0 })
@@ -161,6 +171,15 @@ public static class Reporter
                 sb.Append($"<tr><td>{st.Index}</td><td>{E(st.Label)}</td><td><span class=\"v {cls}\">{result}</span></td><td>{f}</td></tr>");
             }
             sb.Append("</table>");
+
+            // 1.45A(D-1): 扱いの do で答えたダイアログ(お知らせが毎回出ているのに気づけるように)
+            if (AnsweredDialogs(events, s.Id) is { Count: > 0 } answered)
+            {
+                sb.Append("<h3>Answered dialogs</h3><table><tr><th>terminal</th><th>dialog</th><th>answers</th><th>failed</th><th>first</th><th>last</th></tr>");
+                foreach (var a in answered)
+                    sb.Append($"<tr><td>{E(a.Terminal)}</td><td>{E(a.Dialog)}</td><td>{a.Count}</td><td>{a.Failed}</td><td>+{(a.First - s.Start).TotalSeconds:0.00}s</td><td>+{(a.Last - s.Start).TotalSeconds:0.00}s</td></tr>");
+                sb.Append("</table>");
+            }
 
             var evidence = events.Where(e => e.Ev == "evidence" && e.Scenario == s.Id && e.Ok != false).ToList();
             foreach (var ev in evidence)

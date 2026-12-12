@@ -10,8 +10,8 @@ public static class ProbeHint
     /// <summary>借りてからこれだけ待ってもプローブから1行も来なければ案内する。</summary>
     public static readonly TimeSpan After = TimeSpan.FromSeconds(5);
 
-    /// <summary>エージェントが自分で読む値の要素(プローブが無くても値がある)。</summary>
-    private static readonly HashSet<string> Builtin = new(StringComparer.Ordinal) { "process" };
+    /// <summary>エージェントが自分で読む値の要素(プローブが無くても値がある)。1.44A: window(window.state)と ui(ui.blocked)。</summary>
+    private static readonly HashSet<string> Builtin = new(StringComparer.Ordinal) { "process", "window", "ui" };
 
     /// <summary>
     /// この端末がプローブを待っていそうか(uia / log の端末だけ): プローブの出来事を参照している、または

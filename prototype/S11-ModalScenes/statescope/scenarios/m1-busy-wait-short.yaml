@@ -1,0 +1,10 @@
+schema: 1
+scenario: m1-busy-wait-short
+title: "1.45A: Working may stay open only 1 s in this scenario -> it stays 2 s, a dialog finding"
+setup:
+  launch: [s11]
+  dialogs: { s11: { Working: { wait: 1s } } }
+steps:
+  - { on: s11, reach: { state: Idle, within: 5s } }
+  - { on: s11, do: { click: busy }, reach: { state: Busy, within: 2s } }
+  - { on: s11, reach: { state: BusyDone, within: 5s } }

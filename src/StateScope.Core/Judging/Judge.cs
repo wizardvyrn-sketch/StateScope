@@ -9,7 +9,7 @@ namespace StateScope.Core.Judging;
 /// <summary>判定の根拠1件。</summary>
 public sealed record Finding
 {
-    /// <summary>unreached / forbidden / undefined / constraint / action-failed / agent-lost / not-executed / unknown-state / at-start(観測の開始の前からあった、1.4A)/ agreement(一致の規則の違反、1.6A)/ constraint-open(期限の前に記録が終わって決められない制約、1.11A)</summary>
+    /// <summary>dialog(ダイアログの扱いの違反、1.45A)/ unreached / forbidden / undefined / constraint / action-failed / agent-lost / not-executed / unknown-state / at-start(観測の開始の前からあった、1.4A)/ agreement(一致の規則の違反、1.6A)/ constraint-open(期限の前に記録が終わって決められない制約、1.11A)</summary>
     public required string Kind { get; init; }
     public string? Terminal { get; init; }
     public required DateTimeOffset At { get; init; }
@@ -223,6 +223,19 @@ public static partial class Judge
         var teardownAt = tr.Events.FirstOrDefault(e => e.Ev == "teardown.start")?.Rt;
         var activeEnd = teardownAt is { } tdEnd && tdEnd < endRt ? tdEnd : endRt;
 
+        // 1.45A(D-1): ダイアログの扱い。その時点のステップで有効な扱い(モデル < シナリオ < ステップ)。扱いのあるダイアログが開いている間は
+        // 未定義の状態にせず、一致の規則の相手にしない(05 §5.1.1)
+        var stepDefs = starts.ToDictionary(p => p.Key, p => RecordJson.FromNode<StepDef>(p.Value.Data?["def"]));
+        var handleCache = new Dictionary<(string, int), Dictionary<string, DialogHandleDef>>();
+        Dictionary<string, DialogHandleDef> HandlesAt(string term, DateTimeOffset t)
+        {
+            int idx = bounds.LastOrDefault(b => b.From <= t).Index;
+            if (!handleCache.TryGetValue((term, idx), out var h))
+                handleCache[(term, idx)] = h = DialogHandles.Effective(model, def, idx > 0 ? stepDefs.GetValueOrDefault(idx) : null, term);
+            return h;
+        }
+        bool HandledDialog(string term, DateTimeOffset t, TermState st) => st.HandledDialog is not null || DialogHandles.Handled(HandlesAt(term, t), st.Dialog);
+
         // 1) 状態の時系列から: 禁止状態(一瞬でも)、未定義の状態(settle 以上続いたもの)
         var matched = new Dictionary<string, List<(DateTimeOffset Rt, TermState S, string? State)>>(StringComparer.Ordinal);
         foreach (var (term, snaps) in tr.Snaps)
@@ -266,8 +279,10 @@ public static partial class Judge
                     if (prev is { } p0 && graceEnds[ge] < rt) Track(graceEnds[ge], p0.S, p0.Undefined);
                     ge++;
                 }
-                string? state = tm is null ? null : Evaluator.MatchState(tm, s);
-                seq.Add((rt, s, state));
+                // 1.45A(D-1): 扱いのあるダイアログは、状態の当てはめでは見えないもの(DialogHandles.MatchView)。到達・制約もこの見え方で見る
+                var view = DialogHandles.MatchView(tm, HandlesAt(term, rt), s);
+                string? state = tm is null ? null : Evaluator.MatchState(tm, view);
+                seq.Add((rt, view, state));
                 if (tm is null) continue;
                 if (state is not null) lastState = state;
 
@@ -297,7 +312,8 @@ public static partial class Judge
                 prevSig = sig;
 
                 // 状態を1つも持たない端末(ログ転送など、禁止状態だけを書いた端末)は未定義の状態を問わない
-                bool undefined = tm.States.Count > 0 && state is null && hits.Count == 0 && !Evaluator.IsInactive(s) && s.Values.Count > 0;
+                bool undefined = tm.States.Count > 0 && state is null && hits.Count == 0 && !Evaluator.IsInactive(s) && s.Values.Count > 0
+                    && !HandledDialog(term, rt, s); // 1.45A(D-1): 扱いのあるダイアログが開いている間
                 prev = (s, undefined);
                 Track(rt, s, undefined && !Starting(term, rt));
             }
@@ -312,6 +328,72 @@ public static partial class Judge
 
         Finding Undefined(string term, DateTimeOffset from, DateTimeOffset to, TermState s) =>
             F("undefined", term, from, $"{term}: undefined state for {(to - from).TotalSeconds:0.0}s (screen={s.Screen ?? "-"}, dialog={s.Dialog ?? "-"})", s.ToJson());
+
+        // 1.45A(D-1): ダイアログの扱いの指摘(dialog)。wait の上限を超えて開いていた、do の回数(max)を超えた、答えなかった・答えが失敗した・答えても閉じなかった
+        var episodes = new Dictionary<string, List<DialogEpisode>>(StringComparer.Ordinal);
+        foreach (var (term, snaps) in tr.Snaps)
+            episodes[term] = DialogHandles.Episodes(snaps.Where(x => !x.Carried).Select(x => (x.Rt, x.State.Dialog)));
+        var inv0 = System.Globalization.CultureInfo.InvariantCulture;
+        string Sec(TimeSpan d) => d.TotalSeconds.ToString("0.0", inv0);
+        foreach (var (term, eps) in episodes)
+        {
+            var answers = tr.Events.Where(e => e.Ev == "action" && e.Terminal == term && e.Data?["handler"] is not null).OrderBy(e => e.Rt).ToList();
+            var used = new HashSet<RunEvent>();
+            var doCount = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var ep in eps.Where(x => x.From < activeEnd))
+            {
+                if (HandlesAt(term, ep.From).GetValueOrDefault(ep.Id) is not { } h) continue;
+                var end = ep.To is { } to && to < activeEnd ? to : activeEnd;
+                bool stillOpen = ep.To is null || ep.To >= activeEnd;
+                switch (h.KindOf())
+                {
+                    case "wait":
+                        var limit = DialogHandles.WaitOf(h);
+                        if (end - ep.From > limit)
+                            findings.Add(F("dialog", term, ep.From + limit,
+                                $"{term}: dialog '{ep.Id}' stayed open {Sec(end - ep.From)}s{(stillOpen ? " (still open)" : "")} (wait {h.Wait})",
+                                new JsonObject { ["dialog"] = ep.Id, ["handling"] = "wait", ["seconds"] = Math.Round((end - ep.From).TotalSeconds, 3) }));
+                        break;
+                    case "do":
+                        int n = doCount[ep.Id] = doCount.GetValueOrDefault(ep.Id) + 1;
+                        int max = DialogHandles.MaxOf(h);
+                        if (n > max)
+                        {
+                            if (n == max + 1)
+                            {
+                                int total = eps.Count(x => x.Id == ep.Id && x.From < activeEnd && HandlesAt(term, x.From).GetValueOrDefault(ep.Id)?.KindOf() == "do");
+                                findings.Add(F("dialog", term, ep.From, $"{term}: dialog '{ep.Id}' appeared {total} time{(total == 1 ? "" : "s")} (max {max}); the rest were not answered",
+                                    new JsonObject { ["dialog"] = ep.Id, ["handling"] = "do", ["count"] = total, ["max"] = max }));
+                            }
+                            break;
+                        }
+                        var ans = answers.FirstOrDefault(a => !used.Contains(a) && a.Rt >= ep.From && (string?)a.Data?["handler"] == ep.Id);
+                        if (ans is not null) used.Add(ans);
+                        string what = ans is null ? "" : ActionText(ans.Op, (string?)ans.Data?["key"], (string?)ans.Data?["text"]);
+                        if (ans is null)
+                        {
+                            if (end - ep.From > DialogHandles.AnswerClose && !(now is not null && endRt - ep.From <= DialogHandles.AnswerClose))
+                                findings.Add(F("dialog", term, ep.From, $"{term}: dialog '{ep.Id}' was not answered (open {Sec(end - ep.From)}s)",
+                                    new JsonObject { ["dialog"] = ep.Id, ["handling"] = "do" }));
+                        }
+                        else if (ans.Ok == false)
+                        {
+                            if (ep.To is null || ep.To > ans.Rt) // 自分で閉じた後に答えが失敗したのは数えない
+                                findings.Add(F("dialog", term, ans.Rt, $"{term}: answer {what} to dialog '{ep.Id}' failed: {ans.Error}",
+                                    new JsonObject { ["dialog"] = ep.Id, ["handling"] = "do", ["error"] = ans.Error }));
+                        }
+                        else if (end - ans.Rt > DialogHandles.AnswerClose)
+                            findings.Add(F("dialog", term, ans.Rt + DialogHandles.AnswerClose,
+                                $"{term}: dialog '{ep.Id}' still open {Sec(end - ans.Rt)}s after the answer {what}",
+                                new JsonObject { ["dialog"] = ep.Id, ["handling"] = "do" }));
+                        break;
+                }
+            }
+        }
+        // 到達の期限を延ばす wait のダイアログの区間(端末ごと)
+        List<(DateTimeOffset From, DateTimeOffset? To)> WaitIntervals(string term) =>
+            episodes.GetValueOrDefault(term)?.Where(ep => HandlesAt(term, ep.From).GetValueOrDefault(ep.Id)?.KindOf() == "wait")
+                .Select(ep => (ep.From, ep.To)).ToList() ?? [];
 
         // 2) ログの禁止状態、出来事(1.5A: ログの行とプローブの申告から、モデルの events で作る)と出来事の禁止状態
         foreach (var e in tr.Events.Where(e => e.Ev == "log" && e.Terminal is not null))
@@ -390,7 +472,8 @@ public static partial class Judge
                 var xb = LastAtOrBefore(sb, t);
                 bool active = t < activeEnd && xa is not null && xb is not null && !Evaluator.IsInactive(xa.Value.S) && !Evaluator.IsInactive(xb.Value.S)
                     && !Starting(ta, t) && !Starting(tb, t)
-                    && !Blocked(xa.Value.S) && !Blocked(xb.Value.S); // 1.37A(X-9): ふさがりの間の値は最後の値のまま(古い値で食い違いを数えない)
+                    && !Blocked(xa.Value.S) && !Blocked(xb.Value.S) // 1.37A(X-9): ふさがりの間の値は最後の値のまま(古い値で食い違いを数えない)
+                    && !HandledDialog(ta, t, xa.Value.S) && !HandledDialog(tb, t, xb.Value.S); // 1.45A(D-1): 扱いのあるダイアログの間
                 bool differ = active && !Agree(xa!.Value.S.Get(ka), xb!.Value.S.Get(kb), ag.IgnoreOrder);
                 if (differ && since is null) { since = t; va = ExpectValue.Text(xa!.Value.S.Get(ka)); vb = ExpectValue.Text(xb!.Value.S.Get(kb)); }
                 else if (!differ && since is not null)
@@ -432,7 +515,8 @@ public static partial class Judge
                 var start = starts[idx];
                 var step = RecordJson.FromNode<StepDef>(start.Data?["def"]) ?? new StepDef();
                 label = Label(step);
-                foreach (var a in tr.Events.Where(e => e.Step == idx && e.Ev is "action" or "launch" or "command" or "fault" && e.Ok == false))
+                // 1.45A(D-1): ダイアログへの答え(data.handler)の失敗は dialog の指摘にする(上)
+                foreach (var a in tr.Events.Where(e => e.Step == idx && e.Ev is "action" or "launch" or "command" or "fault" && e.Ok == false && e.Data?["handler"] is null))
                     sf.Add(F("action-failed", a.Terminal, a.Rt, $"{a.Ev} failed on {a.Terminal ?? "host"}: {a.Error}"));
                 if (step.Reach is not null)
                 {
@@ -441,7 +525,10 @@ public static partial class Judge
                         sf.Add(F("unknown-state", rterm, from, $"model has no state '{rterm}.{step.Reach.State}'"));
                     else if (StepOutcome(tr.Events, idx) != "stopped") // 1.35A(U-2(A)): 止めたステップは待ち切っていないので到達を判定しない
                     {
-                        var deadline = from + Duration.Parse(step.Reach.Within, TimeSpan.FromSeconds(5));
+                        // 1.45A(D-1): wait の扱いのダイアログが開いていた時間だけ期限を延ばす(実行の待ちと同じ規則)
+                        var within = Duration.Parse(step.Reach.Within, TimeSpan.FromSeconds(5));
+                        var deadline = DialogHandles.ExtendedDeadline(from, within, WaitIntervals(rterm), endRt);
+                        var extended = deadline - (from + within);
                         // 1.35A(U-2(B)): 実行があきらめた時点(記録の reach.giveup)までで判定する
                         var giveUp = tr.Events.FirstOrDefault(e => e.Ev == "reach.giveup" && e.Step == idx && e.Terminal == rterm && e.Rt < deadline);
                         if (giveUp is not null) deadline = giveUp.Rt;
@@ -465,7 +552,7 @@ public static partial class Judge
                             if (actDetail is not null) (detail ??= new JsonObject())["lastAction"] = actDetail;
                             var inv = System.Globalization.CultureInfo.InvariantCulture;
                             var head = giveUp is null
-                                ? $"{rterm} did not reach {step.Reach.State} within {step.Reach.Within} (was {last?.State ?? "undefined"})"
+                                ? $"{rterm} did not reach {step.Reach.State} within {step.Reach.Within}{(extended > TimeSpan.Zero ? $" (+{Sec(extended)}s while a wait dialog was open)" : "")} (was {last?.State ?? "undefined"})"
                                 : $"{rterm} gave up on {step.Reach.State} after {(string?)giveUp.Data?["after"]} without change (waited {(deadline - from).TotalSeconds.ToString("0.0", inv)}s from +{(from - t0).TotalSeconds.ToString("0.0", inv)}s, was {last?.State ?? "undefined"})";
                             if (giveUp is not null) (detail ??= new JsonObject())["gaveUp"] = new JsonObject { ["after"] = (string?)giveUp.Data?["after"], ["offset"] = Math.Round((giveUp.Rt - t0).TotalSeconds, 3) };
                             string fault = "";
@@ -582,7 +669,7 @@ public static partial class Judge
     private static Verdict StepResult(List<Finding> f)
     {
         if (f.Any(x => x.Kind is "action-failed" or "agent-lost")) return Verdict.Aborted;
-        if (f.Any(x => x.Kind is "unreached" or "forbidden" or "constraint" or "agreement" or "unknown-state")) return Verdict.Fail;
+        if (f.Any(x => x.Kind is "unreached" or "forbidden" or "constraint" or "agreement" or "unknown-state" or "dialog")) return Verdict.Fail;
         if (f.Any(x => x.Kind is "undefined" or "at-start" or "constraint-open")) return Verdict.NeedsReview;
         return Verdict.Pass;
     }

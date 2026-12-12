@@ -394,7 +394,7 @@ steps:
   <tr><td><code>--log &lt;path&gt;</code></td><td><code>%LOCALAPPDATA%\StateScope\agent.log</code></td><td>ログ（画面の値は書かない）</td></tr>
   <tr><td><code>--no-tray</code></td><td>—</td><td>タスクトレイに出さない（コンソールやスクリプトから使うとき）。付けなければトレイに常駐する</td></tr>
   <tr><td><code>--allow-attach</code></td><td>許さない</td><td>開発者が自分で起動した対象アプリを借りて操作することを許す（<code>run --attach</code>、<a href="#more">9 章</a>）。1.34A から同梱のプローブはエージェントが起動したときだけ有効なので、プローブを使うアプリは <code>STATESCOPE_PROBE=1</code> を付けて自分で起動する</td></tr>
-  <tr><td><code>--keep-awake</code></td><td>出さない</td><td>エージェントが動いている間、無操作によるディスプレイの電源オフ・スリープと、それに続く画面のロックを止める（OS に「ディスプレイが要る」と伝える。動画の再生と同じ仕組み）。<strong>試験 PC・夜間の実行では付ける</strong>。疑似のキー入力やマウスの移動はしないので、試験の判定を乱さない。組織のポリシーで決まった無操作のロックは止まらない（<a href="#pc">5.5</a>）</td></tr>
+  <tr><td><code>--keep-awake</code></td><td>出さない</td><td>エージェントが動いている間、無操作によるディスプレイの電源オフ・スリープと、それに続く画面のロックを止める（OS に「ディスプレイが要る」と伝える。動画の再生と同じ仕組み）。<strong>試験 PC・夜間の実行では付ける</strong>。疑似のキー入力やマウスの移動はしないので、試験の判定を乱さない。組織のポリシーで決まった無操作のロックは止まらない（<a href="#pc">5.5</a>）。1.45A から、動き出したスクリーンセーバーも閉じる（設定は変えない。ポリシーで決まったもの・再開時にサインインを求めるものは閉じない）</td></tr>
   <tr><td><code>--probe-pipe &lt;name&gt;</code></td><td><code>statescope-probe</code></td><td>プローブの名前付きパイプ。同じ PC でエージェントを 2 つ動かすときだけ変える（起動したアプリには環境変数 <code>STATESCOPE_PROBE_PIPE</code> で伝わる）</td></tr>
 </table>
 <p><b>ログオン時に起動する</b>: <code>Win+R</code> → <code>shell:startup</code> で開くフォルダに、<code>StateScope.Agent.exe</code> へのショートカットを置き、リンク先の後ろに <code>--token-file "C:\StateScope\secrets\agent.token"</code> などを足す（<code>--no-tray</code> は付けない。試験 PC なら <code>--keep-awake</code> も足す）。トレイに常駐する形とログオン時の起動は、まだ確かめていない。</p>
@@ -406,7 +406,7 @@ steps:
   <li><strong>画面をロックしない</strong>: ロック中・ログオフ中は読めない。ホストは実行の前に確かめ、ロック中なら <code>desktop is not interactive (locked?)</code> と出して始めない。リモート デスクトップで接続した PC は、切断すると画面がロックされる。</li>
   <li><strong>エージェントを <code>--keep-awake</code> 付きで起動する</strong>（1.28A）: エージェントが動いている間、ディスプレイの電源オフ・スリープと、それに続くロック（「画面が消えたらサインインを求める」など）が起きない。止めたいのが Windows の電源の設定だけなら、下の <code>powercfg</code> の設定を変えなくて済む。
     <div class="warn">会社などの PC で、<b>管理者がポリシーで決めた無操作のロック</b>（一定時間で必ずロック）は止まらない。StateScope は、操作があったように見せかける疑似の入力でこれを回避しない（試験の判定も乱れる）。試験 PC をロックの対象から外せるかは、管理者に相談する。スクリーンセーバーが止まるかは、まだ確かめていない（止まらなければ下のとおり切る）。</div></li>
-  <li><strong>スクリーンセーバーを切る</strong>: スクリーンセーバーの間は UI の操作が 1 回 2 秒ほどかかり、時間に敏感な検出が弱くなる（実行の前に警告が出る）。</li>
+  <li><strong>スクリーンセーバーを切る</strong>: スクリーンセーバーの間は UI の操作が 1 回 2 秒ほどかかり、時間に敏感な検出が弱くなる（実行の前に警告が出る）。1.45A から、<code>--keep-awake</code> のエージェントは動き出したスクリーンセーバーを閉じる（ログに <code>closed the running screen saver</code>）。ポリシーで決められたものと、「再開時にログオン画面に戻る」にしたものは閉じないので、試験機の設定で切る。</li>
   <li><strong>ディスプレイの電源を切らない</strong>（電源の設定で「なし」にする。例: <code>powercfg /change monitor-timeout-ac 0</code>）: 切れている間は、WPF の証拠のスクリーンショットの中身が白くなる。</li>
   <li><strong>スリープさせない</strong>: <code>powercfg /change standby-timeout-ac 0</code>。</li>
   <li>表示倍率は 100% で確かめた（高い倍率は未確認）。</li>
@@ -607,6 +607,8 @@ steps:
 <p>UIA の端末だけの操作（1.39A）: <code>expand: nodeFruits</code> / <code>collapse: exp</code>（ツリーのノード・Expander・コンボ・子のあるメニューを開く・閉じる）、<code>addSelect: { lstMulti: Three }</code>（複数選択の一覧で、今の選択を残して足す）。<code>select</code> は項目を <code> &gt; </code> でつなぐとツリーの途中を開いて選び（<code>select: { tree: "Fruits &gt; Apple" }</code>）、仮想化した一覧の画面外の行も選べる。スライダーには <code>type: { sld: "42" }</code> で数を入れる。項目が見つからないときの文には、見えた項目の名前が出る（オブジェクトにバインドした一覧の項目の名前は <code>ToString()</code> になる）。</p>
 <p>1.36A: 起動の直後のように窓は出たがまだボタンが押せない間は、操作が自動で待つ（要素が押せるまで最大 3 秒、モデルの <code>settings.actWait</code>）ので、起動の後に <code>wait</code> を書かなくてよい。題名の無い主ウィンドウも起動できる（画面は <code>exists</code> で見分ける）。故障の注入（<code>restart</code> / <code>kill</code>）の後の最初の <code>reach</code> は、注入より後に状態が変わってからでないと到達にならない（まだ気づいていない端末が前の状態のまま通らないように。変わらないことを確かめる端末には <code>allowUnchanged: true</code>）。起動し直した GUI の窓が出るまでの間（最大 10 秒、<code>settings.startupGrace</code>）と、後片付けの間は、未定義の状態・一致の規則・制約を数えない。</p>
 <p>1.37A: 入力やボタンの処理の中でモーダルのダイアログを開く対象でも、操作は止まらずに「途中」で返り、実行が続く（ダイアログが開いている間、その端末の画面の値は最後の値のまま）。ダイアログは題名のほかにクラス（<code>class: '^#32770$'</code>）と本文（<code>text:</code>）でも見分けられる。標準のダイアログ（<code>MessageBox</code>）のボタンは、system.yaml の端末に <code>win32Dialogs: true</code> を書くと、画面の定義の <code>warnOk: { button: 2, in: AmountWarning }</code>（1 OK、2 キャンセル、6 はい、7 いいえ）を <code>click</code> して答えられる（キー入力の偽装はせず、ボタンへメッセージを送る）。持ち主の無いダイアログの中の要素は <code>in: &lt;ダイアログ&gt;</code> で探す。</p>
+<p>1.44A: モーダルのダイアログが開いている間は、その下の窓のボタンを押さない（人には押せないため）。操作はダイアログが閉じるまで待ち（最大 <code>settings.actWait</code>）、閉じなければ中断して、文に開いているダイアログが出る（<code>element not enabled: btnSave (window 'Main' is disabled while dialog 'Notice' is open) (waited 3.0s)</code>）。1.43A までは WPF のモーダルの下のボタンを押せてしまい、処理も動いていた。ログインの窓などで主ウィンドウが隠れても、ダイアログの規則に当たる窓が出ている間は主ウィンドウを見失わない（画面は最後のまま、ダイアログはその窓）。主ウィンドウの状態は <code>window.state</code>（<code>normal</code> / <code>minimized</code> / <code>maximized</code> / <code>hidden</code>）で状態の <code>expect</code> に書ける（UIA の端末だけ）。</p>
+<p>1.45A: いつ出るか分からないダイアログ（お知らせ・自分で閉じる「処理中」など）は、モデルの端末に <code>dialogs:</code> で扱いを書く。<code>Busy: { wait: 30s }</code>（閉じるまで待ち、操作と到達の待ちを延ばす）、<code>Notice: { do: { click: noticeLater }, max: 3 }</code>（出たら StateScope が答えて続ける。1 シナリオで 3 回まで）、<code>Toast: allow</code>（出てもよい）。ダイアログの ID は画面の定義の <code>dialogs</code> で名前づけしたもの。シナリオの <code>setup.dialogs: { app: { Notice: off } }</code> とステップの <code>dialogs:</code> で上書きできる。待ちの上限を超えた・回数を超えた・答えても閉じないと、指摘 <code>dialog</code>（不合格）。答えた回数はレポートの「Answered dialogs」に出る。禁止状態に書いたダイアログは、扱いがあっても不合格。</p>
 <p>1.35A: 不合格が確定したシナリオは約 1 秒で止まり、出力に <code>[stopped: 理由]</code> と行っていないステップ（<code>not executed (stopped)</code>）が出る（シナリオの <code>stopOnFailure</code>、既定 true。最後まで流すときはシナリオに <code>stopOnFailure: false</code> か <code>run --no-stop-on-failure</code>）。曲の終わりなど長く待つ <code>reach</code> には <code>giveUpAfter: 3s</code> を付けると、目当ての画面で期待値が外れたまま 3 秒変化が無ければ待つのをやめる（モデルの <code>settings.reachGiveUpAfter</code> で既定にもできる）。到達の時間切れの文には、直前の操作と、その後に変化が無かったか（<code>after probe "key escape" (step 7), no change seen on game</code>）が付く（1.33A）。</p>
 
 <h3>6.6 定義を検証する</h3>
@@ -882,7 +884,7 @@ exit $code</code></pre></li>
   <tr><td>エージェントがすぐ終わる</td><td>ログに <code>cannot read token file</code>（パス違い・16 文字未満）、またはポートが使用中（別のエージェントが動いている）</td></tr>
   <tr><td><code>desktop is not interactive (locked?)</code></td><td>試験 PC の画面がロックされている（<a href="#pc">5.5</a>）</td></tr>
   <tr><td>夜のうちに画面がロックされ、朝の実行が <code>desktop is not interactive</code> で止まっている</td><td>エージェントを <code>--keep-awake</code> 付きで起動する（ログに <code>keep-awake on</code> が出る）。付けてもロックされるなら、組織のポリシーの無操作のロック（管理者に相談）</td></tr>
-  <tr><td>UI の操作が 1 回 2 秒かかる、と警告</td><td>スクリーンセーバーが動いている。切る</td></tr>
+  <tr><td>UI の操作が 1 回 2 秒かかる、と警告</td><td>スクリーンセーバーが動いている。エージェントを <code>--keep-awake</code> 付きで起動し直す（閉じてくれる）か、切る。ログに <code>screen saver left alone</code> と出ていれば、ポリシーか「再開時にログオン画面に戻る」のため閉じない</td></tr>
   <tr><td>証拠のスクリーンショットの中身が白い</td><td>ディスプレイの電源が切れていた（WPF の中身が描かれない）</td></tr>
   <tr><td>Firefox の端末で <code>Executable doesn't exist at …ms-playwright…</code></td><td>Playwright の Firefox を入れていない: <code>tools\install-firefox.cmd</code></td></tr>
   <tr><td>Web の画面の文字が想定と違う言語</td><td>ヘッドレスのブラウザーは OS の言語で表示する。<code>launch.locale: en-US</code> で固定する</td></tr>

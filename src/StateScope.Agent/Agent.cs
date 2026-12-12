@@ -133,6 +133,12 @@ sealed class Agent : IDisposable
         session.Send(res);
     }
 
+    private static async Task<bool> StillRunningAfterClose()
+    {
+        for (int i = 0; i < 20 && Desktop.ScreenSaverRunning(); i++) await Task.Delay(100);
+        return Desktop.ScreenSaverRunning();
+    }
+
     private async Task<JsonNode?> Execute(string op, JsonObject args)
     {
         switch (op)
@@ -145,7 +151,8 @@ sealed class Agent : IDisposable
                     ["agent"] = _options.Name,
                     ["version"] = AppInfo.Version,
                     ["interactive"] = Desktop.IsInteractive(),
-                    ["screensaver"] = Desktop.ScreenSaverRunning(),
+                    // 1.45A: --keep-awake なら、動いているスクリーンセーバーを先に閉じる(閉じてすぐは動いていると返りうるので少し待つ)
+                    ["screensaver"] = _options.KeepAwake && ScreenSaverGuard.CloseIfRunning() ? await StillRunningAfterClose() : Desktop.ScreenSaverRunning(),
                     ["terminals"] = new JsonArray(_terminals.Keys.Select(k => (JsonNode)k).ToArray()),
                 };
             case Ops.Configure:
@@ -175,9 +182,9 @@ sealed class Agent : IDisposable
             Ops.Close => await runtime.CloseAsync(),
             Ops.Kill => await runtime.KillAsync(),
             Ops.Act => await runtime.ActAsync(args["action"]!.GetValue<string>(), args["key"]!.GetValue<string>(), args["text"]?.GetValue<string>(),
-                TimeSpan.FromMilliseconds(args["waitMs"]?.GetValue<int>() ?? 0)),
+                TimeSpan.FromMilliseconds(args["waitMs"]?.GetValue<int>() ?? 0), DialogWaits(args)),
             Ops.Prepare => await runtime.PrepareAsync(args["action"]!.GetValue<string>(), args["key"]!.GetValue<string>(), args["text"]?.GetValue<string>(),
-                TimeSpan.FromMilliseconds(args["waitMs"]?.GetValue<int>() ?? 0)),   // 1.43A(N-3)
+                TimeSpan.FromMilliseconds(args["waitMs"]?.GetValue<int>() ?? 0), DialogWaits(args)),   // 1.43A(N-3)
             Ops.Fire => await runtime.FireAsync(args["at"]!.GetValue<DateTimeOffset>()),
             Ops.Full => runtime.RequestFull(),
             Ops.Screenshot => await runtime.ScreenshotAsync(),
@@ -187,6 +194,12 @@ sealed class Agent : IDisposable
     }
 
     /// <summary>自身の CPU 使用率(1コア = 100%)を 5 秒ごとに送る(2.10-2)。</summary>
+    /// <summary>1.45A(D-1): 要求の dialogWaits(ダイアログの ID → ミリ秒)。無ければ null。</summary>
+    private static Dictionary<string, TimeSpan>? DialogWaits(JsonObject args) =>
+        args["dialogWaits"] is JsonObject m && m.Count > 0
+            ? m.Where(p => p.Value is not null).ToDictionary(p => p.Key, p => TimeSpan.FromMilliseconds(p.Value!.GetValue<int>()), StringComparer.Ordinal)
+            : null;
+
     private async Task CpuLoop()
     {
         var self = Process.GetCurrentProcess();

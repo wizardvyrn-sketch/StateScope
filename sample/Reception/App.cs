@@ -77,6 +77,19 @@ public sealed class MainWindow : Window
             var ready = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(800) };
             ready.Tick += (_, _) => { ready.Stop(); _btnNew.IsEnabled = true; };
             ready.Start();
+            // バグ notice-loop(1.45A): 起動の 1 秒後に「お知らせ」(持ち主のあるモーダル)を出し、「後で」を押しても 0.7 秒後にまた出す
+            if (Bugs.On("notice-loop"))
+            {
+                var notice = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000) };
+                notice.Tick += (_, _) =>
+                {
+                    notice.Stop();
+                    ShowNotice();
+                    notice.Interval = TimeSpan.FromMilliseconds(700);
+                    notice.Start();
+                };
+                notice.Start();
+            }
         };
 
         // プローブへの命令(1.31A): シナリオの do: { probe: new } で、ホームの「新規受付」と同じことをする。
@@ -85,6 +98,21 @@ public sealed class MainWindow : Window
         {
             if (cmd == "new" && _home.Visibility == Visibility.Visible) Show(_edit);
         }));
+    }
+
+    /// <summary>バグ notice-loop の「お知らせ」。閉じるまで主ウィンドウは押せない(WPF のモーダル)。</summary>
+    private void ShowNotice()
+    {
+        var later = new Button { Content = "後で", Width = 80, Margin = new Thickness(8) };
+        AutomationProperties.SetAutomationId(later, "noticeLater");
+        var w = new Window
+        {
+            Title = "お知らせ", Owner = this, Width = 260, Height = 140, ShowActivated = false, ShowInTaskbar = false,
+            WindowStartupLocation = WindowStartupLocation.Manual, Left = Left + 60, Top = Top + 60,
+            Content = new StackPanel { Children = { new TextBlock { Text = "新しい版があります", Margin = new Thickness(8) }, later } },
+        };
+        later.Click += (_, _) => w.Close();
+        w.ShowDialog();
     }
 
     private void Show(Grid screen)

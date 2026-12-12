@@ -1,0 +1,21 @@
+schema: 1
+terminals:
+  s11:
+    dialogs:                    # 1.45A (D-1)
+      Working: { wait: 10s }
+    states:
+      Idle:      { screen: Main, expect: { status.text: idle } }
+      Busy:      { screen: Main, dialog: Working }
+      Next:      { screen: Main, expect: { status.text: { pattern: "^next " } } }
+      BusyDone:  { screen: Main, expect: { status.text: busy done } }
+      SigningIn: { screen: Main, dialog: SignIn, expect: { window.state: hidden } }   # 1.44A: the hidden main window is kept
+      SignedIn:  { screen: Main, expect: { status.text: { pattern: "^signed in" } } }
+      AmountAsked: { dialog: AmountWarning }
+      Warned:    { screen: Main, expect: { status.text: wpf warned } }
+  s11n:
+    dialogs:                    # 1.45A (D-1): the update notice may open at any time; answer it
+      Notice: { do: { click: noticeLater } }
+    states:
+      Idle:      { screen: Main, expect: { status.text: idle } }
+      Next:      { screen: Main, expect: { status.text: { pattern: "^next " } } }
+      Next3:     { screen: Main, expect: { status.text: next 3 } }

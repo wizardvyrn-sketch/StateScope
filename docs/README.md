@@ -18,7 +18,7 @@
 | [spec/](spec/README.md) | **Specification** — the source of truth for behaviour; code follows it. Each chapter ends with open items and tentative decisions (`[仮案-NN]`) |
 | [plan.md](plan.md) | Progress, next steps, the list of tentative decisions awaiting review, what is not yet verified, development gotchas |
 | [Version.md](Version.md) | Version history |
-| [publishing.md](publishing.md) | Publication policy and pre-publication checklist |
+| [publishing.md](publishing.md) | Publication policy and how a version is published to the public repository |
 | [requirements-decisions.md](requirements-decisions.md) | Requirement clarifications and decision log (K-n, 2.x-n, U-n) |
 | [concept.md](concept.md) | Original concept study (background; the spec wins on conflict) |
 | [proposals/](proposals/) | Feature proposals, roadmap, evaluation reports on open-source targets, per-version result reports (history) |

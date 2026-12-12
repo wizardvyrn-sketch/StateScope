@@ -1,0 +1,16 @@
+# S-11 spike: modal scenes M-1..M-6 on 1.43A (throwaway; see prototype/review/spike-S-11-*.md)
+schema: 1
+name: s11-modal-scenes
+tokenFile: secrets/agent.token
+agents:
+  local: { address: "127.0.0.1:7732" }
+terminals:
+  s11:
+    agent: local
+    adapter: uia
+    win32Dialogs: true
+    launch: { path: ../Target/bin/Debug/net10.0-windows/S11Target.exe, args: "--title \"S11 Main\"", ready: 5s }
+  s11n:      # an update notice opens 2.5 s after start
+    agent: local
+    adapter: uia
+    launch: { path: ../Target/bin/Debug/net10.0-windows/S11Target.exe, args: "--title \"S11 Notice\" --notice-ms 2500", ready: 5s }

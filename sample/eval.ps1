@@ -8,7 +8,7 @@
 # 出力: sample/statescope/runs/eval-<日時>.md(Git の対象外)
 # 見つけるはずのシナリオ($Expect)と照らして、見逃し・バグ無しでの不合格を数える(関門。見逃しがあれば終了コード 1。-Explore では照らさない)
 param(
-    [string[]]$Bugs = @("", "slow-display", "double-register", "cancel-no-notify", "name-exception", "flash-dialog", "crash-input", "race-number", "recall-no-notify", "stale-notify", "cancel-reuse", "display-no-reconnect", "name-check-modal", "slow-image", "crop-offset", "cancel-uploads"),
+    [string[]]$Bugs = @("", "slow-display", "double-register", "cancel-no-notify", "name-exception", "flash-dialog", "crash-input", "race-number", "recall-no-notify", "stale-notify", "cancel-reuse", "display-no-reconnect", "name-check-modal", "slow-image", "crop-offset", "cancel-uploads", "notice-loop"),
     [int]$Repeat = 1,
     [switch]$Explore,
     [int]$Episodes = 3,
@@ -32,11 +32,13 @@ $Expect = @{
     "name-exception" = @("name-symbol"); "flash-dialog" = @("register"); "crash-input" = @("name-hash")
     "race-number" = @("concurrent-register"); "recall-no-notify" = @("call-twice"); "stale-notify" = @("register")
     "display-no-reconnect" = @("server-restart"); "name-check-modal" = @("name-symbol")
+    # お知らせは起動の 1 秒後から、閉じて 0.7 秒ごと。3 回目(max 2 を超える)で見つかる(1.5 秒ごとでは 3 回目が後片付けの後になり見逃した)
+    "notice-loop" = @("register", "call", "cancel", "call-twice")
     # 画像の切り出し(2026-12-08)
     "slow-image" = @("crop-save", "crop-cancel", "crop-large"); "crop-offset" = @("crop-save", "crop-large"); "cancel-uploads" = @("crop-cancel", "crop-large")
 }
 # 出力に出るはずの文(実行の仕組みの回帰を捕まえる): つながらない表示端末の到達は giveUpAfter であきらめる(1.35A U-2(B)、自己試験の M7)
-$ExpectText = @{ "display-no-reconnect" = "gave up on Listing" }
+$ExpectText = @{ "display-no-reconnect" = "gave up on Listing"; "notice-loop" = "appeared 3 times (max 2)" }
 # 判定の始まり(中断でなく不合格のはず): モーダルを開く入力は 1.37A から途中で返り(X-8)、禁止のダイアログで止まる
 $ExpectVerdict = @{ "name-check-modal" = @{ "name-symbol" = "fail" } }
 # 環境で見逃しうる(見逃しても終了コードに数えない): race-number は 2 台の登録の間隔に依る(スクリーンセーバーの間に見逃した、1.35A)

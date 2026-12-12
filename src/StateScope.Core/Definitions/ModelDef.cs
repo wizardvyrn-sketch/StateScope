@@ -75,6 +75,36 @@ public sealed class TerminalModel
     /// 端末間の制約のきっかけ・相手、禁止状態に使える。ログの出来事は判定のときに記録のログの行から作る(再判定で直せる)。
     /// </summary>
     public Dictionary<string, EventDef> Events { get; set; } = new();
+
+    /// <summary>
+    /// ダイアログの扱い(1.45A、D-1、spec 04 §4.3): ダイアログの ID(screens の dialogs)→ 出たときの扱い。書かないダイアログは今までどおり
+    /// (シナリオが扱い、予期しなければ未定義の状態)。シナリオの setup.dialogs とステップの dialogs で上書きする。
+    /// </summary>
+    public Dictionary<string, DialogHandleDef> Dialogs { get; set; } = new();
+}
+
+/// <summary>
+/// ダイアログの扱い(1.45A、D-1)。YAML では <c>allow</c> / <c>off</c> の 1 語か、<c>{ wait: 30s }</c> / <c>{ do: { click: … }, max: 3 }</c> の形。
+/// </summary>
+public sealed class DialogHandleDef
+{
+    /// <summary>自分で閉じるのを待つ上限。閉じるまで操作と到達の待ちを延ばし、超えたら指摘。</summary>
+    public string? Wait { get; set; }
+
+    /// <summary>開いたら答える操作(click / type / select / probe)。答えるのはホスト。</summary>
+    public ActionDef? Do { get; set; }
+
+    /// <summary>do のダイアログが 1 シナリオで出てよい回数(既定 5)。超えたら答えず指摘。</summary>
+    public int? Max { get; set; }
+
+    /// <summary>出てもよい(何もしない)。</summary>
+    public bool Allow { get; set; }
+
+    /// <summary>上書きで扱いを無くす(シナリオ・ステップだけ)。</summary>
+    public bool Off { get; set; }
+
+    /// <summary>wait / do / allow / off、どれも無ければ null。</summary>
+    public string? KindOf() => Off ? "off" : Wait is not null ? "wait" : Do is not null ? "do" : Allow ? "allow" : null;
 }
 
 /// <summary>出来事の定義。<c>log</c> か <c>probe</c> のどちらか1つ。</summary>

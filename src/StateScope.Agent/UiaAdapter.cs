@@ -38,6 +38,8 @@ sealed class UiaAdapter : IAdapter
     private readonly ConcurrentQueue<string> _transient = new();
     private readonly object _lock = new();
     private IntPtr _main;
+    private bool _mainHidden; // 1.44A(D-3): 主ウィンドウが隠れている(窓は残っている)。その間も主ウィンドウとして保つ
+    private readonly bool _watchWindowState; // 1.44A(D-3): モデルが window.state を読む
     private string? _resolvedTitle;
     private string? _resolvedScreen;
     private DateTime _lastResolve;
@@ -73,8 +75,9 @@ sealed class UiaAdapter : IAdapter
             .Where(k => !config.Watch.Any(w => w.StartsWith(k + ".", StringComparison.Ordinal)) && Reusable(config.Screens.Elements.GetValueOrDefault(k))).ToList();
         try { ((IUIAutomation2)_uia).TransactionTimeout = UiaTransactionTimeoutMs; }
         catch (Exception e) { AgentLog.Warn($"{config.Name}: cannot set the UIA transaction timeout: {e.Message}"); }
+        _watchWindowState = config.Watch.Contains("window.state");
         _attrsByElement = config.Watch
-            .Where(k => k.Contains('.'))
+            .Where(k => k.Contains('.') && !k.StartsWith("window.", StringComparison.Ordinal) && !k.StartsWith("ui.", StringComparison.Ordinal)) // 1.44A: エージェントが自分で付ける値は UIA で探さない
             .GroupBy(k => k[..k.LastIndexOf('.')], StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.Select(k => k[(k.LastIndexOf('.') + 1)..]).ToList(), StringComparer.Ordinal);
         try
@@ -113,10 +116,12 @@ sealed class UiaAdapter : IAdapter
                 var withPopups = ProcessHost.Windows(pid.Value, includePopups: true);
                 var wins = withPopups.Where(w => !w.Popup).ToList();
                 IntPtr main;
+                bool hiddenMain;
                 bool popupOpened = false;
                 lock (_lock)
                 {
                     main = _main;
+                    hiddenMain = _mainHidden;
                     _announced.RemoveWhere(h => !wins.Any(w => w.Handle == h));
                     // 1.38A(W-8): ポップアップ(コンボの一覧・子メニューなど)が開いたら、見つかっていない要素の探し直しの間隔を戻す
                     // (中の要素は持ち主の木に出る。戻さないと最大 2 秒見つからない、S-9)。ダイアログとしては知らせない
@@ -125,7 +130,8 @@ sealed class UiaAdapter : IAdapter
                         if (_popups.Add(w.Handle)) { popupOpened = true; _resolveBackoff = TimeSpan.FromMilliseconds(300); _lastResolve = DateTime.MinValue; }
                 }
                 if (popupOpened) Changed?.Invoke();
-                if (main == IntPtr.Zero || !wins.Any(w => w.Handle == main)) continue; // 主ウィンドウが決まっていない・入れ替わり中
+                // 主ウィンドウが決まっていない・入れ替わり中。1.44A(D-3): 隠れている主ウィンドウを保っている間は、表示中の窓をすべてダイアログとして知らせる
+                if (main == IntPtr.Zero || (!hiddenMain && !wins.Any(w => w.Handle == main))) continue;
                 foreach (var w in wins)
                     if (w.Handle != main) AnnounceDialog(w.Handle, w.Title);
             }
@@ -164,6 +170,54 @@ sealed class UiaAdapter : IAdapter
         int i = ScreenResolver.MainWindow(infos, _config.Screens.Main, wins.FindIndex(w => w.Handle == current));
         return i < 0 ? IntPtr.Zero : wins[i].Handle;
     }
+
+    /// <summary>
+    /// 主ウィンドウを選ぶ(1.44A、D-3、[仮案-76])。今の主ウィンドウが隠れても(表示中の窓に無い)、窓が残っていて、ほかに選べる窓が無いか
+    /// 選べる窓がダイアログの規則に当たる間は保ち、Hidden = true を返す(<see cref="ScreenResolver.KeepHiddenMain"/>)。_lock の中で呼ぶ。
+    /// </summary>
+    private (IntPtr Main, bool Hidden) PickMain(List<ProcessHost.Win> wins, int pid)
+    {
+        var picked = MainOf(wins, _main);
+        if (_main == IntPtr.Zero || picked == _main || wins.Any(w => w.Handle == _main)) return (picked, false);
+        var candidate = picked == IntPtr.Zero ? null : wins.First(w => w.Handle == picked);
+        bool named = candidate is not null && _config.Screens.Dialogs.Any(d => d.Id == DialogIdOf(candidate));
+        return ScreenResolver.KeepHiddenMain(ProcessHost.Alive(_main, pid), candidate is not null, named) ? (_main, true) : (picked, false);
+    }
+
+    /// <summary>
+    /// 開いているダイアログの ID(1.44A、D-2、誤りの文に付ける)。except を除く表示中の窓のうち、押せる(Win32 で有効な)窓を先に。無ければ null。
+    /// </summary>
+    private string? OpenDialog(List<ProcessHost.Win> wins, IntPtr except) =>
+        DialogIdOf(wins.FirstOrDefault(w => w.Handle != except && ProcessHost.Enabled(w.Handle)) ?? wins.FirstOrDefault(w => w.Handle != except));
+
+    /// <summary>
+    /// 要素の入ったトップレベルの窓が Win32 で無効なら、その窓(1.44A、D-0、spec 03 §3.1.4)。WPF はモーダルの間、持ち主の窓を Win32 で
+    /// 無効にするだけで UIA の IsEnabled は true のままなので、モーダルの下のボタンを押せてしまい、処理も動いた(S-11)。
+    /// 表示中の窓がすべて有効なら UIA を呼ばずに Zero(いつもの操作では手間が増えない)。要素の窓は、要素から親へたどって最初に
+    /// 窓のハンドルを持つものの GA_ROOT(持ち主のあるダイアログは UIA の木で持ち主の子になるので、探した根の窓とは限らない)。
+    /// たどれなければ探した根の窓(fallback)。
+    /// </summary>
+    private IntPtr DisabledWindowOf(IUIAutomationElement e, List<ProcessHost.Win> wins, IntPtr fallback)
+    {
+        if (wins.All(w => ProcessHost.Enabled(w.Handle))) return IntPtr.Zero;
+        IntPtr top = IntPtr.Zero;
+        try
+        {
+            var walker = _uia.RawViewWalker;
+            var cur = e;
+            for (int i = 0; i < 64 && cur is not null; i++)
+            {
+                IntPtr h = cur.CurrentNativeWindowHandle;
+                if (h != IntPtr.Zero) { top = ProcessHost.RootOf(h); break; }
+                cur = walker.GetParentElement(cur);
+            }
+        }
+        catch (COMException) { }
+        if (top == IntPtr.Zero) top = fallback;
+        return top != IntPtr.Zero && !ProcessHost.Enabled(top) ? top : IntPtr.Zero;
+    }
+
+    private static string Short(string title) => title.Length > 40 ? title[..40] + "…" : title;
 
     /// <summary>窓の一覧の短い説明(起動の時間切れの文に使う)。題名は先頭 40 文字。</summary>
     private static string Describe(List<ProcessHost.Win> wins) =>
@@ -250,7 +304,7 @@ sealed class UiaAdapter : IAdapter
     public async Task<JsonNode?> LaunchAsync(LaunchDef? overrideLaunch = null)
     {
         var launch = overrideLaunch ?? _config.Launch ?? throw new InvalidOperationException("no launch settings");
-        lock (_lock) { _elements.Clear(); _resolvedTitle = null; _main = IntPtr.Zero; }
+        lock (_lock) { _elements.Clear(); _resolvedTitle = null; _main = IntPtr.Zero; _mainHidden = false; }
         var p = _host.Start(launch, hidden: false);
         var limit = Duration.Parse(launch.Ready, TimeSpan.FromSeconds(30));
         var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -275,7 +329,7 @@ sealed class UiaAdapter : IAdapter
     public Task<JsonNode?> AttachAsync()
     {
         var launch = _config.Launch ?? throw new InvalidOperationException("no launch settings");
-        lock (_lock) { _elements.Clear(); _resolvedTitle = null; _main = IntPtr.Zero; }
+        lock (_lock) { _elements.Clear(); _resolvedTitle = null; _main = IntPtr.Zero; _mainHidden = false; }
         var p = _host.Adopt(launch);
         var main = MainOf(ProcessHost.Windows(p.Id), IntPtr.Zero);
         lock (_lock) _main = main;
@@ -297,7 +351,8 @@ sealed class UiaAdapter : IAdapter
         if (pid is null) return new InspectResult { Process = _host.State };
         var wins = ProcessHost.Windows(pid.Value);
         IntPtr main;
-        lock (_lock) main = MainOf(wins, _main);
+        bool hidden;
+        lock (_lock) (main, hidden) = PickMain(wins, pid.Value);
         if (main == IntPtr.Zero)
             return wins.Count > 0
                 ? new InspectResult { Process = _host.State, Dialog = DialogIdOf(wins[0]), ProbeScreen = probeScreen } // 主ウィンドウの規則に当たらない窓だけ
@@ -308,6 +363,11 @@ sealed class UiaAdapter : IAdapter
         if (Blocked(wins))
         {
             AgentLog.Info($"{_config.Name}: inspect while the target UI is blocked by a modal dialog: elements not searched");
+            return new InspectResult { Process = _host.State, Title = title, Dialog = dialog, ProbeScreen = probeScreen };
+        }
+        if (hidden) // 1.44A(D-3): 隠れた主ウィンドウの要素は UIA の木に出ない
+        {
+            AgentLog.Info($"{_config.Name}: inspect while the main window is hidden: elements not searched");
             return new InspectResult { Process = _host.State, Title = title, Dialog = dialog, ProbeScreen = probeScreen };
         }
         var root = _uia.ElementFromHandle(main);
@@ -390,11 +450,16 @@ sealed class UiaAdapter : IAdapter
 
         var wins = ProcessHost.Windows(pid.Value);
         IntPtr main;
+        bool hidden;
         lock (_lock)
         {
-            var picked = MainOf(wins, _main);
+            (var picked, hidden) = PickMain(wins, pid.Value);
             if (picked != _main) { _elements.Clear(); _resolvedTitle = null; } // 1.36A: 題名の無い窓から題名のある窓へ乗り換えたときなど
+            else if (_mainHidden && !hidden) { _elements.Clear(); _resolvedTitle = null; } // 1.44A: 隠れていた主ウィンドウが戻った。要素を探し直す
+            if (hidden && !_mainHidden) AgentLog.Info($"{_config.Name}: main window hidden; kept as the main window (open: {Describe(wins)})");
+            else if (!hidden && _mainHidden && picked == _main) AgentLog.Info($"{_config.Name}: main window shown again");
             _main = picked;
+            _mainHidden = hidden;
             main = _main;
         }
         if (main == IntPtr.Zero)
@@ -414,8 +479,10 @@ sealed class UiaAdapter : IAdapter
 
         // 1.37A(X-9、03 §3.1.4): ふさがりの間は対象の UIA を呼ばない。画面と参照要素の値は最後の観測のまま、ui.blocked を付ける。
         // ダイアログ(Win32 の窓)、Win32 のボタン、プローブの値は読み続ける
+        // 1.44A(D-3): 主ウィンドウが隠れている間も同じ。隠れた窓の要素は UIA の木に出ないので、画面と参照要素の値は最後のまま保ち、
+        // ダイアログは表示中の窓から決め、window.state は hidden(ui.blocked は付けない)
         var (skip, flag) = BlockState(wins);
-        if (skip)
+        if (skip || hidden)
         {
             Observation? held;
             lock (_lock) held = _held;
@@ -423,7 +490,8 @@ sealed class UiaAdapter : IAdapter
             WithProbe(hv, probeValues);
             ReadButtons(wins, main, hv, _config.Watch, defOf);
             if (flag) hv["ui.blocked"] = true;
-            return new Observation(probeScreen ?? held?.Screen, flag ? dialog : held?.Dialog ?? dialog, hv);
+            if (_watchWindowState) hv["window.state"] = ProcessHost.StateOf(main);
+            return new Observation(probeScreen ?? held?.Screen, flag || hidden ? dialog : held?.Dialog ?? dialog, hv);
         }
 
         IUIAutomationElement root;
@@ -475,6 +543,7 @@ sealed class UiaAdapter : IAdapter
 
         WithProbe(values, probeValues);
         ReadButtons(wins, main, values, _config.Watch, defOf);
+        if (_watchWindowState) values["window.state"] = ProcessHost.StateOf(main); // 1.44A(D-3)
         string? screen = probeScreen ?? ScreenResolver.Resolve(_config.Screens.Screens, mainTitle, null,
             k => values.TryGetValue(k + ".exists", out var v) && v?.GetValue<bool>() == true);
         lock (_lock)
@@ -805,17 +874,22 @@ sealed class UiaAdapter : IAdapter
     /// 1.37A(X-8、03 §3.1.4): UIA の呼び出しは専用のスレッドで行い、戻るか、対象に新しい窓が出るか、1 秒で返す(戻らなければ pending)。
     /// 1.37A(X-10): Win32 の button の要素は WM_COMMAND を送って押す(端末の win32Dialogs が要る)。
     /// </summary>
-    public Task<ActResult> ActAsync(string action, string key, string? text, TimeSpan wait) =>
-        Task.Run(async () => await (await PrepareCoreAsync(action, key, text, wait)).Call());
+    public Task<ActResult> ActAsync(string action, string key, string? text, TimeSpan wait) => ActAsync(action, key, text, wait, null);
+
+    /// <summary>1.45A(D-1): dialogWaits のダイアログが開いている間は、待ちの期限を「そのダイアログを見た時刻 + 上限」まで延ばす。</summary>
+    public Task<ActResult> ActAsync(string action, string key, string? text, TimeSpan wait, IReadOnlyDictionary<string, TimeSpan>? dialogWaits) =>
+        Task.Run(async () => await (await PrepareCoreAsync(action, key, text, wait, dialogWaits)).Call());
 
     /// <summary>
     /// 1.43A(N-3): 操作の準備。ActAsync と同じに要素を探し押せると確かめ(待ちと使い回しも同じ)、呼び出しは返す Call で行う。
     /// Win32 のボタン(X-10)は準備をせず、Call で探して押す。
     /// </summary>
-    public Task<PreparedAct> PrepareAsync(string action, string key, string? text, TimeSpan wait) =>
-        Task.Run(() => PrepareCoreAsync(action, key, text, wait));
+    public Task<PreparedAct> PrepareAsync(string action, string key, string? text, TimeSpan wait) => PrepareAsync(action, key, text, wait, null);
 
-    private async Task<PreparedAct> PrepareCoreAsync(string action, string key, string? text, TimeSpan wait)
+    public Task<PreparedAct> PrepareAsync(string action, string key, string? text, TimeSpan wait, IReadOnlyDictionary<string, TimeSpan>? dialogWaits) =>
+        Task.Run(() => PrepareCoreAsync(action, key, text, wait, dialogWaits));
+
+    private async Task<PreparedAct> PrepareCoreAsync(string action, string key, string? text, TimeSpan wait, IReadOnlyDictionary<string, TimeSpan>? dialogWaits = null)
     {
         var def = _config.Screens.Elements.GetValueOrDefault(key);
         if (def is { Button: int bid, In: string bin }) return new PreparedAct(0, null, false, () => PressButtonAsync(action, key, bid, bin, wait));
@@ -825,6 +899,9 @@ sealed class UiaAdapter : IAdapter
         IUIAutomationElement e;
         int pidNow;
         bool reused = false;
+        string? waitedFor = null; // 1.44A: 押せない窓・隠れた主ウィンドウで待った理由(待った後に通ったらログに出す)
+        var limit = wait;          // 1.45A(D-1): wait の扱いのダイアログが開いている間は延びる
+        var seenAt = new Dictionary<string, TimeSpan>(StringComparer.Ordinal); // そのダイアログを待ちの中で最初に見た時点
         while (true)
         {
             string why;
@@ -832,15 +909,29 @@ sealed class UiaAdapter : IAdapter
             IntPtr main;
             lock (_lock) main = _main;
             var wins = pid is null ? [] : ProcessHost.Windows(pid.Value);
+            string DialogNote() => OpenDialog(wins, main) is { } d ? $" (dialog '{d}' is open)" : ""; // 1.44A(D-2)
+            // 1.45A(D-1): wait の扱いのダイアログが開いていれば、期限を延ばす(押せない窓・隠れた主ウィンドウのときだけ効く。下)
+            void ExtendFor(IntPtr except)
+            {
+                if (dialogWaits is null || OpenDialog(wins, except) is not { } od || !dialogWaits.TryGetValue(od, out var dw)) return;
+                if (!seenAt.ContainsKey(od)) seenAt[od] = sw.Elapsed;
+                if (seenAt[od] + dw > limit) limit = seenAt[od] + dw;
+            }
             if (pid is null) why = "application is not running";
             else if (main == IntPtr.Zero) why = "main window not found";
             else if (Blocked(wins)) why = "target UI is blocked by a modal dialog"; // 1.37A: 前の操作のモーダルが開いている間は UIA を呼ばない
+            else if (def?.In is null && !wins.Any(w => w.Handle == main) && ProcessHost.Alive(main, pid.Value))
+            {
+                why = waitedFor = $"main window is hidden{DialogNote()}"; // 1.44A(D-3): 隠れた主ウィンドウの要素は UIA の木に出ない。戻るまで待つ
+                ExtendFor(main);
+            }
             else
             {
                 IUIAutomationElement? found = null;
                 int foundPid = 0;
                 bool enabled = false;
-                why = $"element not found: {key}";
+                IntPtr rootWindow = main;
+                why = $"element not found: {key}{DialogNote()}";
                 // 1.42A(N-2): 保持している要素(参照要素・先に探した要素・前の操作で見つけた要素)があれば、探さずに使う
                 var held = Reusable(def) ? Held(key, pid.Value) : null;
                 reused = held is not null;
@@ -851,6 +942,7 @@ sealed class UiaAdapter : IAdapter
                     if (def?.In is { } inId)
                     {
                         var dlg = DialogWindowFor(wins, main, inId);
+                        rootWindow = dlg;
                         root = dlg == IntPtr.Zero ? null : _uia.ElementFromHandle(dlg);
                         if (root is null) why = $"element not found: {key} (dialog '{inId}' is not open)";
                     }
@@ -873,14 +965,22 @@ sealed class UiaAdapter : IAdapter
                 catch (COMException) { found = null; } // 窓や要素が入れ替わった最中。探し直す
                 if (found is null) { }
                 else if (foundPid != pid) throw new InvalidOperationException($"element {key} does not belong to the target application");
-                else if (!enabled) why = $"element not enabled: {key}";
+                else if (!enabled) why = $"element not enabled: {key}{DialogNote()}";
+                else if (DisabledWindowOf(found, wins, rootWindow) is var off && off != IntPtr.Zero)
+                {
+                    // 1.44A(D-0): モーダルの下の窓。人には押せないので、UIA で押せても押さない。窓が押せるようになるまで待つ
+                    var d = OpenDialog(wins, off);
+                    why = waitedFor = $"element not enabled: {key} (window '{Short(ProcessHost.Title(off))}' is disabled{(d is null ? "" : $" while dialog '{d}' is open")})";
+                    ExtendFor(off);
+                }
                 else { e = found; pidNow = pid!.Value; break; }
             }
-            if (sw.Elapsed >= wait) throw new InvalidOperationException(tries > 0 ? $"{why} (waited {sw.Elapsed.TotalSeconds:0.0}s)" : why);
+            if (sw.Elapsed >= limit) throw new InvalidOperationException(tries > 0 ? $"{why} (waited {sw.Elapsed.TotalSeconds:0.0}s)" : why);
             tries++;
             await Task.Delay(100);
         }
         int waited = tries > 0 ? (int)sw.ElapsedMilliseconds : 0;
+        if (waitedFor is not null) AgentLog.Info($"{_config.Name}: {action} {key} waited {waited}ms: {waitedFor}");
         int findMs = (int)sw.ElapsedMilliseconds; // 1.41A(N-1)
 
         Action call = action switch

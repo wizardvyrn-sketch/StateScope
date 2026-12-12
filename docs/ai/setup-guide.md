@@ -137,7 +137,7 @@ Modelling rules:
 - **Long waits** (1.35A): a `reach` with a long `within` (waiting for the end of a song, a long job) should get `giveUpAfter: 3s` — it stops waiting once the target screen shows the wrong values and nothing changes for 3 s (or set `settings.reachGiveUpAfter`). Scenarios stop about 1 s after a failure becomes certain (`stopOnFailure`, default true); write `stopOnFailure: false` only for a scenario whose later steps must run anyway.
 - **Faults** (1.36A): the first `reach` after `restart` / `kill` only counts states after the terminal changed following the fault (a terminal that has not noticed yet cannot pass on its old state). For a terminal the fault must not affect, write `allowUnchanged: true` on that reach.
 - **Startup and readiness** (1.36A): no `wait: 1s` after launch — actions wait until their element exists and is enabled (`settings.actWait`, default 3 s). While a GUI has no recognised screen yet after (re)start (up to `settings.startupGrace`, 10 s), undefined states, agreements and constraints toward it are not judged; teardown is not judged either.
-- **Modal dialogs** (1.37A): if an input or button handler opens a modal (`MessageBox` in `TextChanged`, a WinForms button), the action comes back as `pending` and the run continues; model the dialog as a state (`{ screen: Main, dialog: AmountWarning }`). Name dialogs by `class: '^#32770$'` and `text: <regex>` when they have no title. To answer a standard dialog, set `win32Dialogs: true` on the terminal and add `<name>: { button: <id>, in: <dialog> }` to screens (1 OK, 2 Cancel, 6 Yes, 7 No; an OK-only MessageBox uses 2), then `click` it. Elements inside an unowned dialog need `in: <dialog>`. A modal built from WPF / WinForms controls cannot be answered while it blocks — use a probe command or ask for the modal to be opened asynchronously.
+- **Modal dialogs** (1.37A): if an input or button handler opens a modal (`MessageBox` in `TextChanged`, a WinForms button), the action comes back as `pending` and the run continues; model the dialog as a state (`{ screen: Main, dialog: AmountWarning }`). Name dialogs by `class: '^#32770$'` and `text: <regex>` when they have no title. To answer a standard dialog, set `win32Dialogs: true` on the terminal and add `<name>: { button: <id>, in: <dialog> }` to screens (1 OK, 2 Cancel, 6 Yes, 7 No; an OK-only MessageBox uses 2), then `click` it. Elements inside an unowned dialog need `in: <dialog>`. A modal built from WPF / WinForms controls cannot be answered while it blocks — use a probe command or ask for the modal to be opened asynchronously. Since 1.44A an action never presses an element whose window is disabled by a modal: it waits up to `actWait` for the dialog to close (a self-closing "Working…" window needs no step), then fails naming the open dialog. Since 1.45A, write dialogs that can open at any time under the model terminal's `dialogs:` (`wait` / `do` / `allow`; scenarios override with `setup.dialogs`, steps with `dialogs` on the `on` terminal, `off` removes) — a broken rule is a `dialog` finding (fail): a wait dialog open too long, more than `max` answers, an answer that fails or does not close it within 2 s. A forbidden dialog stays forbidden even if it has handling. A main window that hides behind a sign-in window is kept while that window matches a `dialogs` rule — name such windows so the main window is not lost; `window.state` (`normal` / `minimized` / `maximized` / `hidden`, uia only) can go into `expect`. Element names `window`, `ui` and `process` are reserved.
 - **Timing**: `within` longer than the other side's update period. Scenario end waits for open deadlines (up to `settings.deadlineWait`, default 30 s); no need to add a trailing reach.
 - **Holding a change**: if the target detects changes periodically, keep state-changing actions long enough with `hold:` on that step/action (e.g. monitor interval 2 s → `hold: 3s`).
 - **Transient values** (list rebuilt, page reload) are smoothed by `transientSettle` (300 ms); triggers use settled values.
@@ -250,6 +250,7 @@ terminals:
       Sending: { screen: Edit, expect: { app.sending: true } }               # probe value
       Sent:    { screen: Done, expect: { lblNumber.value: { pattern: "^A[0-9]{4}$" } } }
       Any:     { screen: Home, dialog: "*" }                                 # dialog: omitted = none open; "*" = any
+      SignIn:  { screen: Home, dialog: SignIn, expect: { window.state: hidden } }   # uia: main window state (1.44A)
       Ready:
         screen: Admin
         expect: { btnCallNext.enabled: true }
@@ -257,6 +258,10 @@ terminals:
           - { name: call next, click: btnCallNext, weight: 2 }
           - { name: cancel, type: { txtCancel: { from: display.lstWaiting.items } }, click: btnCancel, hold: 1s }
           - { name: rename, type: { txtName: { values: ["Test Taro", "Test!Jiro"] } }, click: btnSave }
+    dialogs:                                     # 1.45A, uia only: dialogs that may open at any time (ids from screens dialogs)
+      Busy:   { wait: 30s }                      # closes itself; actions and reach wait while it is open
+      Notice: { do: { click: noticeLater }, max: 3 }   # the host answers it (recorded as action data.handler); at most max per scenario (default 5)
+      Toast:  allow                              # may open; not an undefined state
     forbidden:                                   # one kind per item
       - { dialog: ErrorDialog, name: error dialog }
       - { process: crashed }                     # crashed | exited
@@ -292,6 +297,7 @@ setup:
   launch: [server, display, app]          # in order; closed in reverse at the end
   launchWith:                             # 1.30A: this scenario's launch overrides (uia / log terminals in launch)
     app: { args: "--autopilot ${defs}/autopilot/register.txt", env: { APP_SEED: "3" } }   # args replace system.yaml's, env is merged
+  dialogs: { app: { Notice: off } }       # 1.45A: override the model's dialog handling for this scenario (off removes it)
 steps:
   - { on: app, reach: { state: Home, within: 10s } }
   - { on: app, do: { click: btnNew }, reach: { state: Editing, within: 3s } }
@@ -358,7 +364,7 @@ Order inside a step: `wait` → `onlyIn` → `do` (`expand` → `type` → `sele
 - Console programs (`python.exe`, `node.exe`) launched by the agent get a pseudo console window (class `PseudoConsoleWindow`). Since 1.28B the agent ignores it; with 1.28A and older it showed up as an unnamed dialog (`dialog  is open`, no state matched) — use `pythonw.exe` there.
 - Init commands run through `cmd /c`: a one-liner chained with `&` can silently do nothing and still report `ok`. Put them in a `.cmd` / `.ps1` file; check `exitCode` / `stdout` / `stderr` of the `command` event in `events.jsonl` (1.30A). Don't swap files to change a scenario's start-up: use `setup.launchWith`.
 - `validate` fails when a `${secret:name}` file is missing (`secrets/` is not in Git: create it on each machine) and when a scenario injects a fault the terminal's `faults` does not allow.
-- Screen saver running → each UI operation ≈2 s; display off → blank WPF screenshots; locked screen → host refuses to run.
+- Screen saver running → each UI operation ≈2 s (since 1.45A an agent with `--keep-awake` closes it unless it is set by policy or locks on resume); display off → blank WPF screenshots; locked screen → host refuses to run.
 - Git Bash rewrites arguments starting with `/` (`--goto /x`) into Windows paths: use PowerShell or `MSYS_NO_PATHCONV=1`.
 - Windows PowerShell 5.1 reads BOM-less UTF-8 scripts as the ANSI code page: save scripts with non-ASCII text with a BOM, or keep them ASCII.
 - Building from source while the agent runs fails (locked files): stop the agent first.

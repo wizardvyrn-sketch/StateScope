@@ -181,6 +181,24 @@ agreements:                                # 1.6A: 一致の規則
 - **データ** `data`: `value` はきっかけの側の値（端末なら `端末.要素.属性`、出来事なら `event.値の名前`）。比べ方は `in / notIn / equalTo / contains`（`contains` は相手の文字が value を含む）。比べる先も同じ書き方で then の側を指す。
 
 - 状態の `dialog`: 書かなければ「ダイアログが無い」こと、`"*"` で問わない、ID を書けばそのダイアログ。
+- **ダイアログの扱い** `terminals.<端末>.dialogs`（1.45A、D-1。`uia` の端末だけ）: ダイアログの ID（`screens` の `dialogs` で名前づけしたもの）→ 出たときの扱い。いつ出るか分からないダイアログ（お知らせ・切断の通知・自動保存の確認・自分で閉じる「処理中」）をシナリオのステップに書かずに扱う。書かないダイアログは今までどおり（シナリオが扱い、予期しなければ未定義の状態）。シナリオの `setup.dialogs` とステップの `dialogs` で上書きする（4.4。狭いほうが勝つ: ステップ > シナリオ > モデル）。
+  ```yaml
+  terminals:
+    app:
+      dialogs:
+        Busy:         { wait: 30s }                              # 自分で閉じる。閉じるまで操作と到達の待ちを延ばす
+        UpdateNotice: { do: { click: noticeLater }, max: 3 }     # いつ出ても答えて続ける。1 シナリオで max 回まで(既定 5)
+        Toast:        allow                                      # 出てもよい。何もしない
+  ```
+  | 扱い | 意味 |
+  |---|---|
+  | `wait: <時間>` | 閉じるのを待つ。開いている間、その端末への操作は（窓が押せなければ）閉じるまで待ち（エージェントが `actWait` の期限を「そのダイアログを見た時点 + 上限」まで延ばす、03 の `act`）、到達の `within` は開いていた時間だけ延びる（05 §5.2）。上限を超えて開いていたら指摘 `dialog` |
+  | `do: { … }` | 開いたら**ホストが**答える（`click` / `type` / `select` / `addSelect` / `probe`。ステップの `do` と同じ書き方、書いた順に送る）。答えは記録の `action` に `data.handler: <ダイアログの ID>` を付けて残す（判定は記録だけで決まり、`rejudge` もそのまま効く）。答えるのは 1 シナリオで `max` 回まで（既定 5）。それを超えて出たら答えず指摘。答えても 2 秒で閉じない・答えが失敗した・答えずに 2 秒より長く開いていた、も指摘 |
+  | `allow` | 何もしない。開いている間を未定義の状態にしない |
+  | `off` | 上書きで扱いを無くす（シナリオ・ステップだけ） |
+  - 扱いのあるダイアログが開いている間は、未定義の状態にせず、一致の規則の相手にしない。状態の当てはめでは見えない（状態のどれもそのダイアログを `dialog:` に書いていなければ、開く前の状態が続く。05 §5.1.1）。禁止状態と制約は今までどおり見る。**禁止状態に書いたダイアログは、扱いがあっても禁止状態として不合格**（禁止が勝つ）。
+  - 観測（`observe`）は操作しないので、`do` は答えず `allow` と同じ扱い（判定だけ）。自動の探索でも同じに答える。後片付け（`teardown.start` の後）は答えない。
+  - 1.44A（D-0）で、閉じないダイアログが開いている間の操作は中断するようになった（モーダルの下を押さない）ので、その場で答えて続けるために足した。Web の `alert` / `confirm` / `prompt`（今は 0.3 秒後に閉じる）と、`WM_CLOSE` で閉じる答え（D-5 の案 C）は入れていない。
 - 期待値（`ExpectValue`）: スカラーは完全一致（文字列として比べる。真偽は `true`/`false`）。対応では `equal, isNull, pattern, min, max, ignore, contains, notContains, duplicates, empty, list`。リストの `min`/`max` は件数。1.15A（G-9）: リストを書く（`lstWaiting.items: [A0001, A0002]`）と、項目と順序の完全一致（`[]` は空。null も空とみなす）。ほかの条件と一緒に書くなら対応の `list:`。対応の項目にリストを書くと「1 つの値にする」というメッセージを出す（以前は YAML の読み手の `Expected 'MappingStart', got 'SequenceStart'`）。
 
 - **読み込み**（`DefinitionSet.Load`）: `model/*.yaml` をファイル名の順に読んで1つにまとめる。`terminals` は端末ごと（同じ端末を2つのファイルに書くと誤り）、`constraints` / `agreements` はつなげる、`settings` は後のファイルのもの。`like:`（1.14A）の端末には、自分のファイルが無ければ元の端末のモデルを写す。モデルのハッシュは、ファイルの相対パスと中身（改行は LF にそろえる）と `like` の対応から作る。モデルに新しい一覧を足すときは、このまとめる処理と、エージェントに読ませるキー（`DefinitionSet.WatchKeys`、03 §3.3）にも足す。
@@ -244,11 +262,24 @@ explore:                     # 1.8A: steps の後に自動の探索を流す(06 
 
 ステップの中の順序: `wait` → `onlyIn`（1.8A、`on` の端末がこの状態でなければ、このステップを飛ばす。記録の `skip`）→ `do` → `parallel` → `quiet` → `reach` → `capture` → `hold`（1.20A、G-12。このステップを終えた後、その時間は次のステップに進まない。到達しなかったステップでは待たない。`parallel` の中には書けない）。`do` は `type` → `select` → `click` の順に、書いたものすべてを行う（1.8A。以前は1つだけ）。1.39A（S-9 の W-6・W-7、UIA の端末だけ）: `expand: <要素>` / `collapse: <要素>`（ExpandCollapse パターン。ツリーのノード・Expander・コンボ・子のあるメニューの項目。パターンが無ければ操作の失敗 `element <要素> cannot be expanded`）と `addSelect: { <要素>: <項目> }`（複数選択の一覧で、今の選択を残して足す。SelectionItem の `AddToSelection`）。順序は `expand` → `type` → `select` → `addSelect` → `click` → `collapse`。Web の端末には書けない（検証の誤り）。探索の操作（`actions`）には書けない。`select` の広げ（1.39A、W-7、UIA）: (1) 項目は SelectionItem パターンを持つ子孫だけから名前で探す（1.38A までは名前の同じ中の文字（TextBlock）にも当たり `cannot be selected` で中断した）。(2) 見つからなければ ItemContainer パターンの `FindItemByProperty`（Name）で探し、仮想化で木に無い項目は `Realize` してから選ぶ（画面外の行）。(3) 項目を ` > ` でつないで書くと経路（`select: { tree: "Fruits > Apple" }`）: 途中の項目を順に探して開き（ExpandCollapse）、最後の項目を選ぶ。項目の名前に ` > ` を含むものは選べない [仮案-70]。UIA の端末で、ValuePattern が無く RangeValue パターンを持つ要素（Slider など）への `type` は、文字を数（不変カルチャ）として `SetValue` する（1.39A、W-6。数でなければ操作の失敗 `element <要素> needs a number`、範囲の外は UIA の誤りのまま）。1.23A（機能案 P-6）: `goto`（URL、または今のページからの相対のパス。`${変数}` は使えるが `${secret:}` は使えない（履歴やサーバーのログに残るため））と `reload: true` は、Web の端末だけ・`do` に単独で書く。行き先は `launch.url` と同じオリジン（スキーム・ホスト・ポート）だけ [仮案-50]。ページの読み込み（`load`）まで待ち、10 秒で失敗（操作の失敗 → 中断）。記録の `action` は `op: goto`（`data.text` = 書いたままの行き先）/ `op: reload`。1.31A（運用試行の改善案 T-2）: `probe: <1 行>` は、対象のプローブの命令の受け口へその文を送る（`uia` / `log` の端末だけ、`do` に単独で書く）。押せる要素の無い対象（Canvas に描くゲームなど）を動かすため。`${変数}` と `${secret:}` は `type` と同じく置き換える（記録の `action` は `op: probe`、`data.text` は置き換える前の形）。対象がどう受け取ったかは、続く `reach` で確かめる（エージェントは書けたら成功とする [仮案-58]）。プローブが受け口を登録していなければ操作の失敗（中断）。故障の注入（`restart` / `kill`）は単独で書き、`on` は要らない。`quiet`（1.8A）は、状態記号が来なくなってからその時間待つ（最大 5 秒。行き先の状態が決まっていない操作の後に使う）。
 
-不合格で止める `stopOnFailure`（1.35A、運用試行の改善案 U-2(A)、D-2-1）: 途中の判定（1 秒ごと、06 §6.1）で不合格の種類の指摘（`forbidden` / `constraint` / `agreement`）が 1 つでも確定したら、そのときのステップの待ち（`wait` / `quiet` / `reach` / `hold`）を打ち切り、後ろのステップと探索を行わずに後片付けへ進む。期限前の到達・制約は保留なので、それだけでは止まらない。**既定は true**（1.34A までは最後まで流していた。動きの変更）。シナリオに `false` を書くか、コマンド行の `--no-stop-on-failure` で今までどおり最後まで流す（`--stop-on-failure` / `--no-stop-on-failure` はシナリオより優先）。観測（`observe`）には効かない（人が操作している最中に打ち切らない）。探索の `explore.stopOnFailure`（探索の手順を選ぶのをやめる）は今までどおりで、シナリオの `stopOnFailure` は steps と探索の両方に効く。止めたときは出力・レポート・記録（`scenario.stop`）に理由を出し、後ろのステップは `not executed (stopped)` と出す（後ろは試していないことが分かるように）。
+不合格で止める `stopOnFailure`（1.35A、運用試行の改善案 U-2(A)、D-2-1）: 途中の判定（1 秒ごと、06 §6.1）で不合格の種類の指摘（`forbidden` / `constraint` / `agreement`、1.45A から `dialog` も）が 1 つでも確定したら、そのときのステップの待ち（`wait` / `quiet` / `reach` / `hold`）を打ち切り、後ろのステップと探索を行わずに後片付けへ進む。期限前の到達・制約は保留なので、それだけでは止まらない。**既定は true**（1.34A までは最後まで流していた。動きの変更）。シナリオに `false` を書くか、コマンド行の `--no-stop-on-failure` で今までどおり最後まで流す（`--stop-on-failure` / `--no-stop-on-failure` はシナリオより優先）。観測（`observe`）には効かない（人が操作している最中に打ち切らない）。探索の `explore.stopOnFailure`（探索の手順を選ぶのをやめる）は今までどおりで、シナリオの `stopOnFailure` は steps と探索の両方に効く。止めたときは出力・レポート・記録（`scenario.stop`）に理由を出し、後ろのステップは `not executed (stopped)` と出す（後ろは試していないことが分かるように）。
 
 早めにあきらめる `reach.giveUpAfter`（1.35A、U-2(B)、D-2-2 / D-2-3）: 次をすべて満たして `giveUpAfter` の間続いたら、`within` を待たずに到達しなかったことにする（指摘は同じ `unreached`、文は `gave up on …`、05 §5.2）: (1) 端末の今の画面が目当ての状態の `screen` と同じ、(2) 状態の `expect`（と `reach.expect`）のどれかが外れている、(3) **その端末の状態（読んでいる値すべて・画面・ダイアログ）が 1 つも変わっていない**（端末全体で見る。外れていないキーが動いていれば、まだ処理の途中とみなす。測り始めは待ちの開始と最後の変化の遅い方）。画面が違う間・値が動いている間・状態に `screen` が無いときはあきらめない。既定はモデルの `settings.reachGiveUpAfter`、それも無ければあきらめない（変化の無いまま遅れて正しい値が来る対象で早く止まりすぎないよう opt-in）。長い `within`（曲の終わりを待つ 3 分など）の到達に付けるとよい。規則は `Core/Judging/ReachWatch`（純粋関数）で、実行があきらめた時点を記録（`reach.giveup`）に残し、判定はその時点までで到達を判定する（rejudge でも同じ判定）。
 
-操作の前の待ち `settings.actWait`（1.36A、X-5、[仮案-59]）: `do` の `click` / `type` / `select` は、要素が見つかり押せる（enabled）ようになるまで、この時間まで待ってから操作する（既定 3s。Web の端末は 1.35A までも Playwright が 3 秒待っていたので、その上限をこの値にする）。起動の直後のように、窓は出たがまだ押せない間の操作で中断しない（S-8 では窓が出たのが 0.65 秒、押せるのが 1.0 秒だった）。待った時間は記録の `action` の `data.waitedMs`。上限で押せなければ今までどおり操作の失敗（中断）で、文に `(waited 3.0s)` を付ける。`"0s"` で待たない。 1.38A（W-11）: UIA の端末で、読み取り専用の欄（ValuePattern の `IsReadOnly`）への `type` は待たずに操作の失敗 `element <要素> is read-only`（1.37A までは UIA の例外の文 `Operation is not valid due to the current state of the object.` だった、S-9）。
+**ダイアログの扱いの上書き**（1.45A、D-1）: シナリオの `setup.dialogs: { <端末>: { <ダイアログ>: <扱い> } }` はそのシナリオの間、ステップの `dialogs: { <ダイアログ>: <扱い> }` はそのステップの間（ステップの開始から次のステップの開始まで）、モデルの `dialogs`（4.3）を上書きする。ステップの `dialogs` は `on` の端末のダイアログ（`on` が要る）。`off` で扱いを無くす。
+
+```yaml
+setup:
+  launch: [app]
+  dialogs: { app: { UpdateNotice: off } }                  # このシナリオではお知らせそのものを試すので、自動で答えない
+steps:
+  - on: app
+    do: { click: btnSave }
+    dialogs: { SaveConfirm: { do: { click: confirmYes } } } # このステップの間だけ答える
+    reach: { state: Saved, within: 3s }
+```
+
+操作の前の待ち `settings.actWait`（1.36A、X-5、[仮案-59]）: `do` の `click` / `type` / `select` は、要素が見つかり押せる（enabled）ようになるまで、この時間まで待ってから操作する（既定 3s。Web の端末は 1.35A までも Playwright が 3 秒待っていたので、その上限をこの値にする）。起動の直後のように、窓は出たがまだ押せない間の操作で中断しない（S-8 では窓が出たのが 0.65 秒、押せるのが 1.0 秒だった）。待った時間は記録の `action` の `data.waitedMs`。上限で押せなければ今までどおり操作の失敗（中断）で、文に `(waited 3.0s)` を付ける。`"0s"` で待たない。 1.44A（D-0・D-3）: UIA の端末では、要素の入った窓がモーダルの下で Win32 で無効な間と、主ウィンドウが隠れている間も「押せない」として待つ（03 §3.1.1・§3.1.4）。自分で閉じる「処理中」の窓の後の操作は、窓が閉じてから押す。閉じないダイアログ（お知らせなど）が開いていれば、上限で中断し、文にダイアログの ID が出る（`element not enabled: btnSave (window 'Main' is disabled while dialog 'Notice' is open) (waited 3.0s)`）。 1.38A（W-11）: UIA の端末で、読み取り専用の欄（ValuePattern の `IsReadOnly`）への `type` は待たずに操作の失敗 `element <要素> is read-only`（1.37A までは UIA の例外の文 `Operation is not valid due to the current state of the object.` だった、S-9）。
 
 故障の後の到達（1.36A、X-1、Q-1、[仮案-62]）: 故障の注入（`restart` / `kill`）の後の最初の到達（注入したステップ自身の `reach`、または注入の後で最初に `reach` を持つステップ）は、**注入より後に端末の状態が変わってから**満たしたものだけを数える。注入の直後、まだ何も気づいていない端末が前の状態のまま到達を通してしまう（試用 E: サーバーの再起動の 23ms 後に、切断に気づく前の状態で「再接続した」が通り、再接続は一度も確かめていなかった）のを防ぐ。故障に関係しない端末が変わらないことを確かめるときは `reach.allowUnchanged: true`。実行の待ちと判定（05 §5.2）が同じ規則を使う。
 
@@ -260,11 +291,13 @@ explore:                     # 1.8A: steps の後に自動の探索を流す(06 
 
 1.31A: `do.probe` が単独であること（click / type / select / goto / reload と混ぜない）、空でないこと、`on` の端末が `uia` か `log` であること。1.30A: `setup.launchWith` の端末が同じシナリオの `setup.launch` にあること、端末が `uia` か `log` で `launch.path` を持つこと、`args` か `env` のどちらかがあること。
 
-スキーマ（読み込み時）に加えて、端末・エージェント・状態・コマンドの参照、正規表現、時間の書き方、`do` と `forbidden` の「1つだけ」、制約の `data` の参照先の端末、シナリオ ID の重複を調べる。1.8A から: 故障が system.yaml の `faults` で許可されていること、`parallel` の中身（2つ以上、`on` / `do` / `wait` / `note` だけ。1.43A: `sync: true` なら `on` と要素への操作 1 つだけの `do`、端末はすべて別、`uia` / `web` の端末だけ、`parallel` の無いステップに `sync` を書かない）、探索の設定（手数が正、割合が 0〜1、端末に `actions` があること）、探索の操作（`click` / `type` / `select` のどれか、または単独の `goto` / `reload`（1.24A、Web の端末だけ）、値の候補は `values` か `from` のどちらか1つ、`from` の参照先の端末、同じ状態で名前が重ならないこと）。1.25A から: `covered` 属性（03 §3.1.2）を UIA の端末の `expect`（状態・禁止状態・制約の `then.expect`・`reach.expect`）に書いていないこと。1.5A から: 出来事の `log` / `probe` の「1つだけ」、ログの出来事はログの端末だけ、制約のきっかけの「1つだけ」、参照する出来事が `events` にあること、出来事の側の `data` が `event.<名前>` でログのパターンにそのグループがあること。
+スキーマ（読み込み時）に加えて、端末・エージェント・状態・コマンドの参照、正規表現、時間の書き方、`do` と `forbidden` の「1つだけ」、制約の `data` の参照先の端末、シナリオ ID の重複を調べる。1.8A から: 故障が system.yaml の `faults` で許可されていること、`parallel` の中身（2つ以上、`on` / `do` / `wait` / `note` だけ。1.43A: `sync: true` なら `on` と要素への操作 1 つだけの `do`、端末はすべて別、`uia` / `web` の端末だけ、`parallel` の無いステップに `sync` を書かない）、探索の設定（手数が正、割合が 0〜1、端末に `actions` があること）、探索の操作（`click` / `type` / `select` のどれか、または単独の `goto` / `reload`（1.24A、Web の端末だけ）、値の候補は `values` か `from` のどちらか1つ、`from` の参照先の端末、同じ状態で名前が重ならないこと）。1.25A から: `covered` 属性（03 §3.1.2）を UIA の端末の `expect`（状態・禁止状態・制約の `then.expect`・`reach.expect`）に書いていないこと。 1.44A から: `window.state`（03 §3.1）は `uia` の端末だけ、`window` の属性は `state` だけ、値を書くなら `normal` / `minimized` / `maximized` / `hidden` のどれか。`screens` の要素の名前に `window` / `ui` / `process` を使っていないこと（予約）。1.45A から: ダイアログの扱い（モデルの `dialogs`、シナリオの `setup.dialogs`、ステップの `dialogs`）が `uia` の端末だけ、ダイアログの ID がその端末の `screens` の `dialogs` にあること、扱いが `wait` / `do` / `allow` / `off` のどれか 1 つ、`off` はシナリオ・ステップだけ、`max` は `do` だけで 0 以上、`wait` が正の時間、`do` は要素への操作か `probe`（故障の注入・`goto` / `reload` は不可）、ステップの `dialogs` に `on` があること。1.5A から: 出来事の `log` / `probe` の「1つだけ」、ログの出来事はログの端末だけ、制約のきっかけの「1つだけ」、参照する出来事が `events` にあること、出来事の側の `data` が `event.<名前>` でログのパターンにそのグループがあること。
 
 1.37A: ダイアログの規則に `title` / `class` / `text` の少なくとも 1 つがあり正規表現であること、`class` / `text` は `uia` の端末だけ。要素の `in` が同じ端末のダイアログの規則の ID であること、`uia` の端末だけ。`button` は正の整数で、`in` があり、`id` / `name` / `path` / `all` / `css` が無いこと、その端末が `uia` で `win32Dialogs: true` であること。`win32Dialogs` は `uia` の端末だけ。
 
 ## 4.6 未決事項・仮案
+
+- [仮案-78] ダイアログの扱い（1.45A、D-1。置き場所・種類・答えるのはホスト・`wait` の延長はエージェント・指摘 `dialog` は利用者が推奨どおりに決めた）の数: 答えてから閉じるのを待つ 2 秒、`do` の `max` の既定 5。代案: 答えの後の待ちを設定にする（`settings.dialogAnswerClose`）/ `max` の既定を無し（何度でも答える。お知らせの出すぎに気づけない）。確かめる条件: 実際の対象のお知らせ・確認で、答えてから閉じるまでが 2 秒に収まるか、5 回で足りるか。扱いと禁止状態の両方に同じダイアログを書いたときの検証の警告（検討の §3.4）は入れていない（検証に警告の仕組みが無い。禁止が勝つことは書いた）。
 
 - [仮案-70] `select` の経路は項目の名前を ` > ` でつないで書く（1.39A、W-7）。代案: リストで書く（`select: { tree: [Fruits, Apple] }`。`select` の値の型が変わる）/ 区切りを `/`（日付の `2026/12/24` と重なる）。確かめる条件: 実際の対象のツリーで書きやすいか、名前に ` > ` を含む項目が無いか
 - [仮案-71] 複数選択への追加は別の操作 `addSelect` にする（1.39A、W-7）。代案: `select` にリストを書くと全部を選ぶ（値の型が変わる）。確かめる条件: 実際の対象の複数選択の一覧で困らないか

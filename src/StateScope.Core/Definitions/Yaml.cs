@@ -12,6 +12,7 @@ public static class Yaml
     private static readonly IDeserializer Deserializer = new DeserializerBuilder()
         .WithNamingConvention(CamelCaseNamingConvention.Instance)
         .WithTypeConverter(new ExpectValueConverter())
+        .WithTypeConverter(new DialogHandleConverter())
         .Build();
 
     private static readonly ISerializer Serializer = new SerializerBuilder()
@@ -36,6 +37,43 @@ public static class Yaml
         {
             var inner = e.InnerException is null ? "" : $" ({e.InnerException.Message})";
             throw new DefinitionException($"{sourceName}:{e.Start.Line}:{e.Start.Column}: {e.Message}{inner}");
+        }
+    }
+
+    /// <summary>1.45A(D-1): ダイアログの扱い。<c>allow</c> / <c>off</c> の 1 語か、wait / do / max / allow / off の対応表。</summary>
+    private sealed class DialogHandleConverter : IYamlTypeConverter
+    {
+        // 対応表は同じ規則(camelCase、知らない項目は誤り)で読む。この変換器を通すと自分に戻るので、この変換器の無い読み手で読む
+        private static readonly IDeserializer Inner = new DeserializerBuilder()
+            .WithNamingConvention(CamelCaseNamingConvention.Instance)
+            .WithTypeConverter(new ExpectValueConverter())
+            .Build();
+
+        public bool Accepts(Type type) => type == typeof(DialogHandleDef);
+
+        public object? ReadYaml(IParser parser, Type type, ObjectDeserializer rootDeserializer)
+        {
+            if (parser.TryConsume<Scalar>(out var scalar))
+                return scalar.Value switch
+                {
+                    "allow" => new DialogHandleDef { Allow = true },
+                    "off" => new DialogHandleDef { Off = true },
+                    _ => throw new YamlException(scalar.Start, scalar.End, $"dialog handling '{scalar.Value}' must be allow or off, or a map such as {{ wait: 30s }} or {{ do: {{ click: <element> }} }}"),
+                };
+            var f = Inner.Deserialize<DialogHandleFields>(parser) ?? new DialogHandleFields();
+            return new DialogHandleDef { Wait = f.Wait, Do = f.Do, Max = f.Max, Allow = f.Allow, Off = f.Off };
+        }
+
+        public void WriteYaml(IEmitter emitter, object? value, Type type, ObjectSerializer serializer) =>
+            throw new NotSupportedException();
+
+        private sealed class DialogHandleFields
+        {
+            public string? Wait { get; set; }
+            public ActionDef? Do { get; set; }
+            public int? Max { get; set; }
+            public bool Allow { get; set; }
+            public bool Off { get; set; }
         }
     }
 

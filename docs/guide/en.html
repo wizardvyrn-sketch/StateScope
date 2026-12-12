@@ -682,9 +682,10 @@ result: <span class="ng">fail</span>  (report: …\runs\20261205-080154\report.h
   <tr><th>Command</th><th>Use</th></tr>
   <tr><td><code>statescope check &lt;defs&gt; [--terminal reception] [--launch | --attach] [--goto /path]</code></td><td>Shows whether element selectors match the screen shown now (MISSING / MULTIPLE / INVALID) and which conditions of which states fail. Records and judges nothing — use it right after editing definitions</td></tr>
   <tr><td><code>statescope run &lt;defs&gt; --scenario cancel --attach server,display --watch</code></td><td>Development loop: borrow apps you started yourself (neither started nor closed) and run again on every save of a definition file (or Enter). Start the agent with <code>--allow-attach</code></td></tr>
-  <tr><td><code>statescope observe &lt;defs&gt; [--seconds 60] [--reset reset-db] [--launch reception,display]</code></td><td>Records and judges what people do, without a scenario (watching manual tests). Start operating after <code>observing for 60s from now</code>. Type a line + Enter to mark a test step</td></tr>
-  <tr><td><code>statescope rejudge &lt;runDir&gt; [--defs dir] [--write]</code></td><td>Judges a past run again with the current model and shows the difference (the target is not run; only recorded values are available)</td></tr>
-  <tr><td><code>statescope report &lt;runDir&gt;</code></td><td>Writes the report again</td></tr>
+  <tr><td><code>statescope observe &lt;defs&gt; [--seconds 60] [--reset reset-db] [--launch reception,display]</code></td><td>Records and judges what people do, without a scenario (watching manual tests). Start operating after <code>observing for 60s from now</code>. Type a line + Enter to mark a test step. 1.48A: <code>--draft [name]</code> records the operations and writes a scenario draft (<a href="#draft">9.2</a>)</td></tr>
+  <tr><td><code>statescope draft &lt;runDir&gt; [--name id] [--defs dir] [--out file]</code></td><td>1.48A. Writes the draft of an <code>observe --draft</code> run again from its record (<a href="#draft">9.2</a>)</td></tr>
+  <tr><td><code>statescope rejudge &lt;runDir | runsDir&gt; [--defs dir] [--write]</code></td><td>Judges a past run again with the current model and shows the difference (the target is not run; only recorded values are available) 1.46A: given a folder of runs (<code>runs</code>), it judges all of them and lists only the runs whose verdict or findings change, with added (<code>+</code>) and removed (<code>-</code>) findings. It writes no files (only <code>--write</code> replaces them)</td></tr>
+  <tr><td><code>statescope report &lt;runDir&gt; [--junit file]</code></td><td>Writes the report again; <code>--junit</code> also writes a JUnit XML file</td></tr>
   <tr><td><code>statescope explore &lt;defs&gt; --terminal reception --launch [--seconds 120]</code></td><td>Saves the full element tree at each screen change (material for drafting definitions; contains real values)</td></tr>
   <tr><td><code>statescope lint-ids &lt;tree.json | dir&gt;</code></td><td>Lists elements without a stable AutomationId</td></tr>
   <tr><td><code>statescope schema &lt;outDir&gt;</code></td><td>Writes JSON Schemas of the definition files</td></tr>
@@ -725,6 +726,27 @@ explore:
   explore-s1 ... pass (86.8s)
 coverage: states 15/15, transitions 23, constraints triggered 9/9, explore actions 14/16</code></pre>
 <p>The steps taken are written as an ordinary scenario to <code>repro\&lt;id&gt;.yaml</code> (a failing run prints <code>replay: …</code>; copy it to <code>scenarios\</code> to run it again). <code>--shrink</code> cuts a failing run down and writes <code>repro\&lt;id&gt;-min.yaml</code>.</p>
+
+<h3 id="draft">9.2 Scenario drafts from recorded operations (1.48A)</h3>
+<p>Turn the steps of a manual test into a scenario draft. With <code>--draft</code>, <code>observe</code> records what people do on WPF / WinForms screens during the observation (buttons, typing, check boxes, radio buttons, list and combo selections, dialogs) and writes <code>draft.yaml</code> into the run folder at the end. The agent only <strong>listens</strong> to the target application's UI Automation events: it creates no input and uses no mouse or keyboard hooks.</p>
+<pre><code><span class="p">PS&gt;</span> statescope observe sample\statescope --seconds 60 --draft my-register
+  observe ... observing for 60s from now (start testing; ...)... pass (68.2s)
+draft: web terminal 'admin' is not recorded yet (only uia terminals)
+draft: 9 step(s) from 7 operation event(s) -> ...\runs\20261212-230321\draft.yaml (review it before copying it to scenarios/)</code></pre>
+<pre><code><span class="c"># draft.yaml (excerpt)</span>
+steps:
+  - { on: reception, reach: { state: Home, within: 10s } }
+  - { on: reception, do: { click: btnNew }, reach: { state: Editing, within: 3s } }
+  - { on: reception, do: { type: { txtName: "Sample Hanako" } } }
+  - { on: reception, do: { click: btnSubmit }, reach: { state: Sent, within: 3s } }
+  - { reach: { terminal: display, state: Listing, within: 3s } }</code></pre>
+<ul>
+  <li>When a terminal's model state changes after an operation, that state becomes the step's <code>reach</code>. The wait limit is twice the time the change took (at least 3 s). Changes on other terminals become <code>reach</code> steps of their own.</li>
+  <li>When the screen has no model state, only a comment <code># after this: screen 'X' (no model state)</code> is added (a hint for extending the model). Dialogs become comments such as <code># dialog closed with 'OK'</code>.</li>
+  <li>Nothing is written to <code>scenarios\</code>. Review the draft before copying it there (typed text is kept as typed, so replace real values with fictitious ones; password fields are never written).</li>
+  <li>After changing the definitions, write the draft again from the record: <code>statescope draft &lt;runDir&gt; [--name id] [--defs dir] [--out file]</code>.</li>
+  <li>Not recorded yet: web terminals, keyboard shortcuts, drag and scroll, context menus, expanding tree nodes. UI toolkits other than WPF and WinForms are untested. The desktop app does not offer it (CLI only).</li>
+</ul>
 
 <!-- ===================================================== -->
 <h2 id="desktop">10. Desktop app</h2>
@@ -872,6 +894,29 @@ exit $code</code></pre></li>
 <pre><code><span class="p">PS&gt;</span> schtasks /Create /TN "StateScope nightly" /SC DAILY /ST 02:00 /TR "powershell -ExecutionPolicy Bypass -File C:\work\nightly.ps1"</code></pre></li>
   <li>In the morning, read <code>nightly.log</code> and the latest <code>report.html</code>. Clear review items with <code>statescope triage</code> or the desktop app's review page.</li>
 </ol>
+<p>1.46A: to see results in CI (GitHub Actions, Azure DevOps, Jenkins and others), add <code>--junit C:\work\out\statescope.xml</code> to <code>run</code> for a JUnit XML file (one test case per scenario; fail = failure, aborted = error, needs review = skipped, findings in the text). After a model change, <code>statescope rejudge "$defs\runs"</code> shows which of the stored past runs would get a different verdict.</p>
+<h3 id="nightly-diff">13.1 Differences from earlier runs, known issues, notification (1.47A)</h3>
+<p>So that each morning you only need to look at what changed, <code>run</code> does the following. None of it changes the verdicts (<code>verdicts.json</code>).</p>
+<ul>
+  <li><strong>Compare with earlier runs</strong>: findings are compared per scenario with earlier runs in the same <code>runs</code> folder that have the same system name and <code>labels</code> (newest first, up to 10; change with <code>--history n</code>, 0 = off). The output line <code>history: 1 new, 0 again, 3 continuing, 1 fixed (vs. 10 earlier run(s) with the same labels)</code> and the report section "Compared with earlier runs" list new, recurring (again) and fixed findings and scenarios whose result changed. <code>seen 3/10</code> says how many of the compared runs had the finding (shows findings that appear only sometimes).</li>
+  <li><strong>Known issues</strong>: if the same failure shows up every night until it is fixed, put a <code>known.yaml</code> into the definition folder. Matching findings get a "known" mark; when <strong>all</strong> findings of the not-passed scenarios are known, the exit code is 0 (<code>result: fail (all findings are known issues)</code>) and JUnit shows them as skipped. After <code>until</code> an entry no longer matches and <code>known issue expired</code> is printed.
+<pre><code>schema: 1
+known:
+  - reason: slow display refresh (BUG-123)      <span class="c"># required</span>
+    scenario: call                              <span class="c"># optional: scenario / kind / terminal match exactly</span>
+    kind: constraint
+    contains: "did not reach Listing"           <span class="c"># part of the finding text (contains) or a regex (pattern); one is required</span>
+    until: 2027-01-31                           <span class="c"># optional</span></code></pre></li>
+  <li><strong>Notification</strong>: with <code>notify</code> in <code>system.yaml</code>, <code>run</code> executes one of your <code>commands</code> at the end. The command decides where it goes (Teams, Slack, mail, a file). The summary is <code>notify.md</code> in the run folder; its path is passed in <code>STATESCOPE_SUMMARY</code>, together with <code>STATESCOPE_VERDICT</code>, <code>STATESCOPE_EXIT</code>, <code>STATESCOPE_REPORT</code>, <code>STATESCOPE_RUN_DIR</code> and the counts <code>STATESCOPE_NEW</code> / <code>AGAIN</code> / <code>FIXED</code> / <code>KNOWN</code>.
+<pre><code>commands:
+  tell-team:
+    run: 'powershell -ExecutionPolicy Bypass -File C:\work\tell-team.ps1'
+    timeout: 60s
+notify:
+  command: tell-team
+  when: changed          <span class="c"># always (default) | notPassed | changed (new, recurring or fixed findings, or a changed result)</span></code></pre>
+  The summary contains finding texts, which may include screen values (password fields are masked; evidence images are never included). Check it before sending it outside your organisation. <code>--no-notify</code> skips it; runs from the desktop app and <code>observe</code> do not notify.</li>
+</ul>
 <div class="note">If host and agent share a PC, the agent must run in the same logged-on session. Unattended operation (several PCs, long hours) has not been tried yet.</div>
 
 <!-- ===================================================== -->

@@ -1,6 +1,6 @@
 # 06 シナリオ実行、記録、再判定、レポート
 
-## 6.1 実行（`statescope run <defs> [--scenario a,b] [--attach a,b] [--watch] [--stop-on-failure | --no-stop-on-failure] [--seed n] [--episodes n] [--shrink [回数]] [--out dir] [--triage]`）
+## 6.1 実行（`statescope run <defs> [--scenario a,b] [--attach a,b] [--watch] [--stop-on-failure | --no-stop-on-failure] [--seed n] [--episodes n] [--shrink [回数]] [--out dir] [--triage] [--junit file] [--history n] [--no-notify]`）
 
 1.35A（U-2(A)）: 不合格が確定したシナリオは、途中の判定（1 秒ごと）で確定してから約 1 秒で止まる（シナリオの `stopOnFailure`、既定 true。04 §4.4）。止めたときは、途中の判定が確定した指摘の文を記録の `scenario.stop`（`msg` = 文、`data` = `kind` / `signature` / `offset`）に書いてから、そのときの待ちを打ち切る（操作の要求は途中で切らない）。そのステップの `step.end` は `outcome: stopped`。後ろのステップ・探索・期限の残る制約の待ちは行わず、後片付けへ進む。出力は `<シナリオ>: fail (3.1s) [stopped: <文>]` と `steps 6, 7: not executed (stopped)`。`--no-interim` でも、止めるためだけに途中の判定を回す（出力はしない）。観測には効かない。`--stop-on-failure` と `--no-stop-on-failure` を両方書くと誤り。
 
@@ -23,12 +23,13 @@
 - **途中の指摘**（1.7A、`--no-interim` で止める）: シナリオ・観測の間、1 秒ごとに記録の途中の判定（05 §5.3.2）をして、新しく確定した指摘を `    ! +5.6s [constraint] …` と出す（デスクトップの実行の画面にも同じ文が出る）。シナリオの終わりに、判定した回数と最長の時間を記録の `interim`（`checks`, `maxMs`, `findings`）に残す。サンプルの1シナリオで最長 54ms（初回）。
 - 事前診断では、スクリーンセーバーが動いていれば警告する（1.4A。動いている間は UIA の操作が 1 回 2 秒ほどかかり、時間に敏感な確認を見逃すことがある。実行は止めない）。
 
-**観測モード**（`statescope observe <defs> [--seconds 60] [--reset a,b] [--launch a,b] [--attach a,b] [--settle 2s]`、K-4 ③）: シナリオを流さず、指定の時間だけ記号を記録して、禁止状態・未定義の状態・制約で判定する。人の操作を見守る使い方（手動試験の見張り）。
+**観測モード**（`statescope observe <defs> [--seconds 60] [--reset a,b] [--launch a,b] [--attach a,b] [--settle 2s] [--draft [名前]]`、K-4 ③）: シナリオを流さず、指定の時間だけ記号を記録して、禁止状態・未定義の状態・制約で判定する。人の操作を見守る使い方（手動試験の見張り）。
 
 - 始め方（1.4A、機能案 P-2）: 初期化（`--reset`、許可したコマンド）→ 起動（`--launch`）または借りる（`--attach`）→ 画面が落ち着くまで待つ（`--settle`、既定 2 秒）→ **観測の開始の印**（記録の `observe.start`。その時点の各端末の状態を残す）→ 指定の時間だけ観測。コマンド行に書かなければ system.yaml の `observe:`（04）を使う。印を書いたら `observing for Ns from now` と出す（人はこれを見てから操作を始める）。
 - 判定（05）: 印より前に見つかったこと（禁止状態・未定義の状態・制約の違反）は、種類を `at-start`（「開始の時点で既にあった」）にして**要確認**にする（不合格にしない）。前の実行の残りや、借りたアプリの状態で、人が何もしていないのに不合格になるのを避ける。指摘は消さずに残す（`detail.kind` に元の種類）[仮案-32]。
 - 開始の通知（1.7A）: `observing for Ns from now` を出すとき、コンソールなら音（BEL）を鳴らす（出力を別のところへ送っているときは鳴らさない）。
 - 試験者の印（1.7A、機能案 P-7）: 観測の間、コンソールに文を打って Enter すると、記録に `mark` を書き（`    mark: 文` と出す）、以後の指摘に付く（05 §5.3.2）。レポートの指摘に `(after mark "…")`、タイムラインに `MARK 文` と出る。入力を別のところから送っているときは読まない。
+- シナリオの下書き（1.48A、`--draft`）: 観測の間の人の操作を記録し、終わりにシナリオの下書きを書き出す（§6.8）。
 - 限界（1.4A の分析、`docs/proposals/rev-1.4A-results.md`）: 見張っていない所（API、別のブラウザー）からの操作は制約の起点にならない。開始の時点で既に当たっている禁止状態は、同じ禁止状態の新しい発生を隠す。印より前に人が操作したことは `at-start` になる。
 
 ## 6.1.1 開発中の確認（1.4A、機能案 P-4）
@@ -78,6 +79,7 @@
 | `log` | ログ転送の1行（端末、レベル、メッセージ、元の時刻 `data.t`、それを時計のずれでホストの時刻に直した `data.at`（1.6A）） |
 | `probe.event` | プローブの出来事（1.5A）。`msg` = 出来事の名前、`data.data` = 値、`data.t` = 端末の時刻、`data.at` = ホストの時刻に直したもの（1.6A）。ログの出来事は記録せず、判定のときに `log` の行から作る |
 | `mark` | 試験者の印（1.7A）。`msg` = 人が書いた文 |
+| `operation` | 人の操作のイベント（1.48A、`observe --draft`、§6.8）。`data.t` = 端末の時刻、`data.at` = ホストの時刻に直したもの、`data.kind` / `el` / `ctrl` / `name` / `value` / `owner`（03 §3.2）。判定には使わない（再判定の結果は変わらない） |
 | `deadlines.wait` | シナリオの終わりの、期限の残る制約の待ち（1.11A）。`seconds` = 待った時間、`waitedFor` = 待ち始めたときの制約の数、`capped` = 上限で打ち切ったか、`open` = 打ち切ったときに残っていた制約の名前 |
 | `interim` | 途中の判定のまとめ（1.7A）。`checks` = 判定した回数、`maxMs` = 最長の時間、`findings` = 途中で出した指摘の数 |
 | `explore.start` / `explore.choice` / `explore.end` | 探索（1.8A）: 種と手数の上限 / 選んだ操作の網羅の鍵（`data.keys`、`端末.状態:名前` か `fault:…`）/ 終わった理由（`steps` / `stuck` / `failure` / `action-failed`）と手数 |
@@ -90,19 +92,97 @@
 
 禁止状態、落ち着いた未定義の状態（`undefinedSettle` の後もまだ続いているとき）、到達の時間切れ、操作の失敗のときに、その端末のスクリーンショット（UIA は `PrintWindow`、ウィンドウごと）と要素ツリー（UIA は `BuildUpdatedCache(Subtree)`、Web は ARIA スナップショット）を保存する。端末と理由ごとに1回、シナリオごとに最大 6 件 [仮案-21]。要素ツリーの取得時間は記録に残す（R-9）。
 
-## 6.4 再判定（`statescope rejudge <runDir> [--defs dir] [--write]`）
+## 6.4 再判定（`statescope rejudge <runDir | runsDir> [--defs dir] [--write]`）
 
 記録を今のモデルで判定し直し、シナリオとステップごとの結果の差を表示する。再実行はしない。定義フォルダは、省略すると記録の `run.start.defsRoot`。結果は `verdicts.rejudged-<日時>.json`、`--write` で `verdicts.json` とレポートを置き換える。使えるのは記録にある値だけ: 新しいモデルだけが参照するキーは、その実行ではエージェントが読んでいない（03 §3.3）ので null になる（1.5A のモデルの実行を 1.4A のモデルで判定し直したら、`admin.lblLastNumber.text` が無く制約が外れた）。
+
+**まとめて再判定**（1.46A、[次のステップの検討](../proposals/next-steps-2026-12-12.md) G-3）: 渡したフォルダに `events.jsonl` が無く、直下のフォルダに `events.jsonl` があれば、それらの実行（フォルダ名の順）をまとめて判定し直す。モデルを直したときに、過去の実行で判定が変わるものだけを、対象を動かさずに見るため。表示は、判定か指摘が変わった実行だけ: 実行の ID と全体の結果の変化、シナリオごとの結果の変化、増えた指摘（`+ [種類] 文`）と消えた指摘（`- [種類] 文`）。指摘は `FindingSignature`（05 §5.4、時刻・番号を除いた同一性）で突き合わせる。最後に `rejudged N run(s) with model <ハッシュ>: M changed, K unchanged, E skipped`（記録が読めない・定義が読めないものは理由を出して飛ばす）。まとめて再判定するときはファイルを書かない（`--write` を付けたときだけ、各実行の `verdicts.json` とレポートを置き換える）。`--defs` を省くと、実行ごとに記録の `run.start.defsRoot`（多くは同じ定義のフォルダ、つまり今のモデル）。終了コードは 0（判定が変わったかは表示で見る）。
 
 ## 6.5 レポート
 
 - `report.html`（1ファイル）: 全体の結果、ラベル、時計のずれ、エージェントの CPU（平均・最大）、シナリオの一覧、AI の分類（あれば）、シナリオごとのステップと根拠、証拠の画像（埋め込み）、タイムライン（全端末の記号・ログ・操作を時刻順に。折りたたみ）。1.21A（ロードマップ E-1 / E-2）: シナリオごとの**時系列の図**（SVG。端末ごとの帯 = モデルの状態の区間（当てはまらない間は画面・ダイアログの名前を灰色の破線で、起動の前・閉じた後は `(not running)`）、ログ・プローブ・操作・故障・印の点、ステップの始まりの線、指摘のひし形（クリックで表の行へ。行の ⏱ で図へ）、守られなかった制約の矢印（きっかけ → 期限）と一致しなかった規則の矢印（A → B））と、シナリオの一覧の下の**網羅の地図**（端末ごとの状態遷移の図に、通った回数・遷移の回数・その状態のときに出た指摘の数を重ねる。きっかけにならなかった制約、選ばれなかった探索の操作も並べる）。図のデータは Core の `Timeline.Build`（純粋関数）、描くのは Host の `ReportDiagrams`。モデルは実行のときに渡したもの、`statescope report` では実行のフォルダの `defs/` の写しから読む（読めなければ帯は画面の名前、地図は無し）。
 - `summary.md`: シナリオと結果と根拠の先頭3件。1.45A（D-1）: 扱いの `do` で答えたダイアログを `answered: <端末> <ダイアログ> ×<回数>` で添える。
 - 1.45A（D-1）: `report.html` のシナリオごとに「Answered dialogs」の表（端末・ダイアログ・答えの回数・失敗の数・最初と最後の時刻）。お知らせが毎回出ているのに気づけるように。
-- `statescope report <runDir>` で作り直せる。
+- `statescope report <runDir> [--junit file]` で作り直せる。
+- **JUnit の XML**（1.46A、検討の F-3）: `run --junit <file>`（実行の後）と `report --junit <file>`（`verdicts.json` から）で、CI（GitHub Actions・Azure DevOps・Jenkins など）が読む JUnit 形式を書く。`<testsuites name="StateScope">` の中に、実行 1 つを `<testsuite name="<システム名>">`、シナリオ 1 つを `<testcase classname="statescope.<システム名>" name="<シナリオ ID>" time="<秒>">`。結果の対応 [仮案-80]: 合格 → 中身なし、不合格 → `<failure type="<最初の指摘の種類>" message="<最初の指摘の文>">`（`stopOnFailure` で止めたシナリオは、止めた理由の種類と文。判定の `stoppedKind` / `stoppedBy`）（本文に全部の指摘を `[種類] 文` で 1 行ずつ）、中断 → `<error>`（同じ書き方。止めたシナリオ（`stopOnFailure`）は不合格なので `<failure>`）、要確認 → `<skipped message="needs review: …">`（失敗にはしないが合格にも見せない）。各 `<testcase>` の `<system-out>` に、実行の ID と report.html のパス、結果（`verdict: …`）。属性の値と本文は XML の書き方で逃がす（画面の値を含む文は、記録・レポートと同じく、パスワード欄はマスク済み）。
+- 1.46A（検討の R3-2）: 時系列の図の帯は、判定と同じく扱いのあるダイアログを状態の当てはめで見えなくする（`DialogHandles.MatchView`、05 §5.1.1。その間は前の状態の帯が続く）。
+
+## 6.7 夜間の運用: 履歴・既知の不具合・通知（1.47A、[次のステップの検討](../proposals/next-steps-2026-12-12.md) F-1・F-2・F-4）
+
+毎朝「前から何が変わったか」だけを見れば済むようにする。どれも判定（`verdicts.json`）を変えず、判定の結果の上に足す。履歴と既知の印は実行の終わり（判定の後、レポートの前。`Runner`）に行うので、CLI とデスクトップ画面で同じ。観測（`observe`）では行わない。通知は CLI の `run` だけ（夜間の実行。デスクトップ画面・MCP の実行では行わない）。
+
+**履歴と比べる**（F-1、[仮案-82]）: 同じ記録のフォルダ（`runs/`）の、この実行より前の実行のうち、**システム名と `labels`（`run.start` の値。展開した後）が同じ**ものを新しい順に最大 `--history n`（既定 10、0 で比べない）読み、シナリオごとに指摘を `FindingSignature`（05 §5.4）で突き合わせる。比べる相手はそのシナリオを流した実行だけ（直前 = そのシナリオを流した一番新しい実行）。
+
+| 分類 | 条件 |
+|---|---|
+| 新しい（new） | 今あり、直前に無く、読んだ過去の実行のどれにも無い |
+| 再発（again） | 今あり、直前に無く、それより前のどれかにある |
+| 続いている（continuing） | 今あり、直前にもある |
+| 直った（fixed） | 直前にあり、今無い（今そのシナリオを流したとき） |
+
+各指摘に「読んだ実行のうち何回出たか」（`seen 3/10`）を添える（ときどき出る検出が数字で見える）。シナリオの結果が直前と変わったものも並べる。結果は実行のフォルダの `history.json`（今の指摘ごとの分類と回数、直った指摘、比べた実行の ID）。出力に `history: N new, A again, K continuing, F fixed (vs. M earlier run(s) with the same labels)` と、新しい・再発・直ったの指摘と結果の変化（`changed: <シナリオ>: fail → pass`）を 1 行ずつ。report.html と summary.md のシナリオの表の後に「Compared with earlier runs」の節（続いている指摘は数だけ）。`report` で作り直すときは、そのときの `history.json` を使う。比べる実行が無ければ `history: no earlier run with the same labels`。
+
+**既知の不具合**（F-2）: `known.yaml`（04 §4.1.1）に当てはまった指摘に「既知」と理由を付ける（`known.json`: 指摘ごとの理由、期限切れの項目、当てはまらなかった項目）。判定は変えない（`verdicts.json` と `rejudge` の結果は同じ）。ただし:
+- **終了コード**: 合格でないシナリオの指摘が**すべて既知**なら、`run` の終了コードは 0（合格と同じ）。出力に `result: fail (all findings are known issues)`。1 つでも既知でない指摘があれば今までどおり 3。
+- **JUnit**: 指摘がすべて既知のシナリオは `<skipped message="known issue: <理由>">`。
+- **履歴・通知**: 既知の指摘は「新しい」「再発」に数えず、別の欄（既知）に出す。
+- 期限（`until`）を過ぎた項目は当てはめず、出力と要約に `known issue expired: <理由> (until …)` と出す。
+- `known.yaml` は定義の一部として `runs/<ID>/defs/` に写す（どの一覧で印を付けたかを残す）。`report` で作り直すときは、そのときの `known.json` を使う。
+
+**通知**（F-4）: system.yaml の `notify`（04 §4.1）があり、`when` に当てはまれば、レポートを書いた後に `notify.command`（`commands` の 1 つ）をホストで実行する（`commands` の `run` / `http` と同じ実行の仕組み、`timeout` も同じ）。`run` のときは環境変数で渡す: `STATESCOPE_SUMMARY`（要約の Markdown のパス、実行のフォルダの `notify.md`）、`STATESCOPE_VERDICT`（`pass` / `fail` / `needsreview` / `aborted`）、`STATESCOPE_EXIT`（`run` の終了コード、既知を考えたもの）、`STATESCOPE_RUN_DIR`、`STATESCOPE_REPORT`（report.html のパス）、`STATESCOPE_NEW` / `STATESCOPE_AGAIN` / `STATESCOPE_FIXED` / `STATESCOPE_KNOWN`（件数）。要約（`notify.md`）は、システム名・実行 ID・結果・シナリオの数、新しい・再発・直った・既知・続いている指摘（シナリオ・種類・文）、期限切れの既知、レポートのパス（比べる実行が無いときは合格でないシナリオの指摘）。**指摘の文には画面の値が入りうる**（パスワード欄はマスク済み。証拠の画像・要素ツリーは入れない）。どこへ送るかはコマンドが決めるので、送る範囲は利用者の責任（SECURITY.md）。出力に `notify: <名前> exit <コード> (<秒>s)`、失敗しても実行の結果は変えない。`--no-notify` で行わない。観測（`observe`）と `--watch` では行わない。
+
+## 6.8 操作の記録とシナリオの下書き（1.48A、[次のステップの検討](../proposals/next-steps-2026-12-12.md) G-1、試作 S-12）
+
+人が普通に操作するのを**聞くだけ**で記録し、シナリオの下書きにする。手動試験の手順をそのまま回帰試験の元にする。疑似の入力・マウスやキーボードのフックは使わない（S-12 で要らないと分かった: [結果](../../prototype/review/spike-S-12-2026-12-12.md)）。
+
+**使い方**: `statescope observe <defs> --draft [名前] …`。観測と同じに始め（初期化・起動か借りる・落ち着く待ち・開始の印）、観測の終わりに、実行のフォルダに `draft.yaml` を書く（シナリオの ID は `名前`、省けば `draft-<実行ID>`）。定義フォルダの `scenarios/` には書かない（見直す前に夜間の実行に入らないように）。人が見直してから `scenarios/` に写す。出力の最後に `draft: <手順の数> step(s) -> <パス>` と、記録しなかった端末（Web など）の注意を出す。
+
+**記録し直し**: `statescope draft <runDir> [--name 名前] [--defs dir] [--out file]`。記録（`events.jsonl` の `operation`・`symbol`・`observe.start`）だけから下書きを作り直す（規則や定義を直した後に。`--defs` を省けば `rejudge` と同じく記録した定義フォルダ、無ければ実行のフォルダの定義の写し）。判定と同じく記録だけで決まる: 同じ記録・同じ定義なら同じ下書き。
+
+**エージェント**（uia の端末。ホストが configure の `recordOperations: true` を付けたものだけ。03 §3.2）: 対象のプロセスが動いている間（起動・借りた）、次を聞く。
+
+- UI Automation のイベント: Invoked、ElementSelected、プロパティの変化（Value・ToggleState・SelectionItem.IsSelected・ExpandCollapseState）、フォーカスの変化（ボタンだけ送る）。属性（AutomationId・Name・種類・プロセス）はイベントの時点の値をキャッシュの要求で受け取る。登録は対象のプロセスの表示中の最上位の窓ごと（0.3 秒ごとに新しい窓・ダイアログを足す）。デスクトップ全体（ルートの部分木）には登録しない（S-12: ほかのアプリの窓が応えないと戻らない）。
+- WinEvents（`SetWinEventHook`、`WINEVENT_OUTOFCONTEXT`、**対象のプロセス ID に限る**）: ダイアログの開始・終了、フォーカス、状態、選択、値、名前の変化（`OBJID_WINDOW` / `OBJID_CLIENT` だけ）。WinForms は UIA のイベントが乏しいため（S-12）。
+- 要素の解決（AutomationId、項目の名前、持ち主の AutomationId、コントロールの種類）は端末ごとの 1 本のスレッドで行う（1 つのプロセスが応えないとき、ほかの端末を遅らせない。S-12 で、止まったプロセスへの問い合わせが 1 件ずつ約 5.5 秒待った）。持ち主は、AutomationId が無いか数字だけの要素から親へたどった最初の AutomationId（一覧・コンボの項目）。
+- 送るのは下書きの規則が使う種類だけ（フォーカスは押しボタンだけ）。パスワード欄（UIA の IsPassword、または Win32 の `ES_PASSWORD`）の値は `filled` / `empty` にする。送る前の操作は最大 2,000 件持ち、あふれたら古いものから捨てる。
+- Web の端末はまだ記録しない（Playwright のページのイベントで足す予定）。log / http の端末は人が操作しない。
+
+**下書きの規則**（Core の `Drafting`、純粋関数 [仮案-83]）: 端末ごとに、操作のイベントを時刻の順に並べ、次の規則で手順にする（S-12 で WPF・WinForms の手での操作とパターンでの操作を確かめた形）。
+
+| イベント | 手順 |
+|---|---|
+| 同じ要素の値の変化が続く（UIA の Value / WinEvents の値。1 文字ごとに出る） | `type: { 要素: 最後の値 }` を 1 つ |
+| WPF のボタンの Invoked（1 回の押下で 1〜3 回届く） | `click: 要素`（同じ要素の 300 ms 以内の Invoked は 1 つにまとめる） |
+| WPF の Invoked で、送り主がボタンでなく窓（押すと画面から消えるボタン: 画面の切り替え。サンプルの受付で見つけた） | 2 秒以内にフォーカスのあったボタンの `click`（人が押すときは直前にフォーカスが移る）。無ければ注記 `# a button was pressed but cannot be identified`（UIA の Invoke など、フォーカスの移らない押し方） |
+| WinForms のボタンの名前の変化（`Button.OnClick` がアクセシビリティ向けに出す。マウス・Space・Enter・Invoke のどれでも出る） | `click: 要素` |
+| チェックボックス: ToggleState の変化（値つき）/ WinEvents の状態で CHECKED（0x10）の変わり目（押した瞬間の PRESSED（0x8）つきの状態は捨てる） | `click: 要素` |
+| ラジオボタン: IsSelected が True / WinEvents の状態で CHECKED になった | `click: 要素` |
+| 一覧の項目の選択（ElementSelected / WinEvents の選択） | `select: { 持ち主: 項目の名前 }` |
+| コンボの中の項目の選択・コンボの値（開いた一覧でマウスを動かすだけで選択が変わる） | 覚えるだけにし、閉じたとき（ExpandCollapseState が閉じた）か次の手順の前に、最後の値で `select: { コンボ: 値 }` を 1 つ |
+| ダイアログの開始・終了（WinEvents） | 注記の行 `# dialog opened: '題名'` / `# dialog closed with 'ボタン'`。ボタンは、押しボタンの PRESSED の状態（マウス・Space）の名前、無ければダイアログの中で最後にフォーカスのあったボタン（「Enter、または Esc / 閉じるボタン」と書く。区別できない） |
+| ボタンのクリックがダイアログの開始より後に届いた（200 ms 以内） | クリックをダイアログの開始の前に置く |
+
+同じ手順が続けて出たら 1 つにする。要素の名前は、`screens` の `elements` で `id`（無ければ `name`）がその AutomationId（項目は持ち主）に当たる要素の名前、無ければ AutomationId そのまま（書いていない要素は AutomationId で探すので、そのまま動く。03 §3.1.3）。AutomationId が無い要素は Name で書き、`# no AutomationId` の注記を付ける。打った値に `${` が入っていれば注記を付ける（変数として置き換わるため）。
+
+**下書きの形**（[仮案-84]）:
+
+- `setup` は観測の始め方（`reset` / `launch`。借りた端末は `launch` に入れる）。
+- 最初に、開始の印の時点で状態が分かっている端末ごとに `{ on: 端末, reach: { state: 状態, within: 10s } }`。
+- 操作ごとに `{ on: 端末, do: {…} }`。その操作から次の操作（どの端末でも）まで（最後は観測の終わりまで）の間に、その端末のモデルの状態が操作の前と変わったら、変わった後の最後の状態を同じ手順の `reach` にする。ほかの端末の状態が変わったら、続けて `{ reach: { terminal: 端末, state: 状態, within: … } }` の手順を足す。
+- `within` は、操作から状態が変わるまでの時間の 2 倍を秒に切り上げたもの（最低 3 秒）。
+- 状態がモデルに無い（画面だけ分かる）ときは手順を足さず、`# after this: screen 'X' (no model state)` の注記を付ける。判定の未定義の状態と同じく、モデルを書き足す手がかりにする。
+- 試験者の印（`mark`）は注記 `# mark: 文` で、その位置に入れる。
+- 開始の印より前の操作は入れない。下書きは書いた後に定義と一緒に読み直して確かめ、誤りがあれば注記として先頭に書く（書き出しは止めない）。
+
+**限界**: 記録するのは UIA・WinEvents に出る操作だけ。キーボードのショートカット（Ctrl+S など）やメニューのアクセラレータは、その結果（ボタンの名前の変化・値の変化など）が出なければ入らない。ドラッグ、スクロール、右クリックのメニュー（MenuOpened は聞かない）、ツリーの開閉は入らない。WPF・WinForms 以外の作り方（Win32 の素のボタン、WinUI、Java、Qt など）は確かめていない。観測の判定は今までどおり（`--draft` は判定を変えない）。
 
 ## 6.6 未決事項・仮案
 
+- [仮案-83] 操作のイベントから手順への規則（1.48A、§6.8 の表）: S-12 で確かめた WPF・WinForms の形（ボタンは WPF の Invoked と WinForms の名前の変化、チェックは CHECKED の変わり目、コンボは閉じたときの最後の値、ダイアログのボタンは PRESSED か最後のフォーカス）。代案: 低レベルのマウスのフック + `ElementFromPoint` でクリックを取る（デスクトップ全体のクリックが見えるので取らない）/ 規則を定義ファイルで足せるようにする。確かめる条件: 利用者の実際のアプリ（WPF・WinForms 以外も）の手での操作で、取りこぼしと余分な手順が少ないか
+- [仮案-84] 下書きの形（1.48A、§6.8）: 実行のフォルダの `draft.yaml` に書き、`reach` は次の操作までの間に変わったモデルの状態、`within` は測った時間の 2 倍（最低 3 秒）、状態がモデルに無ければ注記だけ。代案: `scenarios/` に `*.draft.yaml` で書く（読み込みから外す仕組みが要る）/ `reach` に `expect` も足す（変わった参照要素の値）/ `within` を固定（5 秒）。確かめる条件: 下書きを見直して `scenarios/` に写したとき、直す所が少なく、そのまま流して合格するか
+
+- [仮案-82] 履歴は同じ `runs/` のシステム名と `labels` が同じ実行と、新しい順に最大 10 件で比べる（1.47A）。代案: 比べる相手を明示する（`--baseline <runId>`）/ 件数でなく日数（直近 7 日）。確かめる条件: 夜間の実行を続けたときに、比べる相手が期待どおりか（手で流した実行が混じって分類が乱れないか）
+- [仮案-80] JUnit の XML で、要確認のシナリオを `<skipped>` にする（1.46A）。代案: 合格（`<system-out>` にだけ書く。CI では見えなくなる）/ `<failure>`（未定義の状態も CI を赤くする。モデルの書き足しが済むまで毎回赤い）。確かめる条件: 実際の CI（GitHub Actions のテスト結果の表示など）で、要確認が見落とされず、うるさすぎないか
 - [仮案-21] 証拠の数の上限（シナリオごとに 6 件）。
 - 1.36A: 操作の要求のホストの待ちは 15 秒 + `actWait`（エージェントが要素を待つ分を足す）。故障の注入の後の最初の到達は、注入より後にその端末の状態が変わるまで満たしても到達としない（判定と同じ規則、05 §5.2）。
 - 未決: MCP のツール `check_screen` には `goto` の引数が無い（1.24A は CLI の `check --goto` だけ）。

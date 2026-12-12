@@ -154,7 +154,7 @@ Run in this order and show each result:
 4. The record `runs/<id>/events.jsonl` contains the probe values (`"shop.paused":true`) and events (`"ev":"probe.event"`).
 5. Baseline: all scenarios pass without bugs, **at least twice** (no false positives).
 6. Known or planted bugs make the intended scenarios fail. A miss: explain whether the model, the reading, or the probe placement has the gap.
-7. After model changes: `statescope rejudge <runDir>` and explain every changed verdict (new keys are null in old records).
+7. After model changes: `statescope rejudge <runDir>` (or the whole `runs` folder: it lists only the runs whose verdict or findings change) and explain every changed verdict (new keys are null in old records).
 
 ### S-7 (optional) Automatic exploration
 
@@ -212,6 +212,7 @@ commands:
   reset: { run: 'if exist runs\app.db del /q runs\app.db', timeout: 10s }     # run on the HOST with cmd /c, cwd = defs folder
   reset-api: { http: "POST http://localhost:8080/api/reset", attached: { terminal: server, http: "POST http://localhost:8080/api/reset" } }
 observe: { reset: [reset], launch: [server, app], settle: 2s }
+notify: { command: tell-team, when: changed }    # optional: run one of `commands` at the end of `run` (always | notPassed | changed); env STATESCOPE_SUMMARY = notify.md, STATESCOPE_VERDICT, STATESCOPE_EXIT, ...
 ```
 `${env:NAME}` (host environment), `${defs}` (absolute defs path). Relative paths are relative to the defs folder. Write Windows paths in single quotes or with `/`.
 
@@ -285,6 +286,18 @@ agreements:
   - { name: display matches server, a: display.lstWaiting.items, b: db.open.items, settle: 2s, ignoreOrder: false }
 ```
 Expected values: scalar = exact match (as string); list `[a, b]` = same items, same order (`[]` = empty); mapping: `equal, isNull, pattern, min, max, ignore, contains, notContains, duplicates, empty, list`. `min`/`max` on lists count items.
+
+### known.yaml (optional, defs root)
+```yaml
+schema: 1
+known:                                 # findings that match get a "known" mark; the verdict does not change
+  - reason: slow display refresh (BUG-123)   # required
+    scenario: call                     # optional filters: scenario / kind / terminal (exact)
+    kind: constraint
+    contains: "did not reach Listing"  # contains or pattern (regex) on the finding text: one is required
+    until: 2027-01-31                  # optional; ignored (and reported as expired) after this date
+```
+If every finding of every not-passed scenario is known, `run` exits 0 and JUnit shows `skipped`. Do not use it to hide findings you have not looked at.
 
 ### scenarios/*.yaml
 ```yaml
@@ -378,9 +391,10 @@ Order inside a step: `wait` → `onlyIn` → `do` (`expand` → `type` → `sele
 | `statescope explore <defs> --terminal <t> --launch [--seconds 120]` | save element trees per screen (real values!) → `runs/explore/` |
 | `statescope lint-ids <tree.json\|dir>` | elements without stable AutomationId |
 | `statescope check <defs> --terminal <t> [--launch\|--attach] [--goto /p]` | selectors and states vs. the screen shown now |
-| `statescope run <defs> [--scenario a,b] [--attach t] [--watch] [--seed n --episodes n --shrink]` | run and judge; exit 0 pass / 1 usage / 3 not passed |
-| `statescope observe <defs> [--seconds 60]` | judge manual operation |
-| `statescope rejudge <runDir> [--defs dir] [--write]` | judge a past run with the current model |
+| `statescope run <defs> [--scenario a,b] [--attach t] [--watch] [--seed n --episodes n --shrink] [--junit file] [--history 10] [--no-notify]` | run and judge; exit 0 pass (or all findings known) / 1 usage / 3 not passed; `--junit` writes JUnit XML for CI; prints `history:` (new / again / fixed vs. earlier runs with the same labels) |
+| `statescope observe <defs> [--seconds 60] [--draft [id]]` | judge manual operation; `--draft` also listens to the operations on uia terminals and writes a scenario draft `draft.yaml` into the run folder (review before copying to `scenarios/`) |
+| `statescope draft <runDir> [--name id] [--defs dir] [--out file]` | write the draft of an `observe --draft` run again from its record |
+| `statescope rejudge <runDir \| runsDir> [--defs dir] [--write]` | judge a past run (or every run in a folder; only changes are listed) with the current model |
 | `statescope triage <runDir> [--dry-run]` | AI triage of review items via `claude -p` (budget ~50K tokens) |
 | `statescope schema <dir>` | JSON Schemas of the definition files |
 | `statescope mcp --defs <defs>` | MCP server (stdio) |

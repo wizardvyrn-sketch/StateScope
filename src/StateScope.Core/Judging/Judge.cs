@@ -52,6 +52,9 @@ public sealed record ScenarioVerdict
     /// </summary>
     public string? StoppedBy { get; init; }
 
+    /// <summary>止めた理由の指摘の種類(1.46A、記録の scenario.stop の data.kind。JUnit の failure の type)。止めていなければ null。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? StoppedKind { get; init; }
+
     /// <summary>
     /// 途中の判定(<see cref="Judge.Interim"/>)で、まだ満たされず期限も来ていない制約(1.11A、G-5)。実行の側はシナリオの終わりにこれが空になるまで待つ。
     /// 終わってからの判定では null。verdicts.json には書かない。
@@ -604,6 +607,7 @@ public static partial class Judge
             End = tr.End?.Rt,
             ConstraintTriggers = triggerCounts,
             StoppedBy = tr.Events.FirstOrDefault(e => e.Ev == "scenario.stop")?.Message,
+            StoppedKind = tr.Events.FirstOrDefault(e => e.Ev == "scenario.stop")?.Data?["kind"]?.GetValue<string>(),
             Open = now is null ? null : open,
         };
     }

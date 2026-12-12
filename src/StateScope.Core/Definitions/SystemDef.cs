@@ -28,6 +28,19 @@ public sealed class SystemDef
 
     /// <summary>観測(statescope observe、手動試験の見張り)の既定(1.4A、機能案 P-2)。コマンド行の指定が優先する。</summary>
     public ObserveDef? Observe { get; set; }
+
+    /// <summary>実行の終わりに知らせる(1.47A、spec 06 §6.7)。</summary>
+    public NotifyDef? Notify { get; set; }
+}
+
+/// <summary>実行の終わりの通知(1.47A): commands の 1 つをホストで実行する。送り先・送り方はコマンドが決める。</summary>
+public sealed class NotifyDef
+{
+    /// <summary>実行する commands の名前。</summary>
+    public string Command { get; set; } = "";
+
+    /// <summary>always(既定)/ notPassed / changed。</summary>
+    public string When { get; set; } = "always";
 }
 
 /// <summary>

@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using StateScope.Core;
 using StateScope.Core.Definitions;
+using StateScope.Core.Drafting;
 using StateScope.Core.Exploring;
 using StateScope.Core.Judging;
 using StateScope.Core.Protocol;
@@ -34,6 +35,9 @@ public sealed record RunOptions
     /// <summary>起動してから観測の開始の印を書くまでの待ち(1.4A)。</summary>
     public TimeSpan ObserveSettle { get; init; } = TimeSpan.FromSeconds(2);
 
+    /// <summary>1.48A(G-1、spec 06 §6.8): 観測の間の人の操作を記録し、終わりにシナリオの下書きを書く。値はシナリオの ID(空なら draft-&lt;実行ID&gt;)。null = 記録しない。</summary>
+    public string? Draft { get; init; }
+
     /// <summary>
     /// 起動せずに借りる端末(1.4A、run --attach): 開発者が IDE などで起動したアプリを使い、起動も終了もしない。
     /// 初期化のコマンドは、その端末用の代わり(commands.*.attached)があればそれを使う。
@@ -63,6 +67,8 @@ public sealed record RunOptions
 
     /// <summary>定義のシナリオの代わりに流すシナリオ(1.8A: 再現の手順を縮めるとき)。</summary>
     public IReadOnlyList<ScenarioDef>? Scenarios { get; init; }
+    /// <summary>履歴と比べる過去の実行の数(1.47A、spec 06 §6.7、run --history)。0 で比べない。</summary>
+    public int HistoryCount { get; init; } = 10;
 }
 
 /// <summary>探索のシナリオ1回分の結果(1.8A): 流した手順をそのまま書いた再現用のシナリオと、その判定。</summary>
@@ -78,6 +84,9 @@ public sealed partial class Runner : IAsyncDisposable
 {
     /// <summary>操作の前の待ちの上限の既定(1.36A、X-5、[仮案-59])。Web の端末の操作の上限と同じ。</summary>
     public static readonly TimeSpan DefaultActWait = TimeSpan.FromSeconds(3);
+
+    /// <summary>既知の不具合と履歴の結果(1.47A)。実行の後に入る。観測では null。</summary>
+    public NightlyOutcome? Nightly { get; private set; }
 
     private readonly RunOptions _o;
     private readonly DefinitionSet _defs;
@@ -215,6 +224,8 @@ public sealed partial class Runner : IAsyncDisposable
 
         var judgement = Judge.Run(_rec.Snapshot(), _defs.Model, _defs.ModelHash);
         Artifacts.WriteJudgement(RunDir, judgement);
+        // 1.47A(spec 06 §6.7): 既知の不具合と履歴。判定は変えず、known.json / history.json を書く(レポートが読む)
+        Nightly = _o.Observe is null ? NightlyRun.Compute(RunDir, _defs, judgement, _o.HistoryCount) : null;
         Reporter.Write(RunDir, _rec.Snapshot(), judgement, _defs.System.Name, _defs.Model);
         if (_o.Observe is null)
         {
@@ -224,9 +235,23 @@ public sealed partial class Runner : IAsyncDisposable
             var missing = cov.NotVisited.ToList();
             _out.WriteLine($"coverage: {cov.Summary()}{(missing.Count > 0 ? $"; not visited: {string.Join(", ", missing.Take(8))}{(missing.Count > 8 ? ", ..." : "")}" : "")}");
         }
+        if (_o.Observe is not null && _o.Draft is not null) WriteDraft(runId);
         if (judgement.Note is not null) _out.WriteLine($"note: {judgement.Note}");
-        _out.WriteLine($"result: {judgement.Verdict.ToString().ToLowerInvariant()}  (report: {Path.Combine(RunDir, "report.html")})");
+        if (Nightly is not null) NightlyRun.Print(Nightly, _out);
+        _out.WriteLine($"result: {judgement.Verdict.ToString().ToLowerInvariant()}{(Nightly?.AllKnown == true ? " (all findings are known issues)" : "")}  (report: {Path.Combine(RunDir, "report.html")})");
         return judgement;
+    }
+
+    /// <summary>1.48A(G-1、spec 06 §6.8): 記録から下書きを作り、実行のフォルダの draft.yaml に書く。</summary>
+    private void WriteDraft(string runId)
+    {
+        var r = Drafter.Draft(_rec!.Snapshot(), _defs, _o.Draft is { Length: > 0 } n ? n : null);
+        var path = Path.Combine(RunDir, "draft.yaml");
+        File.WriteAllText(path, r.Yaml, new System.Text.UTF8Encoding(false));
+        foreach (var term in _o.ObserveLaunch.Concat(_o.Attach).Distinct().Where(t => _defs.System.Terminals.TryGetValue(t, out var td) && td.Adapter == "web"))
+            _out.WriteLine($"draft: web terminal '{term}' is not recorded yet (only uia terminals)");
+        foreach (var note in r.Notes) _out.WriteLine($"draft: {note}");
+        _out.WriteLine($"draft: {r.Steps} step(s) from {r.Operations} operation event(s) -> {path} (review it before copying it to scenarios/)");
     }
 
     // ---------------------------------------------------------------- 接続
@@ -321,7 +346,9 @@ public sealed partial class Runner : IAsyncDisposable
         lock (_lock) foreach (var c in configs) { _live[c.Name] = new TermState(); _configured.Add(c.Name); }
     }
 
-    public TerminalConfig TerminalConfigFor(string name, TerminalDef t) => TerminalConfigs.For(_defs, name, t);
+    // 1.48A(G-1): observe --draft のとき、uia の端末に人の操作を聞かせる
+    public TerminalConfig TerminalConfigFor(string name, TerminalDef t) =>
+        TerminalConfigs.For(_defs, name, t) with { RecordOperations = _o.Observe is not null && _o.Draft is not null && t.Adapter == "uia" };
 
     private AgentClient AgentOf(string terminal) =>
         _agents[_defs.System.Terminals.TryGetValue(terminal, out var t) ? t.Agent : throw new DefinitionException($"unknown terminal '{terminal}'")];
@@ -427,6 +454,15 @@ public sealed partial class Runner
             case "event" when m.Event is { } pe:
                 lock (_lock) if (!_configured.Contains(pe.Terminal)) return;
                 Write("probe.event", term: pe.Terminal, message: pe.Name, data: new JsonObject { ["t"] = pe.Time, ["at"] = HostTime(agent, pe.Time), ["data"] = pe.Data?.DeepClone() });
+                break;
+            case "operation" when m.Operation is { } op:
+                // 1.48A(G-1): 人の操作のイベント(下書きの元。判定には使わない)
+                lock (_lock) if (!_configured.Contains(op.Terminal)) return;
+                Write("operation", term: op.Terminal, data: new JsonObject
+                {
+                    ["t"] = op.Time, ["at"] = HostTime(agent, op.Time), ["kind"] = op.Kind, ["el"] = op.Element, ["ctrl"] = op.Control,
+                    ["name"] = op.Name, ["value"] = op.Value, ["owner"] = op.Owner,
+                });
                 break;
             case "cpu":
                 Write("cpu", data: m.Data?.AsObject().DeepClone().AsObject());
@@ -1178,46 +1214,18 @@ public sealed partial class Runner
     }
 
     /// <summary>出力の最後の部分(1.30A: 記録に残す長さの上限)。</summary>
-    private static string Tail(string text, int max = 2000) => text.Length <= max ? text : "…" + text[^max..];
+    private static string Tail(string text, int max = 2000) => HostCommand.Tail(text, max);
 
     /// <summary>
     /// 許可した初期化コマンド(system.yaml の commands)だけを実行する(2.7-5)。
     /// 1.30A(T-3): 終了コード(HTTP なら status)・標準出力・標準エラー(最後の 2,000 文字)を記録の data に返す(黙って失敗したことに気付くため)。
     /// </summary>
-    private async Task<(bool Ok, string? Error, JsonObject Output)> RunCommandAsync(string name, CancellationToken ct)
+    private Task<(bool Ok, string? Error, JsonObject Output)> RunCommandAsync(string name, CancellationToken ct)
     {
-        var output = new JsonObject();
         var c = _defs.System.Commands[name];
-        var timeout = Duration.Parse(c.Timeout, TimeSpan.FromSeconds(30));
         string? run = c.Run, httpLine = c.Http;
         if (c.Attached is { } alt && _o.Attach.Contains(alt.Terminal)) (run, httpLine) = (alt.Run, alt.Http); // 借りた端末が動いたままでもできる初期化
-        try
-        {
-            if (httpLine is not null)
-            {
-                var parts = httpLine.Split(' ', 2, StringSplitOptions.TrimEntries);
-                using var http = new HttpClient { Timeout = timeout };
-                var res = await http.SendAsync(new HttpRequestMessage(new HttpMethod(parts[0]), parts[1]), ct);
-                output["status"] = (int)res.StatusCode;
-                return res.IsSuccessStatusCode ? (true, null, output) : (false, $"HTTP {(int)res.StatusCode}", output);
-            }
-            var psi = new ProcessStartInfo("cmd.exe", $"/d /s /c \"{run}\"") { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = _defs.Root, RedirectStandardOutput = true, RedirectStandardError = true };
-            using var p = Process.Start(psi)!;
-            var stdout = p.StandardOutput.ReadToEndAsync(ct);
-            var stderr = p.StandardError.ReadToEndAsync(ct);
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(timeout);
-            await p.WaitForExitAsync(cts.Token);
-            string outText = (await stdout).TrimEnd(), errText = (await stderr).TrimEnd();
-            output["exitCode"] = p.ExitCode;
-            if (outText.Length > 0) output["stdout"] = Tail(outText);
-            if (errText.Length > 0) output["stderr"] = Tail(errText);
-            return p.ExitCode == 0 ? (true, null, output) : (false, $"exit code {p.ExitCode}: {errText.Trim()}", output);
-        }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or OperationCanceledException or System.ComponentModel.Win32Exception)
-        {
-            return (false, e.Message, output);
-        }
+        return HostCommand.RunAsync(run, httpLine, Duration.Parse(c.Timeout, TimeSpan.FromSeconds(30)), _defs.Root, null, ct);
     }
 
     // ---------------------------------------------------------------- 証拠

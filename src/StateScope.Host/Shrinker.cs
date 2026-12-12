@@ -40,7 +40,7 @@ public static class Shrinker
                 Setup = o.Repro.Setup,
                 Steps = prefix.Concat(candidate).Append(wait).ToList(),
             };
-            await using var r = new Runner(new RunOptions { Defs = defs, OutRoot = outRoot, Scenarios = [sc], InterimEvery = null }, TextWriter.Null);
+            await using var r = new Runner(new RunOptions { Defs = defs, OutRoot = outRoot, Scenarios = [sc], InterimEvery = null, HistoryCount = 0 }, TextWriter.Null);
             var j = await r.RunAsync(ct);
             bool hit = j.AllFindings.Any(f => Judge.FindingSignature(f) == target);
             lastKept = hit ? Unskipped(candidate, r.Events) : null;

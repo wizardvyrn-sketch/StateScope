@@ -19,6 +19,9 @@ public sealed partial class DefinitionSet
     /// <summary>モデルのファイルの内容のハッシュ(判定結果に残し、どのモデルで判定したかを分かるようにする)。</summary>
     public required string ModelHash { get; init; }
 
+    /// <summary>既知の不具合の一覧(known.yaml、1.47A)。無ければ null。</summary>
+    public KnownDef? Known { get; init; }
+
     /// <summary>${env:NAME} の値の引き方(読み込みと同じもの。1.30A: シナリオの起動の上書きを起動するときに置き換える)。</summary>
     public Func<string, string?> Env { get; init; } = Environment.GetEnvironmentVariable;
 
@@ -91,6 +94,15 @@ public sealed partial class DefinitionSet
             scenarios.Add(s);
         }
 
+        // 1.47A: 既知の不具合(任意)。判定を変えないのでモデルのハッシュに含めない
+        KnownDef? known = null;
+        string knownPath = Path.Combine(root, "known.yaml");
+        if (File.Exists(knownPath))
+        {
+            known = Yaml.Parse<KnownDef>(File.ReadAllText(knownPath), "known.yaml");
+            CheckSchema(known.Schema, "known.yaml");
+        }
+
         CheckSchema(system.Schema, "system.yaml");
         foreach (var s in screens.Values) CheckSchema(s.Schema, $"screens/{s.Terminal}");
         foreach (var s in scenarios) CheckSchema(s.Schema, $"scenarios/{s.Scenario}");
@@ -104,6 +116,7 @@ public sealed partial class DefinitionSet
             Scenarios = scenarios,
             ModelHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(hash.ToString())))[..16].ToLowerInvariant(),
             Env = env,
+            Known = known,
         };
     }
 
@@ -118,6 +131,25 @@ public sealed partial class DefinitionSet
     {
         var errors = new List<string>();
         var terms = System.Terminals;
+
+        // 1.47A: 通知と既知の不具合
+        if (System.Notify is { } notify)
+        {
+            if (!System.Commands.ContainsKey(notify.Command)) errors.Add($"system.yaml: notify: command '{notify.Command}' is not in commands");
+            if (notify.When is not ("always" or "notPassed" or "changed")) errors.Add($"system.yaml: notify: when must be always, notPassed or changed (got '{notify.When}')");
+        }
+        if (Known is { } known)
+            for (int i = 0; i < known.Known.Count; i++)
+            {
+                var k = known.Known[i];
+                string w = $"known.yaml: known[{i}]";
+                if (string.IsNullOrWhiteSpace(k.Reason)) errors.Add($"{w}: reason is required");
+                if (string.IsNullOrEmpty(k.Contains) && string.IsNullOrEmpty(k.Pattern)) errors.Add($"{w}: write contains or pattern (a known issue must name the finding text)");
+                if (k.Scenario is { } sc && Scenarios.All(x => x.Scenario != sc)) errors.Add($"{w}: unknown scenario '{sc}'");
+                if (k.Kind is { } kind && !Judging.KnownIssues.Kinds.Contains(kind)) errors.Add($"{w}: unknown finding kind '{kind}' (one of {string.Join(", ", Judging.KnownIssues.Kinds)})");
+                if (k.Pattern is { } pat) try { _ = new Regex(pat); } catch (ArgumentException e) { errors.Add($"{w}: pattern: {e.Message}"); }
+                if (k.Until is { } until && !DateOnly.TryParseExact(until, "yyyy-MM-dd", out _)) errors.Add($"{w}: until must be yyyy-MM-dd (got '{until}')");
+            }
 
         foreach (var (name, a) in System.Agents)
             if (!a.Address.Contains(':')) errors.Add($"system.yaml: agent '{name}': address must be host:port");

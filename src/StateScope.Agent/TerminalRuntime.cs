@@ -150,6 +150,8 @@ sealed class TerminalRuntime : IDisposable
     private string? _lastScreen, _lastDialog;
     private Dictionary<string, JsonNode?> _last = new(StringComparer.Ordinal);
     private volatile bool _fullRequested = true;
+    private OperationRecorder? _recorder; // 1.48A(G-1): observe --draft のとき、人の操作を聞く
+    private readonly System.Collections.Concurrent.ConcurrentQueue<OperationLine> _operations = new();
 
     public Action<WireMessage>? Sender { get; set; }
 
@@ -371,6 +373,9 @@ sealed class TerminalRuntime : IDisposable
                 foreach (var line in _adapter.DrainLogs())
                     Sender?.Invoke(new WireMessage { Type = "log", Log = line });
 
+                UpdateRecorder();
+                while (_operations.TryDequeue(out var op)) Sender?.Invoke(new WireMessage { Type = "operation", Operation = op });
+
                 // プローブの出来事: モデルに書いた名前だけ送る(1.5A)。ホストがいない間のものは捨てる
                 foreach (var (time, name, data) in _probe.DrainEvents().Concat(_adapter.DrainProbeEvents()))
                     if (_config.ProbeEvents.Contains(name))
@@ -392,6 +397,25 @@ sealed class TerminalRuntime : IDisposable
                 AgentLog.Warn($"{_config.Name}: observe failed: {e.GetType().Name}: {e.Message}{(at is null ? "" : $" ({at})")}");
             }
         }
+    }
+
+    /// <summary>
+    /// 1.48A(G-1、spec 06 §6.8): recordOperations の uia の端末で、対象のプロセスが動いている間だけ操作を聞く
+    /// (起動し直したら新しいプロセスで聞き直す)。ホストがいない間の操作は捨てる。送る前は最大 2,000 件。
+    /// </summary>
+    private void UpdateRecorder()
+    {
+        if (!_config.RecordOperations || _config.Adapter != "uia") return;
+        var pid = _adapter.ProcessId;
+        if (_recorder is { } r && r.Pid != pid) { r.Dispose(); _recorder = null; }
+        if (_recorder is null && pid is int p)
+            _recorder = new OperationRecorder(_config.Name, p, op =>
+            {
+                if (Sender is null) return;
+                _operations.Enqueue(op);
+                while (_operations.Count > 2000) _operations.TryDequeue(out _);
+                _wake.Set();
+            });
     }
 
     private void Emit(Observation obs, bool forceFull)
@@ -423,6 +447,7 @@ sealed class TerminalRuntime : IDisposable
         _stop.Cancel();
         _wake.Set();
         _thread?.Join(2000);
+        _recorder?.Dispose();
         try { _adapter.CloseAsync().Wait(5000); } catch { }
         _adapter.Dispose();
     }

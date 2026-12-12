@@ -59,6 +59,9 @@ observe:                                   # 1.4A: 観測(statescope observe)の
   reset: [reset-db]
   launch: [server, display, admin, reception]
   settle: 2s                               # 起動してから観測の開始の印までの待ち
+notify:                                    # 1.47A: 実行の終わりに知らせる(commands の名前)
+  command: notify-team
+  when: always                             # always(既定)| notPassed | changed
 ```
 
 - 文字列の `${env:NAME}` はホストの環境変数、`${defs}` は定義フォルダの絶対パスに置き換える。置き換えは YAML を読んだ後の値に行う（1.8C。以前は読む前の文に行い、二重引用符の中に入った Windows のパスの `\` がエスケープと読まれて読めなかった）。辞書のキーは置き換えない。
@@ -69,6 +72,24 @@ observe:                                   # 1.4A: 観測(statescope observe)の
 - `faults`（1.8A）: シナリオ・探索から注入してよい故障。`restart`（閉じてから起動し直す）、`kill`（強制終了してから起動し直す）。`launch` のある端末だけ。エージェントも `kill` をこの設定で確かめる（09）。
 - `commands.*.attached`（1.4A）: `terminal` の端末を借りている（`run --attach`、06 §6.1.1）ときに代わりに行う初期化（`run` か `http` のどちらか1つ）。アプリが動いたままでもできる方法を書く。
 - `observe`（1.4A）: 観測の始め方の既定（06 §6.1）。`reset` は `commands` の名前、`launch` は端末の名前。
+- `notify`（1.47A、06 §6.7）: 実行の終わりに、ホストで `commands` の 1 つを実行して知らせる。`command` は `commands` の名前（`run` か `http`。ホストで実行するのは今までと同じ `commands` だけ）。`when`: `always`（既定）/ `notPassed`（合格でないとき）/ `changed`（前の実行から新しい・直った・再発した指摘があるか、シナリオの結果が変わったとき）。送り先・送り方はコマンドが決める（StateScope は外へ送らない）。
+
+### 4.1.1 known.yaml（`KnownDef`、1.47A）
+
+定義フォルダの直下に置く既知の不具合の一覧（任意）。当てはまった指摘は判定を変えずに「既知」と印を付け、朝の要約・終了コード・JUnit で別に扱う（06 §6.7）。直すまで毎晩同じ不合格が並ぶのを避けるため。モデルのハッシュには含めない（判定を変えないため）。
+
+```yaml
+schema: 1
+known:
+  - reason: 表示端末の更新が遅い(BUG-123)        # 必須。要約に出る
+    scenario: call                                 # 任意。書いたものはすべて当てはまること
+    kind: constraint
+    terminal: display
+    contains: "did not reach Listing"              # 指摘の文に含む(contains か pattern のどちらか)
+    until: 2027-01-31                              # 任意。この日を過ぎたら当てはめない(期限切れとして知らせる)
+```
+
+- 当てはめは、指摘ごとに上から順に最初に当てはまったもの。`scenario` / `kind` / `terminal` は完全一致、`contains` は部分一致、`pattern` は正規表現（文）。`until` の日（その日を含む）より後は当てはめない。
 - `adapter: http`（1.6A）: 対象システムの内部のデータを読むだけの論理端末。起動（`launch` / `attach`）してから閉じるまで、エージェントが `every` ごとに `url` を GET し、JSON の応答から `values` の取り出し方で値を作って状態記号にする（画面の値と同じ形なので、モデル・制約・一致の規則でそのまま使える）。取り出し方: `path`（"." 区切りでたどる。省略時は応答全体）→ 配列なら `where`（項目の値が文字列としてすべて等しいもの）で絞り、`count`（件数）/ `select`（各項目からたどった値のリスト）/ `first`（最初の1つ、無ければ null）。配列でなければ `select` でたどる。`process.state` は、応答があれば `running`、得られない間は `starting`（未定義の状態や一致の規則の対象にしない）、閉じた後は `closed`。GET だけで、操作はできない。シナリオの `setup.launch` に入れる（サーバーの後）。
 
 - Web の端末の `launch.locale`（例 `en-US`、ブラウザーの言語。`navigator.language` と `Accept-Language`）と `launch.timezone`（IANA の名前、例 `Asia/Tokyo`）（1.23A、P-6）。書かなければブラウザーの既定（OS に従う）。ヘッドレスの Edge が日本語の画面になり、英語の文字で書いた条件が外れたこと（Gitea の評価）への対策。Web 以外の端末に書くと検証の誤り。
@@ -293,10 +314,13 @@ steps:
 
 スキーマ（読み込み時）に加えて、端末・エージェント・状態・コマンドの参照、正規表現、時間の書き方、`do` と `forbidden` の「1つだけ」、制約の `data` の参照先の端末、シナリオ ID の重複を調べる。1.8A から: 故障が system.yaml の `faults` で許可されていること、`parallel` の中身（2つ以上、`on` / `do` / `wait` / `note` だけ。1.43A: `sync: true` なら `on` と要素への操作 1 つだけの `do`、端末はすべて別、`uia` / `web` の端末だけ、`parallel` の無いステップに `sync` を書かない）、探索の設定（手数が正、割合が 0〜1、端末に `actions` があること）、探索の操作（`click` / `type` / `select` のどれか、または単独の `goto` / `reload`（1.24A、Web の端末だけ）、値の候補は `values` か `from` のどちらか1つ、`from` の参照先の端末、同じ状態で名前が重ならないこと）。1.25A から: `covered` 属性（03 §3.1.2）を UIA の端末の `expect`（状態・禁止状態・制約の `then.expect`・`reach.expect`）に書いていないこと。 1.44A から: `window.state`（03 §3.1）は `uia` の端末だけ、`window` の属性は `state` だけ、値を書くなら `normal` / `minimized` / `maximized` / `hidden` のどれか。`screens` の要素の名前に `window` / `ui` / `process` を使っていないこと（予約）。1.45A から: ダイアログの扱い（モデルの `dialogs`、シナリオの `setup.dialogs`、ステップの `dialogs`）が `uia` の端末だけ、ダイアログの ID がその端末の `screens` の `dialogs` にあること、扱いが `wait` / `do` / `allow` / `off` のどれか 1 つ、`off` はシナリオ・ステップだけ、`max` は `do` だけで 0 以上、`wait` が正の時間、`do` は要素への操作か `probe`（故障の注入・`goto` / `reload` は不可）、ステップの `dialogs` に `on` があること。1.5A から: 出来事の `log` / `probe` の「1つだけ」、ログの出来事はログの端末だけ、制約のきっかけの「1つだけ」、参照する出来事が `events` にあること、出来事の側の `data` が `event.<名前>` でログのパターンにそのグループがあること。
 
+1.47A: `notify.command` が `commands` にあること、`notify.when` が `always` / `notPassed` / `changed` のどれか。`known.yaml` の各項目に `reason` があること、`contains` と `pattern` のどちらか 1 つ以上（`kind` だけで全部を既知にしない）、`scenario` が定義にあること、`kind` が指摘の種類であること、`pattern` が正規表現、`until` が `yyyy-MM-dd`。
+
 1.37A: ダイアログの規則に `title` / `class` / `text` の少なくとも 1 つがあり正規表現であること、`class` / `text` は `uia` の端末だけ。要素の `in` が同じ端末のダイアログの規則の ID であること、`uia` の端末だけ。`button` は正の整数で、`in` があり、`id` / `name` / `path` / `all` / `css` が無いこと、その端末が `uia` で `win32Dialogs: true` であること。`win32Dialogs` は `uia` の端末だけ。
 
 ## 4.6 未決事項・仮案
 
+- [仮案-81] 既知の不具合は `known.yaml`（定義フォルダの直下、1.47A）で、当てはめは指摘の文の部分一致か正規表現。代案: 指摘の署名（`FindingSignature`）をそのまま書く（正確だが人が書きにくい）/ 実行のレポートから「既知にする」で書き出す（デスクトップ画面、後）。確かめる条件: 実際の夜間の実行で、書きやすく、関係の無い指摘まで隠さないか
 - [仮案-78] ダイアログの扱い（1.45A、D-1。置き場所・種類・答えるのはホスト・`wait` の延長はエージェント・指摘 `dialog` は利用者が推奨どおりに決めた）の数: 答えてから閉じるのを待つ 2 秒、`do` の `max` の既定 5。代案: 答えの後の待ちを設定にする（`settings.dialogAnswerClose`）/ `max` の既定を無し（何度でも答える。お知らせの出すぎに気づけない）。確かめる条件: 実際の対象のお知らせ・確認で、答えてから閉じるまでが 2 秒に収まるか、5 回で足りるか。扱いと禁止状態の両方に同じダイアログを書いたときの検証の警告（検討の §3.4）は入れていない（検証に警告の仕組みが無い。禁止が勝つことは書いた）。
 
 - [仮案-70] `select` の経路は項目の名前を ` > ` でつないで書く（1.39A、W-7）。代案: リストで書く（`select: { tree: [Fruits, Apple] }`。`select` の値の型が変わる）/ 区切りを `/`（日付の `2026/12/24` と重なる）。確かめる条件: 実際の対象のツリーで書きやすいか、名前に ` > ` を含む項目が無いか

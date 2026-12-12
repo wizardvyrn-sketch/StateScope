@@ -17,6 +17,7 @@ P-0 の項目は [docs/concept.md](../docs/concept.md) §13 が正。結果は `
 | S-9 | WPF の標準コントロールを、今の版でどこまで読み・操作できるか（対象を変えずに / 小改造で / 拡張が要る、の切り分け） | 03 §3.1.2、04 §4.2 の操作 | 済（[結果](review/spike-S-9-2026-12-08.md)、`S9-WpfControls/`）: ボタン・テキスト・単一選択の一覧・タブ・メニュー・DatePicker は今の版で組める。ラジオの `checked`、タブ・閉じたコンボの `selected`、PasswordBox の `filled`、Slider の値が誤りか読めない。仮想化した一覧・閉じたツリーの子・複数選択・表のセルは操作できない。WPF の Popup の窓（メニュー・コンボの一覧）がダイアログとして記録される。拡張の案 W-1〜W-11 |
 | S-10 | 2 台で「時刻 T に呼ぶ」がどれだけ揃うか: 待ち方（`Task.Delay` / 遅らせて最後を回す / 回すだけ）ごとの遅れと、接続のときに測った時計のずれで直したときの 2 台の差（改善案 N-3） | [検討](../docs/proposals/nightly-trial-issues-2026-12-08.md) §1.2 | 一部（[結果](review/spike-S-10-2026-12-09.md)、`S10-TimedCall/`）: この PC では `Task.Delay` だけは −1〜+7 ms、最後の 20 ms を回すと 0.01 ms 以下、ループバックの 2 者の差 0.00 ms。VM は未測定 |
 | S-11 | モーダルの場面 M-1〜M-6（自分で閉じる窓、不定の時刻のお知らせ、主ウィンドウを隠す、最小化、`LostFocus` の束縛、設定の中の WPF のモーダル）を再現し、1.43A の記録と判定、UIA の見え方、前面の窓、`WM_CLOSE` を測る | [検討](../docs/proposals/modal-dialog-handling-2026-12-12.md) | 済（[結果](review/spike-S-11-2026-12-12.md)、`S11-ModalScenes/`）: モーダルの下のボタンを UIA で押せてしまう（WPF）、主ウィンドウを隠すと画面もダイアログも `-`、最小化と `LostFocus` は WPF では問題なし、`WM_CLOSE` で WPF のモーダルが閉じる、WPF の欄への `SetValue` が対象を前面にする |
+| S-12 | 操作の記録（G-1）の前に: WPF・WinForms で、操作が UIA のイベントと WinEvents にどう出るか（聞くだけ）。イベントからシナリオの下書きを作れるか | [検討](../docs/proposals/next-steps-2026-12-12.md) G-1 | 済み（[結果](review/spike-S-12-2026-12-12.md)）: 人の手での操作も含め、WPF は UIA だけ、WinForms は WinEvents（対象のプロセスだけ）を足せば、聞くだけで操作が全部下書きになる。WinForms のボタンは名前の変化で取れる。マウス・キーボードのフックは不要。Web は未 |
 
 ## 決まりごと
 

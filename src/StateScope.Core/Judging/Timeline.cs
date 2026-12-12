@@ -64,7 +64,8 @@ public static class Timeline
                 if (events[k].Ev == "scenario.end" && events[k].Scenario == sv.Id) { end = events[k].Rt; k++; break; }
                 inScenario.Add(events[k]);
             }
-            result.Add(One(sv, t0, end, inScenario, live, model));
+            var sdef = RecordJson.FromNode<ScenarioDef>(events[startIdx].Data?["def"]);
+            result.Add(One(sv, t0, end, inScenario, live, model, sdef));
         }
         return result;
     }
@@ -103,11 +104,13 @@ public static class Timeline
         st.Apply(s);
     }
 
-    private static string? Label(string term, TermState st, ModelDef? model, out bool known)
+    private static string? Label(string term, TermState st, ModelDef? model, out bool known, Dictionary<string, DialogHandleDef>? handles = null)
     {
         known = false;
         if (Evaluator.IsInactive(st)) return Inactive;
-        if (model is not null && model.Terminals.TryGetValue(term, out var tm) && tm.States.Count > 0 && Evaluator.MatchState(tm, st) is { } state)
+        // 1.46A(R3-2): 判定と同じく、扱いのあるダイアログは状態の当てはめで見えない(DialogHandles.MatchView)
+        if (model is not null && model.Terminals.TryGetValue(term, out var tm) && tm.States.Count > 0
+            && Evaluator.MatchState(tm, handles is null ? st : DialogHandles.MatchView(tm, handles, st)) is { } state)
         {
             known = true;
             return state;
@@ -117,8 +120,10 @@ public static class Timeline
         return st.Process is "running" ? "(running)" : null; // 画面の無い端末(ログ・データ源)
     }
 
-    private static TimelineData One(ScenarioVerdict sv, DateTimeOffset t0, DateTimeOffset end, List<RunEvent> events, Dictionary<string, TermState> live, ModelDef? model)
+    private static TimelineData One(ScenarioVerdict sv, DateTimeOffset t0, DateTimeOffset end, List<RunEvent> events, Dictionary<string, TermState> live, ModelDef? model, ScenarioDef? sdef)
     {
+        StepDef? stepDef = null;
+        Dictionary<string, DialogHandleDef>? Handles(string term) => model is null ? null : DialogHandles.Effective(model, sdef, stepDef, term);
         double S(DateTimeOffset t) => Math.Max(0, (t - t0).TotalSeconds);
         double length = Math.Max(S(end), 0.001);
         var terminals = new List<string>();
@@ -128,7 +133,7 @@ public static class Timeline
         var open = new Dictionary<string, (double From, string Label, bool Known)>(StringComparer.Ordinal);
         void Mark(string term, double at)
         {
-            var label = Label(term, live[term], model, out bool known);
+            var label = Label(term, live[term], model, out bool known, Handles(term));
             if (open.TryGetValue(term, out var cur))
             {
                 if (cur.Label == label) return;
@@ -171,6 +176,8 @@ public static class Timeline
                     break;
                 case "step.start" when e.Step is { } n:
                     steps.Add((n, at));
+                    stepDef = RecordJson.FromNode<StepDef>(e.Data?["def"]);
+                    foreach (var term in live.Keys.ToList()) Mark(term, at); // ステップの dialogs で扱いが変わりうる
                     break;
             }
         }

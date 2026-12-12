@@ -23,8 +23,11 @@ public static class Reporter
     {
         var triage = ReadTriage(runDir);
         model ??= SnapshotModel(runDir);
-        File.WriteAllText(Path.Combine(runDir, "report.html"), Html(runDir, events, j, systemName, triage, model), new UTF8Encoding(false));
-        File.WriteAllText(Path.Combine(runDir, "summary.md"), Markdown(events, j, systemName, triage), new UTF8Encoding(false));
+        // 1.47A(spec 06 §6.7): 既知の不具合と前の実行との違い(実行のときに書いた known.json / history.json)
+        var known = NightlyRun.ReadKnown(runDir);
+        var history = NightlyRun.ReadHistory(runDir);
+        File.WriteAllText(Path.Combine(runDir, "report.html"), Html(runDir, events, j, systemName, triage, model, known, history), new UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(runDir, "summary.md"), Markdown(events, j, systemName, triage, known, history), new UTF8Encoding(false));
     }
 
     /// <summary>実行のときの定義の写し(runs/&lt;id&gt;/defs)のモデル。無い・読めないなら null。</summary>
@@ -61,7 +64,7 @@ public static class Reporter
             .Select(g => (g.Key.Terminal, g.Key.Dialog, g.Count(), g.Count(e => e.Ok == false), g.Min(e => e.Rt), g.Max(e => e.Rt)))
             .OrderBy(x => x.Item5).ToList();
 
-    public static string Markdown(IReadOnlyList<RunEvent> events, RunJudgement j, string systemName, JsonArray? triage)
+    public static string Markdown(IReadOnlyList<RunEvent> events, RunJudgement j, string systemName, JsonArray? triage, KnownResult? known = null, HistoryResult? history = null)
     {
         var start = events.FirstOrDefault(e => e.Ev == "run.start");
         var sb = new StringBuilder();
@@ -83,8 +86,20 @@ public static class Reporter
             // 1.45A(D-1): 答えたダイアログ
             if (AnsweredDialogs(events, s.Id) is { Count: > 0 } answered)
                 text += (text.Length > 0 ? "<br>" : "") + "answered: " + string.Join(", ", answered.Select(a => $"{a.Terminal} {a.Dialog} ×{a.Count}{(a.Failed > 0 ? $" ({a.Failed} failed)" : "")}"));
-            sb.AppendLine($"| {s.Id} | {V(s.Verdict)}{(s.StoppedBy is not null ? " (stopped)" : s.Completed ? "" : " (aborted)")} | {text} |");
+            sb.AppendLine($"| {s.Id} | {V(s.Verdict)}{(s.StoppedBy is not null ? " (stopped)" : s.Completed ? "" : " (aborted)")}{(known?.AllKnownScenarios.Contains(s.Id) == true ? " (known)" : "")} | {text} |");
         }
+        if (history is not null)
+        {
+            sb.AppendLine();
+            sb.AppendLine("## Compared with earlier runs");
+            sb.AppendLine();
+            sb.AppendLine("- " + history.Summary());
+            foreach (var v in history.VerdictChanges) sb.AppendLine($"- changed: {v.Scenario}: {v.From} → {v.To}");
+            foreach (var i in history.Items.Where(i => i.Class != "continuing"))
+                sb.AppendLine($"- {i.Class}: {i.Scenario}: [{i.Kind}] {i.Message.Replace("|", "\\|")}{(i.Reason is not null ? $" — {i.Reason}" : "")}{(i.Class != "new" && i.Of > 0 ? $" (seen {i.Seen}/{i.Of} before)" : "")}");
+        }
+        if (known is { Expired.Count: > 0 })
+            foreach (var e in known.Expired) sb.AppendLine($"- known issue expired: {e}");
         if (triage is { Count: > 0 })
         {
             sb.AppendLine();
@@ -94,7 +109,7 @@ public static class Reporter
         return sb.ToString();
     }
 
-    private static string Html(string runDir, IReadOnlyList<RunEvent> events, RunJudgement j, string systemName, JsonArray? triage, ModelDef? model)
+    private static string Html(string runDir, IReadOnlyList<RunEvent> events, RunJudgement j, string systemName, JsonArray? triage, ModelDef? model, KnownResult? known = null, HistoryResult? history = null)
     {
         var timelines = Timeline.Build(events, model, j).ToDictionary(t => t.Scenario, StringComparer.Ordinal);
         var start = events.FirstOrDefault(e => e.Ev == "run.start");
@@ -132,9 +147,26 @@ public static class Reporter
         {
             int n = s.Steps.Sum(x => x.Findings.Count);
             var secs = s.End is null ? "" : $"{(s.End.Value - s.Start).TotalSeconds:0.0}s";
-            sb.Append($"<tr><td><a href=\"#{E(s.Id)}\">{E(s.Id)}</a> <span class=\"muted\">{E(s.Title)}</span></td><td><span class=\"v {V(s.Verdict)}\">{V(s.Verdict)}</span>{(s.StoppedBy is { } why ? $" <span class=\"muted\" title=\"{E(why)}\">stopped</span>" : s.Completed ? "" : " <span class=\"muted\">aborted</span>")}</td><td>{secs}</td><td>{n}</td></tr>");
+            int nKnown = known?.Marks.Count(m => m.Scenario == s.Id) ?? 0;
+            sb.Append($"<tr><td><a href=\"#{E(s.Id)}\">{E(s.Id)}</a> <span class=\"muted\">{E(s.Title)}</span></td><td><span class=\"v {V(s.Verdict)}\">{V(s.Verdict)}</span>{(s.StoppedBy is { } why ? $" <span class=\"muted\" title=\"{E(why)}\">stopped</span>" : s.Completed ? "" : " <span class=\"muted\">aborted</span>")}{(known?.AllKnownScenarios.Contains(s.Id) == true ? " <span class=\"muted\">known</span>" : "")}</td><td>{secs}</td><td>{n}{(nKnown > 0 ? $" <span class=\"muted\">({nKnown} known)</span>" : "")}</td></tr>");
         }
         sb.Append("</table>");
+        // 1.47A: 前の実行との違い(新しい・再発・直った・既知)
+        if (history is not null)
+        {
+            sb.Append($"<h2 id=\"history\">Compared with earlier runs</h2><p class=\"muted\">{E(history.Summary())}</p>");
+            var rows = history.Items.Where(i => i.Class != "continuing").ToList();
+            if (rows.Count > 0 || history.VerdictChanges.Count > 0)
+            {
+                sb.Append("<table><tr><th>class</th><th>scenario</th><th>finding</th><th>before</th></tr>");
+                foreach (var v in history.VerdictChanges) sb.Append($"<tr><td>changed</td><td>{E(v.Scenario)}</td><td>{E(v.From)} → {E(v.To)}</td><td></td></tr>");
+                foreach (var i in rows)
+                    sb.Append($"<tr><td>{E(i.Class)}</td><td><a href=\"#{E(i.Scenario)}\">{E(i.Scenario)}</a></td><td>[{E(i.Kind)}] {E(i.Message)}{(i.Reason is not null ? $" <span class=\"muted\">— {E(i.Reason)}</span>" : "")}</td><td>{(i.Of > 0 ? $"{i.Seen}/{i.Of}" : "")}</td></tr>");
+                sb.Append("</table>");
+            }
+        }
+        if (known is { Expired.Count: > 0 })
+            sb.Append("<p><b>known issue expired:</b> ").Append(E(string.Join("; ", known.Expired))).Append("</p>");
 
         if (model is not null && j.Scenarios.Count > 0) CoverageMap(sb, events, j, model, timelines.Values);
 

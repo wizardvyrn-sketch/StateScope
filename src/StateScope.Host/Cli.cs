@@ -26,11 +26,12 @@ public static class Cli
     private static readonly Command[] Commands =
     [
         new("validate", "<defs>", "check definition files (schema and cross references)"),
-        new("run", "<defs> [--scenario id,...] [--attach term,...] [--watch] [--no-interim] [--stop-on-failure | --no-stop-on-failure] [--seed n] [--episodes n] [--shrink [runs]] [--out dir] [--triage] [--ai-command claude]", "run scenarios against the agents and judge them; findings that are already certain are printed while running (--watch: run again on every save; --seed / --episodes: explore scenarios; --shrink: cut a failing explore run down to a short replay; a scenario stops about 1 s after a failure becomes certain unless it says stopOnFailure: false or you pass --no-stop-on-failure)"),
-        new("observe", "<defs> [--seconds 60] [--reset cmd,...] [--launch term,...] [--attach term,...] [--settle 2s] [--no-interim] [--out dir]", "record and judge what people do, without a scenario (K-4 ③); defaults from system.yaml 'observe'; prints findings as they become certain; type a line + Enter to mark a test step"),
+        new("run", "<defs> [--scenario id,...] [--attach term,...] [--watch] [--no-interim] [--stop-on-failure | --no-stop-on-failure] [--seed n] [--episodes n] [--shrink [runs]] [--out dir] [--triage] [--ai-command claude] [--junit file] [--history 10] [--no-notify]", "run scenarios against the agents and judge them (--junit: also write a JUnit XML file for CI; --history: compare with that many earlier runs with the same labels, 0 = off; system.yaml notify runs a command at the end unless --no-notify; exit 0 also when every finding is a known issue in known.yaml); findings that are already certain are printed while running (--watch: run again on every save; --seed / --episodes: explore scenarios; --shrink: cut a failing explore run down to a short replay; a scenario stops about 1 s after a failure becomes certain unless it says stopOnFailure: false or you pass --no-stop-on-failure)"),
+        new("observe", "<defs> [--seconds 60] [--reset cmd,...] [--launch term,...] [--attach term,...] [--settle 2s] [--no-interim] [--draft [name]] [--out dir]", "record and judge what people do, without a scenario (K-4 ③); defaults from system.yaml 'observe'; prints findings as they become certain; type a line + Enter to mark a test step; --draft: also record their operations (uia terminals, listen only) and write a scenario draft to the run folder (draft.yaml)"),
+        new("draft", "<runDir> [--name id] [--defs dir] [--out file]", "write the scenario draft of an 'observe --draft' run again from its record (after changing the definitions)"),
         new("check", "<defs> [--terminal name,...] [--launch | --attach] [--goto url-or-path]", "check the screens' element selectors and the model's states against what is on screen now (--goto: move web terminals there first)"),
-        new("rejudge", "<runDir> [--defs dir] [--write]", "judge a past run again with the current model and show the difference"),
-        new("report", "<runDir>", "write the HTML report and Markdown summary of a run again"),
+        new("rejudge", "<runDir | runsDir> [--defs dir] [--write]", "judge a past run again with the current model and show the difference (a folder of runs: judge every run in it and list only those whose verdict or findings change)"),
+        new("report", "<runDir> [--junit file]", "write the HTML report and Markdown summary of a run again (--junit: also a JUnit XML file)"),
         new("triage", "<runDir> [--ai-command claude] [--max-tokens 50000] [--dry-run]", "let AI sort 'needs review' items into bug suspects and model candidates"),
         new("explore", "<defs> --terminal name [--launch] [--seconds 0] [--out dir]", "save each screen's full element tree (for drafting models)"),
         new("lint-ids", "<tree.json | dir>", "list elements without a stable AutomationId in saved element trees"),
@@ -67,8 +68,9 @@ public static class Cli
                 "run" => RunScenarios(a, stdout, stderr, observe: false),
                 "observe" => RunScenarios(a, stdout, stderr, observe: true),
                 "check" => Check.Run(a, stdout, stderr),
-                "rejudge" => Rejudge(a.Positional(0, "runDir"), a.Option("--defs"), a.Flag("--write"), stdout, stderr),
-                "report" => Report(a.Positional(0, "runDir"), stdout),
+                "draft" => Draft(a.Positional(0, "runDir"), a.Option("--name"), a.Option("--defs"), a.Option("--out"), stdout),
+                "rejudge" => RejudgeAny(a.Positional(0, "runDir"), a.Option("--defs"), a.Flag("--write"), stdout, stderr),
+                "report" => Report(a.Positional(0, "runDir"), a.Option("--junit"), stdout),
                 "triage" => Triage.Run(Path.GetFullPath(a.Positional(0, "runDir")), a.Option("--ai-command") ?? "claude", int.Parse(a.Option("--max-tokens") ?? "50000"), a.Flag("--dry-run"), stdout, stderr),
                 "explore" => Explore.Run(a, stdout, stderr),
                 "lint-ids" => Explore.LintIds(a.Positional(0, "tree.json or dir"), stdout),
@@ -140,6 +142,8 @@ public static class Cli
             Bell = observe && !Console.IsOutputRedirected,
             Seed = a.Option("--seed") is { } seed ? int.Parse(seed, System.Globalization.CultureInfo.InvariantCulture) : null,
             Episodes = a.Option("--episodes") is { } ep ? int.Parse(ep, System.Globalization.CultureInfo.InvariantCulture) : 1,
+            HistoryCount = a.Option("--history") is { } h ? int.Parse(h, System.Globalization.CultureInfo.InvariantCulture) : 10,
+            Draft = observe && a.Flag("--draft") ? a.Option("--draft") ?? "" : null,
         };
         if (a.Flag("--watch") && !observe)
         {
@@ -172,14 +176,35 @@ public static class Cli
                 foreach (var o in runner.Explored.Where(o => o.Verdict?.Verdict == Verdict.Fail))
                     Shrinker.RunAsync(d, o, Path.Combine(runner.RunDir, "shrink"), budget, stdout, cts.Token).GetAwaiter().GetResult();
             }
+            if (a.Option("--junit") is { } junit) WriteJUnit(junit, j, runner.RunDir, d.System.Name, stdout);
+            // 1.47A: 合格でないシナリオの指摘がすべて既知なら終了コード 0(spec 06 §6.7)
+            int exit = j.Verdict == Verdict.Pass || runner.Nightly?.AllKnown == true ? ExitOk : ExitFailed;
+            if (!observe && !a.Flag("--no-notify") && runner.Nightly is { } nightly) NightlyRun.Notify(d, runner.RunDir, j, nightly, exit, stdout);
             if (a.Flag("--triage") && j.AllFindings.Any(f => f.Kind == "undefined"))
                 Triage.Run(runner.RunDir, a.Option("--ai-command") ?? "claude", int.Parse(a.Option("--max-tokens") ?? "50000"), false, stdout, stderr);
-            return j.Verdict == Verdict.Pass ? ExitOk : ExitFailed;
+            return exit;
         }
         finally
         {
             Console.CancelKeyPress -= onCancel;
         }
+    }
+
+    /// <summary>1.48A(G-1、spec 06 §6.8): observe --draft の記録から下書きを作り直す。</summary>
+    public static int Draft(string runDir, string? name, string? defsDir, string? outFile, TextWriter stdout)
+    {
+        runDir = Path.GetFullPath(runDir);
+        var eventsPath = Path.Combine(runDir, "events.jsonl");
+        if (!File.Exists(eventsPath)) throw new UsageException($"{eventsPath} not found");
+        var events = RecordJson.ReadFile(eventsPath);
+        defsDir ??= events.FirstOrDefault(e => e.Ev == "run.start")?.Data?["defsRoot"]?.GetValue<string>() is { } root && Directory.Exists(root) ? root : Path.Combine(runDir, "defs");
+        var d = DefinitionSet.Load(defsDir);
+        var r = StateScope.Core.Drafting.Drafter.Draft(events, d, name);
+        var path = Path.GetFullPath(outFile ?? Path.Combine(runDir, "draft.yaml"));
+        File.WriteAllText(path, r.Yaml, new System.Text.UTF8Encoding(false));
+        foreach (var note in r.Notes) stdout.WriteLine($"draft: {note}");
+        stdout.WriteLine($"draft: {r.Steps} step(s) from {r.Operations} operation event(s) -> {path}");
+        return ExitOk;
     }
 
     /// <summary>過去の記録を今のモデルで判定し直し、結果の差を出す(2.8-3)。</summary>
@@ -216,14 +241,77 @@ public static class Cli
         static string Name(Verdict? v) => v?.ToString().ToLowerInvariant() ?? "-";
     }
 
-    private static int Report(string runDir, TextWriter stdout)
+    private static int Report(string runDir, string? junit, TextWriter stdout)
     {
         runDir = Path.GetFullPath(runDir);
         var events = RecordJson.ReadFile(Path.Combine(runDir, "events.jsonl"));
         var j = Artifacts.ReadJudgement(runDir) ?? throw new UsageException("verdicts.json not found (use rejudge first)");
-        Reporter.Write(runDir, events, j, events.FirstOrDefault(e => e.Ev == "run.start")?.Data?["system"]?.ToString() ?? "");
+        string system = events.FirstOrDefault(e => e.Ev == "run.start")?.Data?["system"]?.ToString() ?? "";
+        Reporter.Write(runDir, events, j, system);
         stdout.WriteLine(Path.Combine(runDir, "report.html"));
+        if (junit is not null) WriteJUnit(junit, j, runDir, system, stdout);
         return ExitOk;
+    }
+
+    /// <summary>1.46A(F-3): JUnit の XML を書く(spec 06 §6.5)。</summary>
+    private static void WriteJUnit(string path, RunJudgement j, string runDir, string system, TextWriter stdout)
+    {
+        path = Path.GetFullPath(path);
+        if (Path.GetDirectoryName(path) is { Length: > 0 } dir) Directory.CreateDirectory(dir);
+        File.WriteAllText(path, JUnit.Build(j, system, Path.Combine(runDir, "report.html"), NightlyRun.ReadKnown(runDir)), new System.Text.UTF8Encoding(false));
+        stdout.WriteLine($"junit: {path}");
+    }
+
+    /// <summary>
+    /// 1.46A(G-3): 実行のフォルダならその 1 つ、実行を並べたフォルダ(直下に events.jsonl のあるフォルダ)ならまとめて再判定する(spec 06 §6.4)。
+    /// </summary>
+    public static int RejudgeAny(string dir, string? defsDir, bool write, TextWriter stdout, TextWriter stderr)
+    {
+        dir = Path.GetFullPath(dir);
+        if (File.Exists(Path.Combine(dir, "events.jsonl")) || !Directory.Exists(dir)) return Rejudge(dir, defsDir, write, stdout, stderr);
+        var runs = Directory.GetDirectories(dir).Where(x => File.Exists(Path.Combine(x, "events.jsonl"))).OrderBy(x => x, StringComparer.Ordinal).ToList();
+        if (runs.Count == 0) throw new UsageException($"{Path.Combine(dir, "events.jsonl")} not found, and no run folder (with events.jsonl) under {dir}");
+        return RejudgeAll(runs, defsDir, write, stdout, stderr);
+    }
+
+    private static int RejudgeAll(List<string> runs, string? defsDir, bool write, TextWriter stdout, TextWriter stderr)
+    {
+        int changed = 0, same = 0, skipped = 0;
+        var loaded = new Dictionary<string, DefinitionSet>(StringComparer.OrdinalIgnoreCase);
+        var hashes = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var runDir in runs)
+        {
+            string id = Path.GetFileName(runDir);
+            try
+            {
+                var events = RecordJson.ReadFile(Path.Combine(runDir, "events.jsonl"));
+                var defs = defsDir ?? events.FirstOrDefault(e => e.Ev == "run.start")?.Data?["defsRoot"]?.GetValue<string>() ?? Path.Combine(runDir, "defs");
+                defs = Path.GetFullPath(defs);
+                if (!loaded.TryGetValue(defs, out var d)) loaded[defs] = d = DefinitionSet.Load(defs);
+                hashes.Add(d.ModelHash);
+                var before = Artifacts.ReadJudgement(runDir);
+                var after = Judge.Run(events, d.Model, d.ModelHash);
+                var lines = RejudgeDiff.Lines(before, after);
+                if (lines.Count == 0) { same++; continue; }
+                changed++;
+                stdout.WriteLine($"* {id}: {Name(before?.Verdict)} → {Name(after.Verdict)}");
+                foreach (var l in lines) stdout.WriteLine("    " + l);
+                if (write)
+                {
+                    Artifacts.WriteJudgement(runDir, after, "verdicts.json");
+                    Reporter.Write(runDir, events, after, d.System.Name, d.Model);
+                }
+            }
+            catch (Exception e) when (e is IOException or DefinitionException or System.Text.Json.JsonException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                skipped++;
+                stderr.WriteLine($"  {id}: skipped ({e.GetType().Name}: {e.Message})");
+            }
+        }
+        stdout.WriteLine($"rejudged {runs.Count} run(s) with model {string.Join(", ", hashes)}: {changed} changed, {same} unchanged, {skipped} skipped{(write && changed > 0 ? " (verdicts.json rewritten)" : "")}");
+        return ExitOk;
+
+        static string Name(Verdict? v) => v?.ToString().ToLowerInvariant() ?? "-";
     }
 
     /// <summary>定義ファイルの JSON Schema を C# の型から作る(U-2: 型が唯一の正)。</summary>
@@ -241,7 +329,7 @@ public static class Cli
                 return node;
             },
         };
-        foreach (var (name, type) in new (string, Type)[] { ("system", typeof(SystemDef)), ("screens", typeof(ScreensDef)), ("model", typeof(ModelDef)), ("scenario", typeof(ScenarioDef)) })
+        foreach (var (name, type) in new (string, Type)[] { ("system", typeof(SystemDef)), ("screens", typeof(ScreensDef)), ("model", typeof(ModelDef)), ("scenario", typeof(ScenarioDef)), ("known", typeof(KnownDef)) })
         {
             var schema = opts.GetJsonSchemaAsNode(type, exporter);
             schema["$schema"] = "https://json-schema.org/draft/2020-12/schema";

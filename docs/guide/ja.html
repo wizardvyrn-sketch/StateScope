@@ -682,9 +682,10 @@ result: <span class="ng">fail</span>  (report: …\runs\20261205-080154\report.h
   <tr><th>コマンド</th><th>用途</th></tr>
   <tr><td><code>statescope check &lt;defs&gt; [--terminal reception] [--launch | --attach] [--goto /path]</code></td><td>今の画面で、要素の指定が見つかるか（MISSING / MULTIPLE / INVALID）と、どの状態のどの条件が外れているかを出す。記録も判定もしない。定義を直したらすぐ確かめられる</td></tr>
   <tr><td><code>statescope run &lt;defs&gt; --scenario cancel --attach server,display --watch</code></td><td>開発中の確認: 自分で起動したアプリを借りて（起動も終了もしない）、定義を保存するたびに（または Enter で）流し直す。エージェントは <code>--allow-attach</code> で起動しておく</td></tr>
-  <tr><td><code>statescope observe &lt;defs&gt; [--seconds 60] [--reset reset-db] [--launch reception,display]</code></td><td>シナリオなしで、人が操作している間を記録して判定する（手動試験の見張り）。<code>observing for 60s from now</code> が出てから操作を始める。コンソールに文を打って Enter すると「試験者の印」になる</td></tr>
-  <tr><td><code>statescope rejudge &lt;runDir&gt; [--defs dir] [--write]</code></td><td>モデルを直した後に、過去の実行を判定し直して差分を出す（対象アプリを動かさない。記録に無い値は使えない）</td></tr>
-  <tr><td><code>statescope report &lt;runDir&gt;</code></td><td>レポートを作り直す</td></tr>
+  <tr><td><code>statescope observe &lt;defs&gt; [--seconds 60] [--reset reset-db] [--launch reception,display]</code></td><td>シナリオなしで、人が操作している間を記録して判定する（手動試験の見張り）。<code>observing for 60s from now</code> が出てから操作を始める。コンソールに文を打って Enter すると「試験者の印」になる。1.48A: <code>--draft [名前]</code> で操作を記録し、シナリオの下書きを書く（<a href="#draft">9.2</a>）</td></tr>
+  <tr><td><code>statescope draft &lt;runDir&gt; [--name id] [--defs dir] [--out file]</code></td><td>1.48A。<code>observe --draft</code> の記録から下書きを作り直す（<a href="#draft">9.2</a>）</td></tr>
+  <tr><td><code>statescope rejudge &lt;runDir | runsDir&gt; [--defs dir] [--write]</code></td><td>モデルを直した後に、過去の実行を判定し直して差分を出す（対象アプリを動かさない。記録に無い値は使えない）。1.46A: 実行を並べたフォルダ（<code>runs</code>）を渡すと全部をまとめて判定し直し、判定か指摘が変わった実行だけを、増えた指摘（<code>+</code>）・消えた指摘（<code>-</code>）とともに出す。ファイルは書かない（<code>--write</code> のときだけ置き換える）</td></tr>
+  <tr><td><code>statescope report &lt;runDir&gt; [--junit file]</code></td><td>レポートを作り直す。<code>--junit</code> で JUnit の XML も書く</td></tr>
   <tr><td><code>statescope explore &lt;defs&gt; --terminal reception --launch [--seconds 120]</code></td><td>画面が変わるたびに要素ツリー全体を保存する（定義の下書きの材料。実際の値が入る）</td></tr>
   <tr><td><code>statescope lint-ids &lt;tree.json | dir&gt;</code></td><td>安定した AutomationId が無い要素を一覧にする</td></tr>
   <tr><td><code>statescope schema &lt;outDir&gt;</code></td><td>定義ファイルの JSON Schema を出す</td></tr>
@@ -725,6 +726,27 @@ explore:
   explore-s1 ... pass (86.8s)
 coverage: states 15/15, transitions 23, constraints triggered 9/9, explore actions 14/16</code></pre>
 <p>流した手順は普通のシナリオとして <code>repro\&lt;ID&gt;.yaml</code> に書かれる（不合格なら <code>replay: …</code> と出る。<code>scenarios\</code> に写せば何度でも流せる）。<code>--shrink</code> は不合格の手順を縮めて <code>repro\&lt;ID&gt;-min.yaml</code> に書く。</p>
+
+<h3 id="draft">9.2 操作の記録からシナリオの下書き（1.48A）</h3>
+<p>手動試験の操作を、そのままシナリオの下書きにする。<code>observe</code> に <code>--draft</code> を付けると、観測の間に人が WPF / WinForms の画面で行った操作（ボタン、文字、チェック、ラジオ、一覧・コンボの選択、ダイアログ）を記録し、終わりに実行のフォルダに <code>draft.yaml</code> を書く。エージェントは対象のアプリの UI Automation のイベントを<strong>聞くだけ</strong>で、入力を作らず、マウスやキーボードのフックも使わない。</p>
+<pre><code><span class="p">PS&gt;</span> statescope observe sample\statescope --seconds 60 --draft my-register
+  observe ... observing for 60s from now (start testing; ...)... pass (68.2s)
+draft: web terminal 'admin' is not recorded yet (only uia terminals)
+draft: 9 step(s) from 7 operation event(s) -> ...\runs\20261212-230321\draft.yaml (review it before copying it to scenarios/)</code></pre>
+<pre><code><span class="c"># draft.yaml（抜粋）</span>
+steps:
+  - { on: reception, reach: { state: Home, within: 10s } }
+  - { on: reception, do: { click: btnNew }, reach: { state: Editing, within: 3s } }
+  - { on: reception, do: { type: { txtName: "Sample Hanako" } } }
+  - { on: reception, do: { click: btnSubmit }, reach: { state: Sent, within: 3s } }
+  - { reach: { terminal: display, state: Listing, within: 3s } }</code></pre>
+<ul>
+  <li>操作の後に端末の状態（モデルの状態）が変わったら、その状態を <code>reach</code> にする。待ちの上限は、変わるまでにかかった時間の 2 倍（最低 3 秒）。ほかの端末の変化も <code>reach</code> の手順になる。</li>
+  <li>モデルに無い画面になったときは <code># after this: screen 'X' (no model state)</code> の注記だけを付ける（モデルを書き足す手がかり）。ダイアログは <code># dialog closed with 'OK'</code> のような注記になる。</li>
+  <li><code>scenarios\</code> には書かない。見直してから写す（打った文字がそのまま入るので、実在の値は作り話の値に直す。パスワード欄は値を書かない）。</li>
+  <li>定義を直した後は、記録から作り直せる: <code>statescope draft &lt;runDir&gt; [--name id] [--defs dir] [--out file]</code>。</li>
+  <li>まだ記録しないもの: Web の端末、キーボードのショートカット、ドラッグ・スクロール、右クリックのメニュー、ツリーの開閉。WPF・WinForms 以外の作り方は確かめていない。デスクトップ画面からは使えない（CLI だけ）。</li>
+</ul>
 
 <!-- ===================================================== -->
 <h2 id="desktop">10. デスクトップ画面</h2>
@@ -872,6 +894,29 @@ exit $code</code></pre></li>
 <pre><code><span class="p">PS&gt;</span> schtasks /Create /TN "StateScope nightly" /SC DAILY /ST 02:00 /TR "powershell -ExecutionPolicy Bypass -File C:\work\nightly.ps1"</code></pre></li>
   <li>朝、<code>nightly.log</code> と最新の <code>report.html</code> を見る。要確認は <code>statescope triage</code> か デスクトップ画面の仕分けで片付ける。</li>
 </ol>
+<p>1.46A: CI（GitHub Actions・Azure DevOps・Jenkins など）で結果を見るなら、<code>run</code> に <code>--junit C:\work\out\statescope.xml</code> を付けると JUnit の XML を書く（シナリオ 1 つ = テストケース。不合格 = failure、中断 = error、要確認 = skipped、本文に指摘）。モデルを直したら <code>statescope rejudge "$defs\runs"</code> で、溜まった過去の実行のうち判定が変わるものだけを確かめられる。</p>
+<h3 id="nightly-diff">13.1 前の実行との違い・既知の不具合・通知（1.47A）</h3>
+<p>毎朝「前から何が変わったか」だけを見れば済むように、<code>run</code> は次を行う。どれも判定（<code>verdicts.json</code>）は変えない。</p>
+<ul>
+  <li><strong>前の実行と比べる</strong>: 同じ <code>runs</code> フォルダの、システム名と <code>labels</code> が同じ過去の実行（新しい順に最大 10 件、<code>--history n</code> で変える。0 で比べない）と、シナリオごとに指摘を比べる。出力の <code>history: 1 new, 0 again, 3 continuing, 1 fixed (vs. 10 earlier run(s) with the same labels)</code> と、レポートの「Compared with earlier runs」に、新しい（new）・再発（again）・直った（fixed）指摘と、結果が変わったシナリオが出る。<code>seen 3/10</code> は、比べた実行のうち何回出たか（ときどきしか出ない指摘が分かる）。</li>
+  <li><strong>既知の不具合</strong>: 直すまで毎晩同じ不合格が並ぶなら、定義フォルダに <code>known.yaml</code> を置く。当てはまった指摘は「既知」と印が付き、合格でないシナリオの指摘が<strong>すべて</strong>既知なら終了コードは 0（<code>result: fail (all findings are known issues)</code>）、JUnit は skipped になる。期限（<code>until</code>）を過ぎると当てはめず、<code>known issue expired</code> と出る。
+<pre><code>schema: 1
+known:
+  - reason: 表示端末の更新が遅い(BUG-123)      <span class="c"># 必須</span>
+    scenario: call                               <span class="c"># 任意: scenario / kind / terminal は完全一致</span>
+    kind: constraint
+    contains: "did not reach Listing"            <span class="c"># 指摘の文の一部(contains)か正規表現(pattern)。どちらか必須</span>
+    until: 2027-01-31                            <span class="c"># 任意</span></code></pre></li>
+  <li><strong>通知</strong>: <code>system.yaml</code> に <code>notify</code> を書くと、<code>run</code> の終わりに <code>commands</code> の 1 つを実行する。どこへ送るか（Teams・Slack・メール・ファイル）はコマンドが決める。要約は <code>notify.md</code>（実行のフォルダ）で、パスを環境変数 <code>STATESCOPE_SUMMARY</code> で渡す。ほかに <code>STATESCOPE_VERDICT</code>・<code>STATESCOPE_EXIT</code>・<code>STATESCOPE_REPORT</code>・<code>STATESCOPE_RUN_DIR</code>・<code>STATESCOPE_NEW</code> / <code>AGAIN</code> / <code>FIXED</code> / <code>KNOWN</code>（件数）。
+<pre><code>commands:
+  tell-team:
+    run: 'powershell -ExecutionPolicy Bypass -File C:\work\tell-team.ps1'
+    timeout: 60s
+notify:
+  command: tell-team
+  when: changed          <span class="c"># always(既定)| notPassed | changed(新しい・再発・直った指摘か、結果の変化があるとき)</span></code></pre>
+  要約には指摘の文が入り、画面の値を含みうる（パスワード欄はマスク済み、証拠の画像は入れない）。組織の外に送る前に中身を確かめる。<code>--no-notify</code> で行わない。デスクトップ画面と <code>observe</code> の実行では通知しない。</li>
+</ul>
 <div class="note">ホストとエージェントが同じ PC なら、エージェントも同じログオンのセッションで動いている必要がある。無人実行の運用（複数の PC、長時間）はまだ試していない。</div>
 
 <!-- ===================================================== -->

@@ -8,7 +8,7 @@
 
 | 区分 | 内容 | 章 |
 |---|---|---|
-| ホスト CLI `statescope` | `validate`, `run`, `observe`, `rejudge`, `report`, `triage`, `explore`, `lint-ids`, `schema`, `token`, `mcp`, `version` | 06, 08 |
+| ホスト CLI `statescope` | `validate`, `run`, `observe`（1.48A: `--draft` で操作の記録からシナリオの下書き）, `draft`, `rejudge`, `report`, `triage`, `explore`, `lint-ids`, `schema`, `token`, `mcp`, `version` | 06, 08 |
 | エージェント | トレイ常駐（または `--no-tray`）。WebSocket で待ち受け、UIA（WPF / WinForms）・Web（Playwright）・ログ転送の3種のアダプタ、プローブの受け口（名前付きパイプ）、自身の CPU 使用率の送信 | 02, 03 |
 | プローブ SDK | C#（netstandard2.0、名前付きパイプ）、JS（エージェントが `window.StateProbe` を差し込む） | 03 |
 | 判定 | 最終状態（到達）、禁止状態（途中でも、一瞬でも）、未定義の状態（落ち着いたものだけ）、端末間の制約（順序・時間・データ）、4種の結果 | 05 |

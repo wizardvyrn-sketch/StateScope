@@ -14,15 +14,15 @@ StateScope makes debugging and regression-testing **multi-client systems** (seve
   - "needs review" items expose gaps between the specification and the implementation;
   - checks that needed several people watching several screens run unattended, with evidence attached.
 
-> **Status: 1.45A — pre-release.** Works end to end on the bundled sample system (WPF + WinForms + web + server), was evaluated on two open-source web applications, and was tried on an open-source native (Qt) multi-client system. Tested on the development PC, plus a sample run from the package on one more PC; many design choices are still tentative and the tool has not yet been used on a real project. Interfaces and file formats may change without notice. Version history: [docs/Version.md](docs/Version.md).
+> **Status: 1.48A — pre-release.** Works end to end on the bundled sample system (WPF + WinForms + web + server), was evaluated on two open-source web applications, and was tried on an open-source native (Qt) multi-client system. Tested on the development PC, plus a sample run from the package on one more PC; many design choices are still tentative and the tool has not yet been used on a real project. Interfaces and file formats may change without notice. Version history: [docs/Version.md](docs/Version.md).
 
 ## What it does
 
 - **Terminals**: WPF / WinForms apps (UI Automation), web apps (Playwright with installed Edge / Chrome, or Playwright's Firefox), server logs (file or stdout) and read-only JSON APIs.
 - **Model** (YAML, reviewed by a human): named states per screen, forbidden states (error dialogs, crashes, error log lines, duplicates…), internal events (log lines, probe events), cross-terminal constraints ("the number registered on A appears on B within 2 s") and agreement rules ("the screen list always matches the server's").
 - **Verdicts** per step and scenario: pass / fail / needs review / aborted. Undefined states are recorded and flagged, not guessed.
-- **Records**: every symbol and action goes to `events.jsonl`; `rejudge` re-evaluates old runs with a new model. HTML reports with a timeline across terminals, a coverage map, evidence screenshots and element trees.
-- **Development loop and exploration**: `check` (selectors and states against the screen shown now), `run --attach --watch` (re-run on save against apps you started), `observe` (judge manual tests), automatic exploration from model actions (seeded, replayable, shrinkable) with fault injection.
+- **Records**: every symbol and action goes to `events.jsonl`; `rejudge` re-evaluates old runs (one run or a whole folder, listing only what changes) with a new model; `--junit` writes JUnit XML for CI. Nightly runs compare findings with earlier runs (new / again / fixed), mark known issues from `known.yaml` and can run a notification command. HTML reports with a timeline across terminals, a coverage map, evidence screenshots and element trees.
+- **Development loop and exploration**: `check` (selectors and states against the screen shown now), `run --attach --watch` (re-run on save against apps you started), `observe` (judge manual tests; with `--draft` it also listens to the operations on WPF / WinForms screens and writes a scenario draft), automatic exploration from model actions (seeded, replayable, shrinkable) with fault injection.
 - **Probes**: small parts for C#, browser JavaScript and Node.js that report screen IDs and internal state the screen does not show.
 - **Desktop app** (WPF, Japanese / English): setup, run, live terminals, review triage — the same code as the command line.
 - **AI integration**: a Claude Code skill and an AI setup guide for analysing a target and drafting definitions, an MCP server (`statescope mcp`), and post-run triage via `claude -p` with a token budget.
@@ -100,6 +100,7 @@ powershell -ExecutionPolicy Bypass -File deploy/build.ps1
 - WPF standard controls were surveyed on one test app (spike S-9, `prototype/review/spike-S-9-2026-12-08.md`). Not yet possible: reading the off-screen rows of a virtualized list (selecting them works), typing into a rich text box. List items bound to objects are named by their `ToString()` unless the element says `itemName: text`; a closed combo box still shows `ToString()` for its selected item. Toggling a check box through UI Automation does not raise its `Click` event. Context menus cannot be opened (no synthetic input). WinForms and third-party controls were not surveyed.
 - The desktop app was checked at 100% display scaling with one agent. Saving Setup rewrites `system.yaml` without its comments (the previous file is kept as `system.yaml.bak`).
 - Observing manual tests: actions outside the watched screens trigger constraints only if the model ties them to an internal event. Data-source terminals (`adapter: http`) read only unauthenticated GET endpoints and poll, so very short intermediate states can be missed.
+- Scenario drafts from manual operation (`observe --draft`, 1.48A) cover WPF and WinForms only (no web terminals yet), and only operations that show up as UI Automation or WinEvents events: keyboard shortcuts with no visible effect, drag, scroll, context menus and tree expansion are not recorded. Checked with small WPF / WinForms test apps operated by hand and on the bundled sample driven through UI Automation, not on other toolkits or a real project. A WPF button that disappears when pressed is identified from the keyboard focus. Drafts keep typed text as typed (password fields excepted): review them before committing.
 - Rejudging a past run can only use values that were recorded.
 - Automatic exploration only picks actions written in the model and finds a bug only if a seed happens to walk the right order; a replay can differ from the original run when timing matters.
 - Probes exist for C#, browser JavaScript, Node.js and Python; the Python and Node probes were checked only against a simulated agent in their own tests. The C#, Node and Python probes are on only when the agent launched the app (or `STATESCOPE_PROBE=1`): start an app by hand with `STATESCOPE_PROBE=1` to use it with `--attach`. Other languages must implement the pipe protocol themselves (described in the AI setup guide), and none has been tried.
@@ -143,15 +144,15 @@ MIT — see [LICENSE](LICENSE). Third-party packages keep their own licenses: [T
   - 「要確認」が、仕様と実装のすき間を見せる。
   - 何人もで何台もの画面を見張っていた確認を、証拠付きで無人で流せる。
 
-> **状態: 1.45A — 公開前の試行版。** 同梱のサンプルシステム（WPF・WinForms・Web・サーバー）で端から端まで動き、OSS の Web アプリ 2 つで評価し、OSS のネイティブ（Qt）のクライアント複数のシステムで試した。確かめたのは開発に使う PC と、配布物でサンプルを流したもう 1 台の PC だけで、多くの決定は仮案のまま、実案件での運用はまだ。形式や使い方は予告なく変わる。版の履歴は [docs/Version.md](docs/Version.md)。
+> **状態: 1.48A — 公開前の試行版。** 同梱のサンプルシステム（WPF・WinForms・Web・サーバー）で端から端まで動き、OSS の Web アプリ 2 つで評価し、OSS のネイティブ（Qt）のクライアント複数のシステムで試した。確かめたのは開発に使う PC と、配布物でサンプルを流したもう 1 台の PC だけで、多くの決定は仮案のまま、実案件での運用はまだ。形式や使い方は予告なく変わる。版の履歴は [docs/Version.md](docs/Version.md)。
 
 ### できること
 
 - **端末**: WPF / WinForms のアプリ（UI Automation）、Web アプリ（Playwright。インストール済みの Edge / Chrome か Playwright の Firefox）、サーバーのログ（ファイルか標準出力）、読み取りの JSON API。
 - **モデル**（YAML、人がレビューする）: 画面ごとの状態、禁止状態（エラーのダイアログ、異常終了、エラーのログ、重複など）、内部の出来事（ログの行、プローブ）、端末間の制約（「A で受け付けた番号が 2 秒以内に B に出る」）と一致の規則（「画面の一覧はサーバーの一覧と常に一致する」）。
 - **判定**: ステップとシナリオごとに 合格 / 不合格 / 要確認 / 中断。未定義の状態は推測せず、記録して要確認にする。
-- **記録**: すべての状態記号と操作を `events.jsonl` に残し、モデルを直したら `rejudge` で再判定する。レポートに端末をまたいだ時系列の図、網羅の地図、証拠のスクリーンショットと要素ツリー。
-- **開発中の確認と探索**: `check`（今の画面で要素の指定と状態を確かめる）、`run --attach --watch`（自分で起動したアプリで、保存のたびに流し直す）、`observe`（手動試験の見張り）、モデルに書いた操作からの自動の探索（種で再現、手順の縮小、故障の注入）。
+- **記録**: すべての状態記号と操作を `events.jsonl` に残し、モデルを直したら `rejudge` で再判定する（1 つの実行か、フォルダの全部をまとめて。変わったものだけを出す）。`--junit` で CI 向けの JUnit の XML を書く。夜間の実行は、指摘を過去の実行と比べ（新しい・再発・直った）、`known.yaml` の既知の不具合に印を付け、通知のコマンドを実行できる。レポートに端末をまたいだ時系列の図、網羅の地図、証拠のスクリーンショットと要素ツリー。
+- **開発中の確認と探索**: `check`（今の画面で要素の指定と状態を確かめる）、`run --attach --watch`（自分で起動したアプリで、保存のたびに流し直す）、`observe`（手動試験の見張り。`--draft` を付けると WPF / WinForms の画面の操作を聞いてシナリオの下書きを書く）、モデルに書いた操作からの自動の探索（種で再現、手順の縮小、故障の注入）。
 - **プローブ**: 画面 ID や画面に出ない内部状態を申告する小さな部品（C#、ブラウザーの JS、Node.js、Python）。
 - **デスクトップ画面**（WPF、日本語・英語）: 設定、実行、端末の今、要確認の仕分け（CLI と同じ処理）。
 - **AI との連携**: 対象の分析と定義の下書きのための Claude Code のスキルと AI 向けの要領書、MCP サーバー（`statescope mcp`）、トークン上限付きの `claude -p` による実行後の仕分け。
@@ -210,6 +211,7 @@ UI の操作を台本にした試験（Selenium・Playwright のスクリプト�
 - WPF の標準コントロールは、1 つの試験用アプリで調べた（スパイク S-9、`prototype/review/spike-S-9-2026-12-08.md`）。まだできないこと: 仮想化した一覧の画面外の行を読むこと（選ぶことはできる）、リッチテキストへの入力。オブジェクトにバインドした一覧の項目の名前は、要素に `itemName: text`を書かなければ `ToString()` になる。閉じているコンボの選ばれた項目は `ToString()` のまま。UI Automation でチェックボックスを切り替えても `Click` のイベントは起きない。右クリックのメニューは開けない（疑似の入力を使わないため）。WinForms とサードパーティのコントロールは調べていない。
 - デスクトップ画面は、表示倍率 100%・エージェント 1 台でだけ確かめた。設定の保存は `system.yaml` を書き直すので、コメントが残らない（元のファイルは `system.yaml.bak` に残す）。
 - 手動試験の見張り: 見張っている画面の外の操作は、モデルが内部の出来事に結び付けたときだけ制約のきっかけになる。データ源の端末（`adapter: http`）は認証の無い GET だけを周期的に読むので、ごく短い途中の状態は読み落とす。
+- 手動の操作からのシナリオの下書き（`observe --draft`、1.48A）は WPF と WinForms だけ（Web の端末はまだ）で、UI Automation か WinEvents のイベントに出る操作だけ。目に見える結果の無いキーボードのショートカット、ドラッグ、スクロール、右クリックのメニュー、ツリーの開閉は記録しない。確かめたのは、小さな WPF / WinForms の試験用アプリを手で操作した場合と、同梱のサンプルを UI Automation で動かした場合だけで、ほかの作り方や実案件では見ていない。押すと消える WPF のボタンは、キーボードのフォーカスから見分ける。下書きには打った文字がそのまま入る（パスワード欄を除く）ので、コミットする前に見直す。
 - 過去の実行の再判定に使えるのは、記録にある値だけ。
 - 自動の探索は、モデルに書いた操作だけを選び、種がたまたま正しい順序を通ったときだけバグを見つける。タイミングに依るバグは、再現の手順で再現しないことがある。
 - プローブは C#・ブラウザーの JavaScript・Node.js・Python。Python と Node のプローブは、自身のテストで模擬のエージェントに対してだけ確かめた。C#・Node・Python のプローブは、エージェントが起動したとき（か `STATESCOPE_PROBE=1`）だけ有効。手で起動したアプリを `--attach` で使うときは `STATESCOPE_PROBE=1` で起動する。ほかの言語はパイプの形（AI 向けの要領書に記載）に沿って自作する必要があり、まだ誰も試していない。

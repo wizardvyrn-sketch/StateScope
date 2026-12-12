@@ -8,7 +8,7 @@ namespace StateScope.Core.Protocol;
 
 /// <summary>
 /// ホストとエージェントの間の WebSocket のメッセージ(JSON のテキスト1件)。
-/// type: hello(最初に双方から) / req(ホスト → エージェント) / res(応答) / symbol / log / event / cpu(エージェント → ホスト)
+/// type: hello(最初に双方から) / req(ホスト → エージェント) / res(応答) / symbol / log / event / cpu / action / operation(エージェント → ホスト)
 /// </summary>
 public sealed record WireMessage
 {
@@ -22,6 +22,7 @@ public sealed record WireMessage
     [JsonPropertyName("symbol")] public StateSymbol? Symbol { get; init; }
     [JsonPropertyName("log")] public LogLine? Log { get; init; }
     [JsonPropertyName("event")] public ProbeEventLine? Event { get; init; }
+    [JsonPropertyName("operation")] public OperationLine? Operation { get; init; }
     [JsonPropertyName("token")] public string? Token { get; init; }
     [JsonPropertyName("version")] public string? Version { get; init; }
 }
@@ -42,6 +43,30 @@ public sealed record ProbeEventLine
     [JsonPropertyName("t")] public required DateTimeOffset Time { get; init; }
     [JsonPropertyName("name")] public required string Name { get; init; }
     [JsonPropertyName("data")] public JsonObject? Data { get; init; }
+}
+
+/// <summary>
+/// 人の操作のイベント(1.48A、observe --draft、spec 03 §3.2・06 §6.8)。type "operation" で送る。
+/// Kind は UIA の invoked / selected / value / toggle / isSelected / expand か、WinEvents の we:state / we:value / we:selection / we:name / we:focus / we:dialogStart / we:dialogEnd。
+/// </summary>
+public sealed record OperationLine
+{
+    [JsonPropertyName("term")] public required string Terminal { get; init; }
+    [JsonPropertyName("t")] public required DateTimeOffset Time { get; init; }
+    [JsonPropertyName("kind")] public required string Kind { get; init; }
+
+    /// <summary>要素の AutomationId(WinEvents の子の項目は空)。</summary>
+    [JsonPropertyName("el")] public string Element { get; init; } = "";
+
+    /// <summary>コントロールの種類(UIA の名前か WinEvents の "role N")。</summary>
+    [JsonPropertyName("ctrl")] public string Control { get; init; } = "";
+    [JsonPropertyName("name")] public string Name { get; init; } = "";
+
+    /// <summary>値。WinEvents の状態は "state=0x…"。パスワード欄は filled / empty。</summary>
+    [JsonPropertyName("value")] public string Value { get; init; } = "";
+
+    /// <summary>持ち主の AutomationId(AutomationId が無いか数字だけの要素から親へたどった最初のもの)。</summary>
+    [JsonPropertyName("owner")] public string Owner { get; init; } = "";
 }
 
 /// <summary>エージェントに渡す、論理端末1つの設定(configure 要求)。パスはホストで絶対パスにしてから送る([仮案-11])。</summary>
@@ -72,6 +97,9 @@ public sealed record TerminalConfig
 
     /// <summary>1.37A(X-10): 標準のダイアログのボタンを Win32 の WM_COMMAND で押してよい(system.yaml の win32Dialogs)。</summary>
     public bool Win32Dialogs { get; init; }
+
+    /// <summary>1.48A(G-1): 人の操作を聞いて送る(observe --draft、uia の端末だけ。06 §6.8)。</summary>
+    public bool RecordOperations { get; init; }
 }
 
 /// <summary>要求の名前(op)。</summary>

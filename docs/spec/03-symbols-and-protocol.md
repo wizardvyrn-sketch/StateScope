@@ -100,7 +100,7 @@ WebSocket（`ws://<address>/ws`）で、JSON のテキスト1件が1メッセー
 1. ホストが接続し、`{"type":"hello","token":"…","version":"1.0A"}` を送る。エージェントはトークン（固定時間の比較）と接続元 IP（`--allow`）を確かめ、合わなければ切る。
 2. エージェントが `{"type":"hello","data":{"agent":"…","time":"…"}}` を返す。
 3. 以後、ホストは `{"type":"req","id":N,"op":"…","args":{…}}`、エージェントは `{"type":"res","id":N,"ok":true,"data":…}` か `{"ok":false,"error":"…"}`。
-4. エージェントからは随時 `symbol`、`log`（ログ転送）、`cpu`（自身の CPU 使用率、5 秒ごと）を送る。1.37A: `action`（`data`: `term`、`action`、`key`、`ms` = 呼び出しにかかった時間、`timedOut`（UIA の時間切れで戻った）、`error`）は、`pending` で返した操作の呼び出しが後で戻ったとき（§3.1.4）。
+4. エージェントからは随時 `symbol`、`log`（ログ転送）、`cpu`（自身の CPU 使用率、5 秒ごと）を送る。1.37A: `action`（`data`: `term`、`action`、`key`、`ms` = 呼び出しにかかった時間、`timedOut`（UIA の時間切れで戻った）、`error`）は、`pending` で返した操作の呼び出しが後で戻ったとき（§3.1.4）。1.48A: `operation`（`operation`: `term`、`t`、`kind`、`el`、`ctrl`、`name`、`value`、`owner`）は、configure の `recordOperations: true` の uia の端末で人が操作したときのイベント（06 §6.8）。`kind` は UIA の `invoked` / `selected` / `value` / `toggle` / `isSelected` / `expand` / `focus`（ボタンだけ）、WinEvents の `we:state` / `we:value` / `we:selection` / `we:name` / `we:focus` / `we:dialogStart` / `we:dialogEnd`。`el` = 要素の AutomationId（WinEvents の子の項目は空）、`ctrl` = コントロールの種類（UIA の名前か WinEvents の `role N`）、`name` = 名前、`value` = 値（WinEvents の状態は `state=0x…`。パスワード欄は `filled` / `empty`）、`owner` = 持ち主の AutomationId。古いホストは知らない種類を捨てる。
 
 | op | args | 内容 |
 |---|---|---|
@@ -116,6 +116,8 @@ WebSocket（`ws://<address>/ws`）で、JSON のテキスト1件が1メッセー
 | `attach` | `term` | 1.4A。起動済みの同じ実行ファイル（`launch.path`）のプロセスを借りる。エージェントの `--allow-attach` が要る。閉じるときは手放すだけ（06 §6.1.1） |
 | `kill` | `term` | 1.8A。故障の注入: 対象アプリを強制終了する（閉じた印を付けないので、状態は `crashed` になる）。その端末の設定の `faults` に `kill` があるときだけ受ける（無ければ誤り）。借りたプロセスには行わない。起動し直すのはホストが `launch` で行う。`restart` はホストが `close` → `launch` で行う（op は無い） |
 | `inspect` | `InspectRequest`（`term, elements, keys`） | 1.4A。渡した探し方で要素を数え、値を読む（`statescope check`、06 §6.1.2）。`InspectResult`: プロセス、タイトル、URL、ダイアログ、プローブの画面、値、要素ごとの数と誤り、プローブが値を申告している要素の名前 `probeElements`（1.32A。これらは探さない） |
+
+1.48A: `TerminalConfig` の `recordOperations`（既定 false）は、`observe --draft` のときホストが uia の端末に付ける。古いエージェントは無視する（操作は記録されず、下書きは空になる。ホストは操作が 1 件も来なければ注意を出す）。
 
 `TerminalConfig` は、ホストが system.yaml の端末から作る（`TerminalConfigs.For`。起動の設定は項目ごとに写すので、`launch` に項目を足したらここにも足す。1.23A で `locale` が届かなかった）。パスは、ホストで絶対パスにしてから送る [仮案-11]。別の PC のエージェントを使うときは、対象アプリのパスがホストの定義フォルダからの相対で同じになるように置くか、絶対パスで書く。
 

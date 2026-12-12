@@ -277,6 +277,36 @@ sealed class UiaAdapter : IAdapter
     /// <summary>1.42A(N-2): 操作で保持した要素を使い回せる要素(in / all / cell / button はいつも探す)。</summary>
     private static bool Reusable(ElementDef? d) => d is null || (d.In is null && !d.All && d.Cell is null && d.Button is null);
 
+    private readonly HashSet<int> _childPids = [];   // 1.49A: 操作してよいと確かめた子孫プロセス(対象のプロセスが替わると捨てる)
+    private int _childPidsOf;
+
+    /// <summary>
+    /// 1.49A([仮案-85]、spec 03 §3.1.3・09 §9.2): 操作してよい要素のプロセスか。対象のプロセス自身か、その子孫
+    /// (対象の窓に埋め込まれた WebView2・CEF・Electron などのブラウザーのプロセス)。要素はいつも対象の窓の UIA の木から探すので、
+    /// 「対象の窓の中にある」と「対象が起動した子孫」の両方がそろったときだけ通る。子孫を初めて許したときはログに出す。
+    /// 許した子孫だけ覚える(違うと分かったプロセスは覚えない: PID は使い回されうる)。
+    /// </summary>
+    private bool OwnedByTarget(int elementPid, int pid)
+    {
+        if (elementPid == pid) return true;
+        if (elementPid <= 0 || pid <= 0) return false;
+        lock (_lock)
+        {
+            if (_childPidsOf != pid) { _childPids.Clear(); _childPidsOf = pid; }
+            if (_childPids.Contains(elementPid)) return true;
+        }
+        if (!ProcessHost.Ancestors(elementPid).Contains(pid)) return false;
+        lock (_lock) if (_childPidsOf == pid) _childPids.Add(elementPid);
+        AgentLog.Info($"{_config.Name}: operating elements of child process {ProcessName(elementPid)} pid={elementPid} (inside the target window)");
+        return true;
+    }
+
+    private static string ProcessName(int pid)
+    {
+        try { using var p = System.Diagnostics.Process.GetProcessById(pid); return p.ProcessName; }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return "?"; }
+    }
+
     /// <summary>
     /// 1.42A(N-2、[仮案-74]): 保持している要素を操作に使えるか、1回の呼び出し(BuildUpdatedCache)で確かめる。
     /// 対象のプロセスの要素で画面外でなければ (要素, 押せるか) を返す。プロセスが違う・COM の誤り(消えた)なら捨てて null、画面外なら null(探し直す)。
@@ -293,7 +323,7 @@ sealed class UiaAdapter : IAdapter
             req.AddProperty(EnabledProp);
             req.AddProperty(OffscreenProp);
             var u = e.BuildUpdatedCache(req);
-            if ((int)u.GetCachedPropertyValue(PidProp) == pid)
+            if (OwnedByTarget((int)u.GetCachedPropertyValue(PidProp), pid))
                 return (bool)u.GetCachedPropertyValue(OffscreenProp) ? null : (e, (bool)u.GetCachedPropertyValue(EnabledProp));
         }
         catch (Exception ex) when (ex is COMException or InvalidCastException or NullReferenceException) { }
@@ -959,12 +989,12 @@ sealed class UiaAdapter : IAdapter
                     {
                         foundPid = (int)found.GetCurrentPropertyValue(PidProp);
                         enabled = (bool)found.GetCurrentPropertyValue(EnabledProp);
-                        if (Reusable(def) && foundPid == pid) lock (_lock) _elements[key] = found; // 1.42A(N-2): 次の操作で使い回す
+                        if (Reusable(def) && OwnedByTarget(foundPid, pid.Value)) lock (_lock) _elements[key] = found; // 1.42A(N-2): 次の操作で使い回す
                     }
                 }
                 catch (COMException) { found = null; } // 窓や要素が入れ替わった最中。探し直す
                 if (found is null) { }
-                else if (foundPid != pid) throw new InvalidOperationException($"element {key} does not belong to the target application");
+                else if (!OwnedByTarget(foundPid, pid!.Value)) throw new InvalidOperationException($"element {key} does not belong to the target application"); // 1.49A: 子孫プロセスの要素も可
                 else if (!enabled) why = $"element not enabled: {key}{DialogNote()}";
                 else if (DisabledWindowOf(found, wins, rootWindow) is var off && off != IntPtr.Zero)
                 {

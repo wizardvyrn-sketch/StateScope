@@ -73,7 +73,8 @@ Fill this table. Unknown cells: ask the user or find out with `statescope explor
 | Web page / SPA | `web` | `url:` regex + `exists:` | `data-testid` / `id` by default; else `css:`. `all: true` = all matches (`:has()` filters rows) | Wording follows the browser language: avoid text selectors or fix `launch.locale: en-US`. `items` of a non-`all` element are the **children** of the first match. Toasts can cover buttons (`covered`). Deep pages: `do: { goto: /path }`. |
 | Server / daemon | `log` | none | none; log lines → `events` (`log:`), internal state → probe | stdout logs: `log: { stdout: true }` (agent-launched only). Start is complete when `launch.url` answers. |
 | Read-only JSON API | `http` | none | values extracted with `path` / `where` / `select` / `first` / `last` / `count` | No auth. Polling (`every`, default 500 ms) misses shorter states. |
-| Electron / WebView2 / Java / Qt | unverified | — | — | Try `statescope explore` with `uia` first; report what is readable. |
+| WebView2 (1.49A, checked on one WPF + React app) | `uia` | the host window's title rarely changes → `exists:` | HTML `id` becomes the AutomationId; `data-testid` is **not** exposed; `aria-label` / text is the Name (exact match) | Click, check and `type` (Value) work, also on React inputs (elements of the target's child browser process are operable since 1.49A). Saved element trees (`explore`, evidence `-tree.json`) can show stale web content — trust the screenshot and `check`. The embedded browser keeps its profile (localStorage) between launches: reset it like other saved state. Avoid names that contain today's date or IDs numbered by month. |
+| Electron / CEF / Java / Qt | unverified | — | — | Try `statescope explore` with `uia` first; report what is readable. |
 
 List what **cannot** be read from outside (input to S-4):
 1. Screen ID not decidable from title / URL / a few elements.
@@ -406,4 +407,4 @@ Agent: `StateScope.Agent.exe --token-file <f> [--port 7700] [--listen 127.0.0.1]
 - Several PCs over a LAN (designed, not yet tested); host–agent traffic is unencrypted (LAN only).
 - Authenticated APIs for `adapter: http`; elements inside dialogs (`uia`); event filters by value (put conditions into event names).
 - Probes in languages other than C#, browser JS and Node.js (protocol in §5 should work; untried).
-- Electron / WebView2 / Java / Qt apps via UIA; very large UIs (thousands of elements) right after screen changes.
+- Electron / CEF / Java / Qt apps via UIA (WebView2: one app checked, 1.49A); very large UIs (thousands of elements) right after screen changes.

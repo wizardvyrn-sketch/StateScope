@@ -20,6 +20,9 @@ public sealed class AgentClient : IAsyncDisposable
     public string Address { get; }
     public bool Connected => _ws?.State == WebSocketState.Open;
 
+    /// <summary>1.58A: つないだエージェントの版(hello の version)。まだつないでいなければ null。</summary>
+    public string? AgentVersion { get; private set; }
+
     /// <summary>エージェントから届いた symbol / log / cpu。受信のスレッドで呼ばれる。</summary>
     public event Action<AgentClient, WireMessage>? Pushed;
 
@@ -43,6 +46,7 @@ public sealed class AgentClient : IAsyncDisposable
         await SendAsync(new WireMessage { Type = "hello", Token = token, Version = AppInfo.Version }, timeout.Token);
         var hello = await ReceiveAsync(_ws, timeout.Token) ?? throw new IOException("agent closed the connection (wrong token?)");
         if (hello.Type != "hello") throw new IOException($"unexpected first message '{hello.Type}'");
+        AgentVersion = hello.Version;
         _cts = new CancellationTokenSource();
         _ = Task.Run(() => ReceiveLoop(_ws, _cts.Token));
         return hello.Data;

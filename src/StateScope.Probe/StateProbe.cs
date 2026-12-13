@@ -48,15 +48,17 @@ public static class StateProbe
         return v == "0" ? "off" : v == "1" ? "on" : "auto";
     }
 
-    internal static bool Decide(string mode, string? pipeEnv, bool windows) =>
-        windows && (mode == "on" || (mode == "auto" && !string.IsNullOrWhiteSpace(pipeEnv)));
+    /// <param name="supported">Windows か Linux か(1.53A: Linux でも名前付きパイプ = Unix ソケットでつなぐ。3 つのプローブで同じ規則)。</param>
+    internal static bool Decide(string mode, string? pipeEnv, bool supported) =>
+        supported && (mode == "on" || (mode == "auto" && !string.IsNullOrWhiteSpace(pipeEnv)));
 
     private static bool ReadEnabled()
     {
         try
         {
             return Decide(Mode(Environment.GetEnvironmentVariable("STATESCOPE_PROBE")), Environment.GetEnvironmentVariable("STATESCOPE_PROBE_PIPE"),
-                System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Windows));
+                System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Windows)
+                || System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Linux));
         }
         catch
         {

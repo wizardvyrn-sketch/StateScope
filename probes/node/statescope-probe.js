@@ -1,8 +1,9 @@
 // StateScope probe for Node.js (CommonJS, no dependencies). MIT License, part of StateScope.
 //
 // Reports screen IDs, internal values and events of the target app to the StateScope agent on the
-// same Windows PC, over the same wire protocol as the C# SDK (src/StateScope.Probe):
-// the named pipe \\.\pipe\statescope-probe, one JSON object per line (UTF-8, "\n"):
+// same Windows or (1.53A) Linux PC, over the same wire protocol as the C# SDK (src/StateScope.Probe):
+// the named pipe \\.\pipe\statescope-probe (Linux: the Unix socket in STATESCOPE_PROBE_SOCKET, or
+// {TMPDIR or /tmp}/CoreFxPipe_statescope-probe), one JSON object per line (UTF-8, "\n"):
 //   {"screen":"Board"}  {"key":"cart.count","value":3}  {"event":"order.saved","data":{"id":"A1"}}
 // The agent decides which terminal a line belongs to from the connecting process (the launched
 // process or one of its descendants), so nothing in the line names the terminal.
@@ -33,7 +34,13 @@ const net = require("net");
 // The pipe name comes from STATESCOPE_PROBE_PIPE when set: the agent sets it for the processes it
 // launches, so two agents on one PC do not take each other's reports (1.12A).
 const PIPE_ENV = (process.env.STATESCOPE_PROBE_PIPE || "").trim();
-let PIPE = "\\\\.\\pipe\\" + (PIPE_ENV || "statescope-probe");
+// 1.53A: on Linux the agent's pipe is a Unix domain socket ({temp}/CoreFxPipe_{name}, as .NET makes it); the agent
+// passes its exact path in STATESCOPE_PROBE_SOCKET. net.connect({ path }) takes either form.
+function pipePath(name) {
+    if (process.platform === "win32") return "\\\\.\\pipe\\" + name;
+    return require("path").join(process.env.TMPDIR || "/tmp", "CoreFxPipe_" + name);
+}
+let PIPE = (process.platform !== "win32" && (process.env.STATESCOPE_PROBE_SOCKET || "").trim()) || pipePath(PIPE_ENV || "statescope-probe");
 const MAX_QUEUE = 1000;              // lines waiting for a connection; oldest dropped first
 const MAX_BUFFERED = 1024 * 1024;    // bytes the socket may buffer before lines are dropped
 const RETRY_MS = 2000;
@@ -44,7 +51,7 @@ function mode(v) {
     return s === "0" ? "off" : s === "1" ? "on" : "auto";
 }
 function decide(m, pipeEnv, platform) {
-    return platform === "win32" && (m === "on" || (m === "auto" && !!pipeEnv));
+    return (platform === "win32" || platform === "linux") && (m === "on" || (m === "auto" && !!pipeEnv));   // Windows and Linux (1.53A)
 }
 let enabled = decide(mode(process.env.STATESCOPE_PROBE), PIPE_ENV, process.platform);
 let started = false;                 // a report or a command handler started the connection
@@ -178,8 +185,8 @@ module.exports = {
     configure(opts) {
         try {
             if (started) return false;
-            if (opts && opts.pipe != null) PIPE = "\\\\.\\pipe\\" + String(opts.pipe);
-            if (opts && opts.enabled != null) enabled = !!opts.enabled && process.platform === "win32";
+            if (opts && opts.pipe != null) PIPE = pipePath(String(opts.pipe));
+            if (opts && opts.enabled != null) enabled = !!opts.enabled && (process.platform === "win32" || process.platform === "linux");
             return true;
         } catch { return false; }
     },

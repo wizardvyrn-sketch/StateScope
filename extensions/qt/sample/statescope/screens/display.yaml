@@ -1,0 +1,4 @@
+schema: 1
+terminal: display
+screens:
+  - { id: Board, title: "^呼出表示$" }

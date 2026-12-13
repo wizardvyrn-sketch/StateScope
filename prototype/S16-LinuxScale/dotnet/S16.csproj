@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- S-16: 製品の AtspiBus(src/StateScope.Agent/AtspiBus.cs)の写し(private を一部 public にしただけ)で、大きな画面の木の写しの時間・
+       要素を使い回したときの時間・Qt Quick と C++ の Qt の木の形を測る。使い捨て -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Tmds.DBus.Protocol" Version="0.95.2" />
+    <ProjectReference Include="../../../src/StateScope.Core/StateScope.Core.csproj" />
+  </ItemGroup>
+</Project>

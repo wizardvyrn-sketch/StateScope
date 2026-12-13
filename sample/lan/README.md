@@ -17,6 +17,7 @@ VM は、この PC の上の VirtualBox でも、別の機械の上でもかま�
 | `vm-setup.ps1` | VM の準備(VM で)。配布物・トークン・ランタイムを確かめ、ファイアウォールの規則とログオン時の起動を作る |
 | `vm-push.ps1` | 新しい配布物を VM の共有フォルダ(`ss`)の `update` に写す(PC で)。`-Build` で先に作る |
 | `vm-update.ps1` | 共有フォルダの新しい配布物で VM の `C:\StateScope` を置き換え、エージェントを起動し直す(VM で) |
+| `gate-lan.ps1` | クラウドのセッションで作った版を、この PC と VM で確かめる 1 本(PC で。D6)。PC 1 台の関門 → VM の配布物 → 2 台構成のサンプル → 報告と貼るための要約 |
 | `latency.ps1` | 実行の記録から遅延・時計のずれ・操作の時間の内訳（1.41A から。1.43A から `sync` の操作の遅れ `late`）・証拠の画像の数を表にする |
 | `watch-procs.ps1` | エージェント・ブラウザー・サンプルのアプリのメモリ・ハンドルを 1 分ごとに CSV に書き、まとめる(長い運転の確認。`nightly.ps1` が PC で使う) |
 | `prune-runs.ps1` | `runs/` の古い記録を、名前の日付で消す(実行のフォルダ、`eval-*.md`、`nightly-*`。ほかは残す)。`nightly.ps1` が毎晩、流す前に使う。`-WhatIf` で消すものだけ数える |
@@ -212,6 +213,57 @@ VM の `C:\StateScope` を、PC で作った新しい配布物に置き換えま
 3. D3 の 2. と 3. のとおり、`concurrent-register` を 10 回流して表を出します。
    - 「action time」の `click btnSubmit (sync)` の行: `late` / `late max` = 決めた時刻より何 ms 遅れて呼び始めたか(0〜数 ms が目安)。`ms` は両方の端末の準備と 100 ms の間を含むので、`rest` は出しません。
    - 2 つの登録がサーバーに着いた時刻の差は、`sample\statescope-lan\runs\server.jsonl` の `registered A0001` / `registered A0002` の `time` の差です。
+
+## D6. クラウドのセッションで作った版を確かめる(1.58A)
+
+Claude のクラウドのセッション(Linux)で作った版は、Windows の画面(UIA)・2 台構成を確かめていません。必要なときに、PC のリポジトリのフォルダで 1 行流します。
+A〜C の準備が済んでいること、VM が起きていてエージェントがトレイにいることが前提です。
+
+0. **初めて(またはこのスクリプトがまだ手元に無いとき)**: スクリプト自体が作業のブランチにあるので、先に PC のリポジトリのフォルダで取ってきて切り替えます。2 回目からは 1. の `-Branch` が最新にしてくれます。
+
+   ```powershell
+   git fetch origin <作業のブランチ>
+   git checkout <作業のブランチ>
+   git pull --ff-only origin <作業のブランチ>
+   ```
+
+1. PC で流します(`<作業のブランチ>` はクラウドのセッションが伝えるもの)。
+   - 手元に未コミットの変更があると止まります。
+   - PC のトレイのエージェント(B-6)は止まります(ビルドのため)。終わったら必要なら起動し直します。
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File sample\lan\gate-lan.ps1 -Vm 192.168.56.101 -Pc 192.168.56.1 -Branch <作業のブランチ>
+   ```
+
+   - 1.59A から、PC 1 台の確認(PC の画面にサンプルのアプリを開く)は既定で流しません(PC をほかの作業に使えるように)。流すときは `-WithPc` を付けます。PC の画面に開くのは、2 台構成の PC 側の端末(server・reception・admin など)だけです。
+
+2. 途中で「VM で次の 1 行を流して Enter」と止まります(1 行はクリップボードに入っています)。VM の PowerShell に貼って流し(D4 の 2 と同じ)、終わったら PC で Enter を押します。
+   - VM がすでに同じ版なら、`-SkipVmUpdate` を付けるとこの段を飛ばします。版が違えば、ホストの警告(`the agent runs …, this host is …`)でこの関門は不合格になります。
+3. 終わると、段ごとの結果の要約がクリップボードに入ります。そのままクラウドのセッションに貼ってください。報告は `runs\gate-lan-<日時>.md`(Git の対象外)です。
+
+**VM 側で動いているもの(待ち受け)**: VM で常に動かしておくのは **StateScope のエージェント 1 つだけ**です(配布物の `C:\StateScope\bin\agent\StateScope.Agent.exe`)。C-4 の `vm-setup.ps1` がスタートアップに置いた `StateScope agent.cmd` で、サインインのときにトレイに起動します。
+
+```text
+StateScope.Agent.exe --listen 0.0.0.0 --port 7700 --allow <PC のアドレス> --token-file C:\StateScope\secrets\agent.token --keep-awake --log C:\StateScope\agent.log
+```
+
+| 確かめること(VM で) | やり方 |
+|---|---|
+| エージェントが動いている | 通知領域に StateScope のアイコン。または `Get-Process StateScope.Agent` |
+| 動いていなければ起動する | スタートアップの `StateScope agent.cmd` を開く(`Win+R` → `shell:startup`)。または `vm-setup.ps1 -Pc <PC のアドレス> -Start`(管理者) |
+| **PC のアドレスが C-4 のときと変わった**(ネットワークを付け替えた) | エージェントは `--allow` に書いた PC からしか受けず、ファイアウォールの規則も同じアドレスだけを通す。**管理者の PowerShell で `vm-setup.ps1 -Pc <今の PC のアドレス> -Start` を流し直す**(規則とスタートアップを書き直し、エージェントを起動し直す)。PC 側も、サンプルのサーバーの規則(B-5)の `-RemoteAddress` を今の VM のアドレスにする |
+| PC から届く | PC で `Test-NetConnection <VM のアドレス> -Port 7700` が `True` |
+| 画面が操作できる状態 | VM の画面がサインイン済みでロックされていない(リモート デスクトップで入って切断しない)。スクリーンセーバー・スリープなし |
+| 共有フォルダ | VirtualBox の VM の設定に共有フォルダ `ss`(PC の任意のフォルダ)があり、VM から `\\VBOXSVR\ss` が開ける(配布物の受け渡し。D4) |
+
+`vm-update.ps1`(D4、`gate-lan.ps1` の途中で流す 1 行)は、エージェントを止めて配布物を置き換え、スタートアップのエントリーで起動し直します。
+
+| 段 | 合格の目安 |
+|---|---|
+| PC quick | build・unit・sample がすべて pass |
+| VM package | 共有フォルダに置けた(VM での置き換えは手で)。落ちたら要約の `vm-push.ps1 failed: <理由>` を見る: `python not found`(配布物の検査に Python 3 が要る)、`VBoxManage not found`(VirtualBox の場所。`-Share <共有フォルダの PC の場所>` で渡せる)、`found N running VMs`(`vm-push.ps1` に `-Vm <VM の名前>`)、`no shared folder named 'ss'`(VirtualBox で共有フォルダを足す) |
+| LAN sample | `result: pass`、版の警告なし |
+| package scan | `ok`。VM に渡す配布物に、この PC のユーザー名などの個人・環境の情報が入っていないか(`deploy/scan.py`。値は `<term>` で伏せて出る)。見つかっても VM での確認は続ける(VM に渡すだけなので)。ただし配布してはいけない状態なので、見つかった行(ファイル名と前後)をクラウドのセッションに伝える |
 
 ## E. 夜間に回す(PC のタスク スケジューラー)
 

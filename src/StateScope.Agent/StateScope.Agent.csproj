@@ -4,18 +4,37 @@
        UI Automation はデスクトップのあるユーザーセッションでしか動かないため、サービスにはしない(concept §5.3)。
        ホストからの接続は Kestrel の WebSocket で受ける(URL ACL の登録が要らない)。
        UIA は FlaUI を通さず、FlaUI.UIA3 が使う相互運用アセンブリで UIA3 の COM を直接呼ぶ([仮案-06]、S-1 で FlaUI は約 2 倍遅かった) -->
+  <!-- 1.51A(Linux 対応 L-1): Windows(net10.0-windows: トレイ・UIA・Win32)と Linux など(net10.0: Web・ログ・データ源)の 2 つ。
+       Windows だけの部品は下の Compile Remove で net10.0 から外す(OS で分けるのはこのファイルの条件と #if WINDOWS だけ) -->
   <PropertyGroup>
-    <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
-    <UseWindowsForms>true</UseWindowsForms>
+    <TargetFrameworks>net10.0-windows;net10.0</TargetFrameworks>
+    <OutputType>Exe</OutputType>
     <AssemblyName>StateScope.Agent</AssemblyName>
     <!-- アイコン(assets/icon)。トレイのアイコンにも使う(埋め込みリソース) -->
     <ApplicationIcon>../../assets/icon/StateScope.ico</ApplicationIcon>
     <NoWarn>$(NoWarn);CA1416</NoWarn>
   </PropertyGroup>
 
-  <ItemGroup>
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0-windows'">
+    <OutputType>WinExe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows'">
     <EmbeddedResource Include="../../assets/icon/StateScope.ico" LogicalName="StateScope.Agent.StateScope.ico" />
+    <PackageReference Include="Interop.UIAutomationClient" Version="10.19041.0" />
+  </ItemGroup>
+
+  <!-- Windows だけの部品(UIA・Win32 のダイアログ・電源・スクリーンセーバー・操作の記録) -->
+  <ItemGroup Condition="'$(TargetFramework)' != 'net10.0-windows'">
+    <Compile Remove="UiaAdapter.cs;Win32Dialogs.cs;KeepAwake.cs;ScreenSaverGuard.cs;OperationRecorder.cs" />
+    <!-- 1.52A(L-2): AT-SPI は D-Bus を直接呼ぶ(MIT。libatspi〔LGPL〕は使わない) -->
+    <PackageReference Include="Tmds.DBus.Protocol" Version="0.95.2" />
+  </ItemGroup>
+
+  <!-- Linux だけの部品(AT-SPI、1.56A から X11 の証拠の画像) -->
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows'">
+    <Compile Remove="AtspiAdapter.cs;AtspiBus.cs;X11Capture.cs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -27,7 +46,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Interop.UIAutomationClient" Version="10.19041.0" />
     <PackageReference Include="Microsoft.Playwright" Version="1.65.2" />
   </ItemGroup>
 

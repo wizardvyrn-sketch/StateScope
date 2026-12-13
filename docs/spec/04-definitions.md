@@ -16,7 +16,7 @@ labels: { bugs: "${env:SAMPLE_BUGS}" }    # 記録に残すだけ
 terminals:
   reception:
     agent: local
-    adapter: uia                          # uia / web / log / http(1.6A)
+    adapter: uia                          # uia / atspi(1.52A、Linux の Qt。§4.1 の下)/ web / log / http(1.6A)
     role: 受付端末(WPF)
     poll: 100ms
     faults: [restart, kill]               # 1.8A: 許可する故障の注入(書かなければ注入できない)
@@ -31,6 +31,8 @@ terminals:
     agent: local
     adapter: web
     launch: { url: "http://localhost:5080/", browser: msedge, headless: true }
+    # browser: msedge / chrome(インストール済みの通常版)/ firefox(Playwright のビルド)/ chromium(1.51A: Playwright の Chromium。Linux 向け。
+    #   実行ファイルはエージェントの PC の環境変数 STATESCOPE_CHROMIUM で指せる。PC ごとの場所なので定義には書かない)
     # 1.23A(P-6): locale: en-US / timezone: Asia/Tokyo でブラウザーの言語と時間帯を固定する(画面の文字が OS の言語で変わらないように)
   server:
     agent: local
@@ -52,7 +54,7 @@ terminals:
         # ほかに path: data.items(たどる)、count: true(件数)
 commands:
   reset-db:
-    run: 'if exist runs\sample.db del /q runs\sample.db'    # または http: "POST http://…"
+    run: 'if exist runs\sample.db del /q runs\sample.db'    # または http: "POST http://…"。1.51A: ホストが Windows なら cmd /c、ほかの OS は /bin/sh -c で動かす(書き方はシェルに合わせる)
     timeout: 10s
     attached: { terminal: server, http: "POST http://localhost:5080/api/reset" }   # 1.4A: その端末を借りたとき(run --attach)の代わり
 observe:                                   # 1.4A: 観測(statescope observe)の既定。コマンド行が優先
@@ -67,6 +69,7 @@ notify:                                    # 1.47A: 実行の終わりに知ら�
 - 文字列の `${env:NAME}` はホストの環境変数、`${defs}` は定義フォルダの絶対パスに置き換える。置き換えは YAML を読んだ後の値に行う（1.8C。以前は読む前の文に行い、二重引用符の中に入った Windows のパスの `\` がエスケープと読まれて読めなかった）。辞書のキーは置き換えない。
 - 相対パスは定義フォルダから。
 - `commands` の `run` はホストで `cmd /c` として、定義フォルダを作業フォルダにして実行する。シナリオはここに書いた名前しか使えない（2.7-5）。
+- `adapter: atspi`（1.52A、Linux 対応 L-2、03 §3.1.5）: Linux のデスクトップアプリ（初回は Qt）を AT-SPI で読む。`launch.path` が要る（実行ファイルかシェルのスクリプト。PID を保つため `exec` で起動する）。エージェントは Qt に `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1` を渡す。screens の書き方は uia と同じ: 要素の `id`（accessible id。Qt は `objectName` の経路の最後の区切りで当たる）・`path`（経路の一部の並び）・`name`・`all`・`in`（ダイアログの下）。ダイアログの規則は `title` と `text`（本文）、`class` は使えない。uia だけのもの（`button`・`itemName`・`cell`・`main.class`・`win32Dialogs`・`expand` / `collapse` / `addSelect`・`window.state`）は使えない（検証で断るもの・読まないもの）。1.53A からプローブへの命令（`do: { probe: … }`）、1.54A からダイアログの扱い（`dialogs:`）も atspi の端末に書ける。
 - `adapter: log` のログはファイルから読む（起動した時点の末尾から追う。ファイルが作り直されたら先頭から）。標準出力にログを出すアプリは、`launch` を `cmd /c <起動> >> <ファイル> 2>&1` で包む（強制終了はプロセスの木ごとなので、包んでも閉じられる。Uptime Kuma のサンプル、案 G-7）。
 - `win32Dialogs`（1.37A、X-10、利用者の決定 2.7-6、`uia` の端末だけ）: 既定 false。true のときだけ、screens の要素の `button`（標準のダイアログのボタン）を Win32 のメッセージ `WM_COMMAND` で押せる（03 §3.1.3）。UIA の呼び出しの中で開いたモーダルは UIA では閉じられない（ボタンが Invoke のパターンを失う、S-8）ので、そうしたダイアログに答えて続けるシナリオに要る。エージェントもこの設定を確かめる（09）。
 - `faults`（1.8A）: シナリオ・探索から注入してよい故障。`restart`（閉じてから起動し直す）、`kill`（強制終了してから起動し直す）。`launch` のある端末だけ。エージェントも `kill` をこの設定で確かめる（09）。
@@ -317,6 +320,19 @@ steps:
 1.47A: `notify.command` が `commands` にあること、`notify.when` が `always` / `notPassed` / `changed` のどれか。`known.yaml` の各項目に `reason` があること、`contains` と `pattern` のどちらか 1 つ以上（`kind` だけで全部を既知にしない）、`scenario` が定義にあること、`kind` が指摘の種類であること、`pattern` が正規表現、`until` が `yyyy-MM-dd`。
 
 1.37A: ダイアログの規則に `title` / `class` / `text` の少なくとも 1 つがあり正規表現であること、`class` / `text` は `uia` の端末だけ。要素の `in` が同じ端末のダイアログの規則の ID であること、`uia` の端末だけ。`button` は正の整数で、`in` があり、`id` / `name` / `path` / `all` / `css` が無いこと、その端末が `uia` で `win32Dialogs: true` であること。`win32Dialogs` は `uia` の端末だけ。
+
+### 4.5.1 定義の索引（`statescope export <defs> --index [--out file]`、1.50A）[仮案-86]
+
+ほかの道具（追跡の台帳の道具など）が、定義の中身を StateScope の YAML の書き方（`like:`・既定値・検証）を知らずに読めるように、**検証を通った定義**を JSON 1 つにして書く。検証の誤りがあれば書かず、誤りを出して終了コード 1。`--out` が無ければ標準出力に JSON だけ、あれば書いた先と件数を 1 行。作るのは Core の `DefinitionIndex.Build`（純粋関数）。
+
+- 形: `format: "statescope-index/1"`、`tool`（版）、`schema`、`system`、`modelHash`（判定の記録と同じ、どのモデルの索引か）、`terminals[]`、`constraints[]`、`agreements[]`、`scenarios[]`。
+- **端末**: `name`・`adapter`・`like`・`launch`（実行ファイルの**名前だけ**と URL の**パスだけ**）・`log`（形式）・`http`（データ源の URL の**パスだけ**。サーバーの API に結ぶため）・`data`（http の値のキー）・`screens`（画面の判定の規則）・`dialogRules`・`elements`・`states`・`forbidden`・`events`・`dialogs`（扱い。`kind` は wait / do / allow / off）。`like:` の端末は写した後のモデルと画面で書く。
+- **要素** `elements[]`: screens に書いた要素（`id`・`name`・`css`・`path`・`all`・`in`・`button`・`cell`）と、書いていないがモデル・シナリオ・制約・画面の判定が参照する要素（`implicit: true`。uia はキーをそのまま AutomationId として `id` に、web は data-testid・id で探すので `id` なし）。screens に書いたがどこも参照しない要素は `used: false`。予約の名前（window / ui / process）と、http・log の端末の値は要素にしない。
+- **状態** `states[]`: `screen`・`dialog`・`expectKeys`（`要素.属性`）・`elements`（キーの最初の区切りまで）・`actions`（探索の操作。`ops` は `{kind, element}`、kind は expand / type / select / addSelect / click / collapse の順）。
+- **制約** `constraints[]`: `when`・`then`・`data` と、読む要素の一覧 `refs`（`端末.要素`、または端末だけ。`data` の `端末.要素.属性` から。`event.…` は端末の参照にしない）。一致の規則も `refs`。
+- **シナリオ** `scenarios[]`: `id`・`title`・`skip`・`stopOnFailure`（1.60A、書いたときだけ）・`launch`・`explore`（対象の端末、故障の有無）・`steps[]`（`path` は 1 からの番号、`parallel` の中は `3.1`。`on`・`ops`・`goto` / `reload` / `probe` は有無だけ・`fault` と対象・`reach`（端末・状態・`expectKeys`・`giveUpAfter`〔1.60A: 到達の値、無ければモデルの `settings.reachGiveUpAfter`。早めにあきらめる到達を使うシナリオを、ほかの道具が選べるように〕）・`wait`・`sync`・`onlyIn`・`note`）。
+- **書かないもの**: 入力の値（`type` / `select` の文字、`probe` の命令、`${secret:}`）、`goto` の行き先、起動の引数・環境変数・トークン・PC ごとのパス、URL のホスト・ポート、時刻。**同じ定義なら同じ内容**（差分で比べられる）。
+- [仮案-86]: 形と「要素の名前は `expect` のキーの最初の区切りまで」の規則。追跡の台帳の道具との連携の試作（StateScope のサンプルで縦に 1 本）で足りない項目が出たら足す。互換の無い変更をしたら `statescope-index/2` にする。
 
 ## 4.6 未決事項・仮案
 

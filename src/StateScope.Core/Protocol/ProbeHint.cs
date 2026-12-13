@@ -19,7 +19,7 @@ public static class ProbeHint
     /// 探し方を書かずに AutomationId で見つかる要素は値があるので数えない。
     /// </summary>
     public static bool Expected(TerminalConfig c, IReadOnlyDictionary<string, System.Text.Json.Nodes.JsonNode?> values) =>
-        c.Adapter is "uia" or "log" &&
+        c.Adapter is "uia" or "atspi" or "log" &&
         (c.ProbeEvents.Count > 0 || c.Watch.Any(k => Element(k) is { } e && !Builtin.Contains(e) && !c.Screens.Elements.ContainsKey(e)
                                                     && values.GetValueOrDefault(k) is null));
 

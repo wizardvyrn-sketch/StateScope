@@ -1,0 +1,7 @@
+schema: 1
+terminals:
+  qml:
+    states:
+      Ready: { screen: Main, expect: { lblStatus.text: "ready", btnSubmit.enabled: true } }
+      Noticed: { screen: Main, dialog: Notice, expect: { lblStatus.text: "submitted" } }
+      Done: { screen: Main, expect: { lblStatus.text: "submitted", txtName.text: "Taro" } }

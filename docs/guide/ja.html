@@ -395,7 +395,7 @@ steps:
   <tr><td><code>--no-tray</code></td><td>—</td><td>タスクトレイに出さない（コンソールやスクリプトから使うとき）。付けなければトレイに常駐する</td></tr>
   <tr><td><code>--allow-attach</code></td><td>許さない</td><td>開発者が自分で起動した対象アプリを借りて操作することを許す（<code>run --attach</code>、<a href="#more">9 章</a>）。1.34A から同梱のプローブはエージェントが起動したときだけ有効なので、プローブを使うアプリは <code>STATESCOPE_PROBE=1</code> を付けて自分で起動する</td></tr>
   <tr><td><code>--keep-awake</code></td><td>出さない</td><td>エージェントが動いている間、無操作によるディスプレイの電源オフ・スリープと、それに続く画面のロックを止める（OS に「ディスプレイが要る」と伝える。動画の再生と同じ仕組み）。<strong>試験 PC・夜間の実行では付ける</strong>。疑似のキー入力やマウスの移動はしないので、試験の判定を乱さない。組織のポリシーで決まった無操作のロックは止まらない（<a href="#pc">5.5</a>）。1.45A から、動き出したスクリーンセーバーも閉じる（設定は変えない。ポリシーで決まったもの・再開時にサインインを求めるものは閉じない）</td></tr>
-  <tr><td><code>--probe-pipe &lt;name&gt;</code></td><td><code>statescope-probe</code></td><td>プローブの名前付きパイプ。同じ PC でエージェントを 2 つ動かすときだけ変える（起動したアプリには環境変数 <code>STATESCOPE_PROBE_PIPE</code> で伝わる）</td></tr>
+  <tr><td><code>--probe-pipe &lt;name&gt;</code></td><td><code>statescope-probe</code></td><td>プローブの名前付きパイプ。同じ PC でエージェントを 2 つ動かすときだけ変える（起動したアプリには環境変数 <code>STATESCOPE_PROBE_PIPE</code> で伝わる）。1.53A: Linux では一時フォルダの Unix ソケット <code>CoreFxPipe_&lt;name&gt;</code> になり、その場所は <code>STATESCOPE_PROBE_SOCKET</code> で伝わる</td></tr>
 </table>
 <p><b>ログオン時に起動する</b>: <code>Win+R</code> → <code>shell:startup</code> で開くフォルダに、<code>StateScope.Agent.exe</code> へのショートカットを置き、リンク先の後ろに <code>--token-file "C:\StateScope\secrets\agent.token"</code> などを足す（<code>--no-tray</code> は付けない。試験 PC なら <code>--keep-awake</code> も足す）。トレイに常駐する形とログオン時の起動は、まだ確かめていない。</p>
 <div class="warn">エージェントは、指定した対象アプリのウィンドウだけを読み・操作する（定義の <code>launch</code> に書いたもの）。ホストから届く初期化のコマンドは、ホストの PC で、定義の <code>commands</code> に書いたものだけが動く。詳しくは <a href="../../SECURITY.md">SECURITY.md</a>。</div>
@@ -460,7 +460,7 @@ agents:
 terminals:
   reception:
     agent: local
-    adapter: uia                      <span class="c"># WPF / WinForms は uia、Web は web、ログは log、API は http</span>
+    adapter: uia                      <span class="c"># WPF / WinForms は uia、Linux の Qt は atspi（1.52A）、Web は web、ログは log、API は http</span>
     launch:
       path: ../apps/Reception/Sample.Reception.exe   <span class="c"># 相対パスは定義フォルダから</span>
       env: { SAMPLE_BUGS: "${env:SAMPLE_BUGS}" }
@@ -501,7 +501,7 @@ observe:
   settle: 2s</code></pre>
 <ul>
   <li><code>${env:名前}</code> はホストの環境変数、<code>${defs}</code> は定義フォルダの絶対パス。自分で書く Windows のパスは単引用符か <code>/</code> で書く（二重引用符の中の <code>\</code> はエスケープになる）。</li>
-  <li><code>browser</code> は <code>msedge</code> / <code>chrome</code> / <code>firefox</code>。<code>locale</code>・<code>timezone</code> でブラウザーの言語と時間帯を固定できる（画面の文字が OS の言語で変わるアプリ向け）。</li>
+  <li><code>browser</code> は <code>msedge</code> / <code>chrome</code> / <code>firefox</code>（1.51A: Linux のエージェントでは <code>chromium</code>。Playwright の Chromium で、実行ファイルはエージェントの環境変数 <code>STATESCOPE_CHROMIUM</code> で指せる）。<code>locale</code>・<code>timezone</code> でブラウザーの言語と時間帯を固定できる（画面の文字が OS の言語で変わるアプリ向け）。</li>
   <li>標準出力にログを出すアプリは <code>log: { stdout: true }</code>（エージェントが起動したプロセスだけ。借りたプロセスの出力は読めない）。</li>
 </ul>
 
@@ -627,7 +627,7 @@ steps:
   <tr><td><code>events.jsonl</code></td><td>受け取った状態記号・操作・ログのすべて（再判定の元）</td></tr>
   <tr><td><code>verdicts.json</code></td><td>シナリオとステップの判定、発見事項</td></tr>
   <tr><td><code>report.html</code> / <code>summary.md</code></td><td>人が読むレポート</td></tr>
-  <tr><td><code>coverage.json</code></td><td>通った状態・遷移・きっかけのあった制約・選んだ操作の数</td></tr>
+  <tr><td><code>coverage.json</code></td><td>通った状態・遷移・きっかけのあった制約・選んだ操作の数。<code>scenarios</code> にシナリオ別（通った状態・遷移・制約のきっかけ・出来事、1.55A）</td></tr>
   <tr><td><code>evidence\</code></td><td>異常のときのスクリーンショットと要素ツリー</td></tr>
   <tr><td><code>defs\</code></td><td>実行に使った定義ファイルの写し</td></tr>
 </table>
@@ -685,6 +685,7 @@ result: <span class="ng">fail</span>  (report: …\runs\20261205-080154\report.h
   <tr><td><code>statescope observe &lt;defs&gt; [--seconds 60] [--reset reset-db] [--launch reception,display]</code></td><td>シナリオなしで、人が操作している間を記録して判定する（手動試験の見張り）。<code>observing for 60s from now</code> が出てから操作を始める。コンソールに文を打って Enter すると「試験者の印」になる。1.48A: <code>--draft [名前]</code> で操作を記録し、シナリオの下書きを書く（<a href="#draft">9.2</a>）</td></tr>
   <tr><td><code>statescope draft &lt;runDir&gt; [--name id] [--defs dir] [--out file]</code></td><td>1.48A。<code>observe --draft</code> の記録から下書きを作り直す（<a href="#draft">9.2</a>）</td></tr>
   <tr><td><code>statescope rejudge &lt;runDir | runsDir&gt; [--defs dir] [--write]</code></td><td>モデルを直した後に、過去の実行を判定し直して差分を出す（対象アプリを動かさない。記録に無い値は使えない）。1.46A: 実行を並べたフォルダ（<code>runs</code>）を渡すと全部をまとめて判定し直し、判定か指摘が変わった実行だけを、増えた指摘（<code>+</code>）・消えた指摘（<code>-</code>）とともに出す。ファイルは書かない（<code>--write</code> のときだけ置き換える）</td></tr>
+  <tr><td><code>statescope export &lt;defs&gt; --index [--out file]</code></td><td>1.50A。定義の索引を JSON（<code>statescope-index/1</code>）で書く。端末・要素の選び方・状態・操作・禁止・制約・シナリオの手順の名前と参照だけで、入力の値・起動の引数は書かない。追跡の台帳など、ほかの道具に定義を渡すため</td></tr>
   <tr><td><code>statescope report &lt;runDir&gt; [--junit file]</code></td><td>レポートを作り直す。<code>--junit</code> で JUnit の XML も書く</td></tr>
   <tr><td><code>statescope explore &lt;defs&gt; --terminal reception --launch [--seconds 120]</code></td><td>画面が変わるたびに要素ツリー全体を保存する（定義の下書きの材料。実際の値が入る）</td></tr>
   <tr><td><code>statescope lint-ids &lt;tree.json | dir&gt;</code></td><td>安定した AutomationId が無い要素を一覧にする</td></tr>
@@ -929,6 +930,7 @@ notify:
   <tr><td>エージェントがすぐ終わる</td><td>ログに <code>cannot read token file</code>（パス違い・16 文字未満）、またはポートが使用中（別のエージェントが動いている）</td></tr>
   <tr><td><code>desktop is not interactive (locked?)</code></td><td>試験 PC の画面がロックされている（<a href="#pc">5.5</a>）</td></tr>
   <tr><td>夜のうちに画面がロックされ、朝の実行が <code>desktop is not interactive</code> で止まっている</td><td>エージェントを <code>--keep-awake</code> 付きで起動する（ログに <code>keep-awake on</code> が出る）。付けてもロックされるなら、組織のポリシーの無操作のロック（管理者に相談）</td></tr>
+  <tr><td><code>the agent runs …, this host is …</code> と警告</td><td>エージェントとホストの版が違う（別の PC のエージェントを新しい版に替えていない）。エージェントの PC の配布物を替える（2 台構成は <code>sample/lan/README.md</code> の D4）。実行は止まらないが、結果はその版のエージェントのもの</td></tr>
   <tr><td>UI の操作が 1 回 2 秒かかる、と警告</td><td>スクリーンセーバーが動いている。エージェントを <code>--keep-awake</code> 付きで起動し直す（閉じてくれる）か、切る。ログに <code>screen saver left alone</code> と出ていれば、ポリシーか「再開時にログオン画面に戻る」のため閉じない</td></tr>
   <tr><td>証拠のスクリーンショットの中身が白い</td><td>ディスプレイの電源が切れていた（WPF の中身が描かれない）</td></tr>
   <tr><td>Firefox の端末で <code>Executable doesn't exist at …ms-playwright…</code></td><td>Playwright の Firefox を入れていない: <code>tools\install-firefox.cmd</code></td></tr>

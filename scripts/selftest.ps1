@@ -37,7 +37,9 @@ if ($Refresh -or -not (Test-Path $testerHost) -or -not (Test-Path $testerAgent))
     Remove-Item $archive
     dotnet build (Join-Path $src "src/StateScope.Host") -c Release -o (Join-Path $tester "host") -v q -nologo
     if ($LASTEXITCODE -ne 0) { throw "tester host build failed" }
-    dotnet build (Join-Path $src "src/StateScope.Agent") -c Release -o (Join-Path $tester "agent") -v q -nologo
+    # 1.51A: エージェントが 2 つの TFM を持つ版からは -f が要る(それより前の版の csproj は 1 つなので、無くても同じ)
+    $agentFw = if ((Get-Content (Join-Path $src "src/StateScope.Agent/StateScope.Agent.csproj") -Raw) -match '<TargetFrameworks>') { @('-f', 'net10.0-windows') } else { @() }
+    dotnet build (Join-Path $src "src/StateScope.Agent") -c Release -o (Join-Path $tester "agent") -v q -nologo @agentFw
     if ($LASTEXITCODE -ne 0) { throw "tester agent build failed" }
     Set-Content -Path (Join-Path $tester "COMMIT.txt") -Value $commit -Encoding ascii
 }

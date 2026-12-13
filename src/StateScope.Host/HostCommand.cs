@@ -5,10 +5,25 @@ namespace StateScope.Host;
 
 /// <summary>
 /// system.yaml の commands の 1 つをホストで実行する(2.7-5: 実行するのは commands に書いたものだけ)。
-/// run は定義フォルダを作業フォルダにした cmd /c、http は 1 回の要求。初期化(Runner)と通知(1.47A)で同じ仕組み。
+/// run は定義フォルダを作業フォルダにした cmd /c(1.51A: Windows 以外は /bin/sh -c)、http は 1 回の要求。初期化(Runner)と通知(1.47A)で同じ仕組み。
 /// </summary>
 public static class HostCommand
 {
+    /// <summary>
+    /// 1.51A(Linux 対応 L-1): 1 行のコマンドを OS のシェルで動かす起動の設定。Windows は <c>cmd.exe /d /s /c "…"</c>、ほかは <c>/bin/sh -c "…"</c>。
+    /// 定義の commands の書き方はシェルに依る(Windows の定義は cmd の書き方、Linux の定義は sh の書き方で書く)。
+    /// </summary>
+    public static ProcessStartInfo Shell(string commandLine)
+    {
+        var psi = OperatingSystem.IsWindows()
+            ? new ProcessStartInfo("cmd.exe", $"/d /s /c \"{commandLine}\"")
+            : new ProcessStartInfo("/bin/sh");
+        if (!OperatingSystem.IsWindows()) { psi.ArgumentList.Add("-c"); psi.ArgumentList.Add(commandLine); }
+        psi.UseShellExecute = false;
+        psi.CreateNoWindow = true;
+        return psi;
+    }
+
     public static async Task<(bool Ok, string? Error, JsonObject Output)> RunAsync(
         string? run, string? http, TimeSpan timeout, string workDir, IReadOnlyDictionary<string, string>? env, CancellationToken ct)
     {
@@ -23,7 +38,9 @@ public static class HostCommand
                 output["status"] = (int)res.StatusCode;
                 return res.IsSuccessStatusCode ? (true, null, output) : (false, $"HTTP {(int)res.StatusCode}", output);
             }
-            var psi = new ProcessStartInfo("cmd.exe", $"/d /s /c \"{run}\"") { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = workDir, RedirectStandardOutput = true, RedirectStandardError = true };
+            var psi = Shell(run ?? "");
+            psi.WorkingDirectory = workDir;
+            psi.RedirectStandardOutput = psi.RedirectStandardError = true;
             if (env is not null) foreach (var (k, v) in env) psi.Environment[k] = v;
             using var p = Process.Start(psi)!;
             var stdout = p.StandardOutput.ReadToEndAsync(ct);

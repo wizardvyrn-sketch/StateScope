@@ -54,6 +54,7 @@ AI はまず次の表を埋める。分からない欄は推測で埋めず、�
 |---|---|---|---|---|
 | WPF / WinForms / Win32 | `uia` | ウィンドウのタイトル（`title:` の正規表現）。決まらなければプローブの `screen` | AutomationId。無ければ `lint-ids` で洗い出し、ID を付けるかプローブ | 大きな画面で `exists:` の画面判定は遅い（S-1）。ダイアログの中の要素は読まない（仮案-25）。一覧の行ごとの文字は `all: true`（§6.2.1） |
 | Web（ブラウザー） | `web` | URL（`url:`）、要素の有無（`exists:`） | `data-testid` / `id`、無ければ CSS（`elements:` の `css`） | `items` は最初に当たった要素の子。条件で絞った一覧は `all: true`（§6.2）。言語で変わる文字に頼らない（頼るなら `launch.locale: en-US` で固定、1.23A）。奥の画面へは `do: { goto: <パス> }` |
+| Linux の Qt（Widgets、1.52A） | `atspi` | 窓の題名（`title:`）、要素の有無（`exists:`） | `objectName`（accessible id の最後の区切り）、無ければ `name:` | 下の「Linux の Qt のアプリ」。画面の無い Linux は `scripts/linux-session.sh` |
 | サーバー・常駐プロセス | `log` | なし（画面が無い） | なし。ログの行は出来事（`events` の `log:`）に、内部状態はプローブに | ログが標準出力だけなら `cmd /c … >> ファイル` で包む（§6.1） |
 | 読み取りの API | `http` | なし | JSON から取り出した値（`where` / `select` / `first` / `count` / `path`） | 認証の付いた API は読めない。周期より短い状態は読み落とす |
 | WebView2 のアプリ（1.49A、WPF + React の 1 例で確認） | `uia` | 窓の題名は外側の窓のもので変わらないことが多い → `exists:` | HTML の `id` が AutomationId になる。`data-testid` は UIA に出ない。`aria-label` と文字は Name（完全一致） | 押す・チェック・入力（Value）は React の欄にも効く（1.49A から子のプロセスの要素も操作できる）。要素ツリーの保存（`explore`・証拠の `-tree.json`）は Web の部分が古い内容のことがある（画像と判定は正しかった）。埋め込みブラウザーのプロファイル（localStorage など）は起動をまたいで残る |
@@ -69,6 +70,17 @@ AI はまず次の表を埋める。分からない欄は推測で埋めず、�
 4. 「いつ起きたか」が要る（制約のきっかけ・相手、出来事の禁止状態）が、ログに出ない、またはログの文が変わりやすい。
 5. 描画が canvas・独自描画で、UIA / DOM から読めない。
 6. 不具合の位置（サーバーが間違えたのか、画面に届かなかったのか）を分けたい。
+
+### Linux の Qt のアプリ（`adapter: atspi`、1.52A）
+
+- Qt のアプリは自分で AT-SPI を出す。エージェントが `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1` を渡すので、対象には手を入れなくてよい。**要素の名前は `objectName`**（`setObjectName("btnSubmit")`）。AT-SPI の accessible id は親からつないだ経路（`QApplication.win.QStackedWidget.QWidget.btnSubmit`）で、StateScope は最後の区切りで当てる。同じ名前が別の場所にあれば `path:`（経路の一部）で絞る。`objectName` の無い要素は `name:`（表示の文字）で。
+- **accessible id が空の Qt**（1.57A、試作 S-16: C++ の Qt 6.4.2 は `objectName` を AT-SPI に出さない。PySide6 6.12 は出す。どの版から出るかは未確認）: `statescope explore --terminal <端末>` の木で `id` が空なら、要素は **`name:`** で当てる（画面に出る文字。ボタンの文言など）。文言が変わる・同じ文言が並ぶ要素は、対象に `setAccessibleName("btnSubmit")` を付けると名前で安定して当たる（表示は変わらない。ただし読み上げの名前になるので、利用者向けの読み上げが要る製品では文言と同じにする）。同じ名前が並ぶときも `setAccessibleName` で別の名前にする（atspi の `path:` は accessible id の区切りに当てるので、id の無い Qt では使えない）。
+- 画面は窓の題名（`setWindowTitle`）か `exists:` で決める。`QMessageBox` は役割 ALERT・名前は題名でダイアログになる（本文は `text:` で当てられる）。
+- **Qt Quick（QML）**（1.57A、試作 S-16）: `objectName` は Widgets と同じく id の最後の区切りに出る。`Dialog` は主ウィンドウの中に役割 DIALOG で出て、1.57A からダイアログとして見分ける（規則は `title:` に `Dialog` の `title`）。`Dialog` 自身の `objectName` は出ないので、中のボタンは `name:`（`OK` など）と `in:` で当てる。`ListView` は木に出ず項目だけが並ぶ（項目の id は型の名前）ので、一覧は項目の名前か `all: true` の `name:` で読む。閉じた `ComboBox` は項目を持たない（`items` は開いてから）。
+- **大きな画面**: 読み取りは毎回木を写す（1.57A から幅優先・並べて投げる）。表示中の要素が 500 ほどまでは周期（100 ms）に収まるが、2,000 ほどで約 0.7 秒かかり、到達・制約の時刻がその分遅れる。大きな一覧はプローブで件数・中身を申告すると軽い（§4）。
+- 木は `statescope explore --terminal <端末>` で保存して見る（役割は数、03 §3.1.5）。画面の無い Linux（クラウド）では `scripts/linux-session.sh -- …` の中で動かす。例: `extensions/qt/sample`。
+- 証拠の画像（1.56A）は X11 の上でだけ撮れる（Xvfb・X11 のデスクトップ・Xwayland の上の `QT_QPA_PLATFORM=xcb` の Qt）。Wayland のそのままの窓は写らない（読み取り・操作・判定は画像なしでも成り立つ）。
+- Qt を使うコード（試験用の対象・Qt の中に入るプローブ）は本体に入れず、`extensions/<名前>/` に（LGPL の依存を本体に入れない。[検討](proposals/linux-support-2026-12-13.md) §9）。
 
 ## 4. プローブ（T-4）
 
@@ -131,7 +143,7 @@ AI はまず次の表を埋める。分からない欄は推測で埋めず、�
 
 ### 5.2 線の形（パイプ）
 
-- 名前付きパイプ `\\.\pipe\statescope-probe`（同じ PC のエージェント）。対象からエージェントへの片方向。エージェントはこのパイプには何も送り返さない。
+- 名前付きパイプ `\\.\pipe\statescope-probe`（同じ PC のエージェント。1.53A: Linux では一時フォルダの Unix ソケット `CoreFxPipe_statescope-probe`、場所は環境変数 `STATESCOPE_PROBE_SOCKET`）。対象からエージェントへの片方向。エージェントはこのパイプには何も送り返さない。
 - 有効になる条件（1.34A、同梱の 3 つのプローブと同じ規則）: `STATESCOPE_PROBE` が `0` なら無効、`1` なら有効、`auto` か未設定なら `STATESCOPE_PROBE_PIPE` があるとき（エージェントが起動したとき）だけ有効。ふだんの起動ではつながない。有効かを返す口（`enabled`）と、送り切りを待つ口（`flush`、終わるときに最大 0.5 秒）も用意する。
 - 命令（1.31A）は別のパイプ `\\.\pipe\statescope-probe.cmd`（環境変数 `STATESCOPE_PROBE_PIPE` があれば、その名前に `.cmd`）。エージェントは書くだけで、1 行 1 件の `{"cmd":"key return","id":12}`。プローブは命令の受け口を登録したときだけ、読むだけで開いて読み続ける（切れたら 2 秒ごとにつなぎ直す）。**申告と同じパイプを両方向に使わない**: 同期の入出力（Python の標準の `open()` など）では、読み込みが待っている間、同じハンドルの書き込み（申告）が止まる（試作 S-7）。
 - 1 行 1 件の JSON（UTF-8、改行 `\n`）:

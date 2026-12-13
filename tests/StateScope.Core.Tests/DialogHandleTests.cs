@@ -91,7 +91,7 @@ public class DialogHandleTests
         var errors = d.Validate();
         Assert.Contains(errors, e => e.Contains("model: reception: dialogs.Nope: 'Nope' is not a dialog of screens/reception"));
         Assert.Contains(errors, e => e.Contains("model: reception: dialogs.Notice: write exactly one of wait, do, allow, off"));
-        Assert.Contains(errors, e => e.Contains("model: admin: dialogs: dialog handling works only on uia terminals ('admin' is web)"));
+        Assert.Contains(errors, e => e.Contains("model: admin: dialogs: dialog handling works only on uia and atspi terminals ('admin' is web)"));
         Assert.Contains(errors, e => e.Contains($"step {s.Steps.Count}: dialogs needs on"));
         Assert.DoesNotContain(errors, e => e.Contains("setup.dialogs")); // off はシナリオで書ける
 

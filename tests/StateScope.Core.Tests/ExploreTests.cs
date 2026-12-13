@@ -343,6 +343,88 @@ public class ExploreTests
     }
 
     [Fact]
+    public void Coverage_per_scenario_counts_states_transitions_triggers_and_events()
+    {
+        // 1.55A(V-1): 2 本を 1 回で流した記録でも、状態・遷移・制約のきっかけ・出来事をシナリオに割り当てる。
+        // 途中の状態(Sending: reach で確かめないが通る)も数える。0 のものは書かない。値は数えない
+        var model = Yaml.Parse<ModelDef>("""
+            schema: 1
+            terminals:
+              reception:
+                states:
+                  Home: { screen: Home }
+                  Sending: { screen: Sending }
+                  Done: { screen: Done }
+                events:
+                  issued: { probe: ticket.issued }
+              server:
+                events:
+                  registered: { log: { pattern: '^registered (?<num>A[0-9]{4})$' } }
+                  called: { log: { pattern: '^called ' } }
+              display:
+                states:
+                  Board: { screen: Board }
+            constraints:
+              - name: done shows
+                when: { terminal: reception, enters: Done }
+                then: { terminal: display, reaches: Board, within: 2s }
+            """, "m.yaml");
+        var events = new List<RunEvent>();
+        var seq = new Dictionary<string, long>();
+        double clock = 0;
+        void Start(string id) => events.Add(new RunEvent { Ev = "scenario.start", Rt = T0.AddSeconds(clock += 1), Scenario = id, Data = new JsonObject { ["def"] = RecordJson.ToObject(new ScenarioDef { Scenario = id }) } });
+        void End(string id) => events.Add(new RunEvent { Ev = "scenario.end", Rt = T0.AddSeconds(clock += 4), Scenario = id, Data = new JsonObject { ["aborted"] = false } });
+        void Sym(string id, string term, string screen)
+        {
+            seq[term] = seq.GetValueOrDefault(term) + 1;
+            var at = T0.AddSeconds(clock += 1);
+            events.Add(new RunEvent { Ev = "symbol", Rt = at, Scenario = id, Symbol = new StateSymbol { Kind = SymbolKind.Full, Time = at, Terminal = term, Seq = seq[term], Screen = screen, Values = new Dictionary<string, JsonNode?> { ["process.state"] = "running" } } });
+        }
+        void Log(string id, string msg) => events.Add(new RunEvent { Ev = "log", Rt = T0.AddSeconds(clock += 0.1), Scenario = id, Terminal = "server", Level = "info", Message = msg });
+        void Probe(string id, string name) => events.Add(new RunEvent { Ev = "probe.event", Rt = T0.AddSeconds(clock += 0.1), Scenario = id, Terminal = "reception", Message = name, Data = new JsonObject { ["data"] = new JsonObject { ["num"] = "A0001" } } });
+
+        Start("register");
+        Sym("register", "display", "Board");
+        Sym("register", "reception", "Home");
+        Sym("register", "reception", "Sending");
+        Log("register", "registered A0001");
+        Probe("register", "ticket.issued");
+        Probe("register", "other.name");      // モデルに無いプローブの名前は数えない
+        Sym("register", "reception", "Done");
+        Sym("register", "reception", "Home");
+        End("register");
+        Log("register", "registered A0002"); // シナリオの外は数えない
+        Start("call");
+        Sym("call", "reception", "Home");
+        Log("call", "called A0001");
+        Log("call", "noise");
+        End("call");
+
+        var cov = Coverage.Compute(events, model, Judge.Run(events, model, "h"));
+        Assert.Equal(["register", "call"], cov.Scenarios.Keys);
+        var reg = cov.Scenarios["register"];
+        Assert.Equal(new Dictionary<string, int> { ["display.Board"] = 1, ["reception.Done"] = 1, ["reception.Home"] = 2, ["reception.Sending"] = 1 }, reg.States);
+        Assert.Equal(new Dictionary<string, int> { ["reception: Done -> Home"] = 1, ["reception: Home -> Sending"] = 1, ["reception: Sending -> Done"] = 1 }, reg.Transitions);
+        Assert.Equal(new Dictionary<string, int> { ["done shows"] = 1 }, reg.Constraints);
+        Assert.Equal(new Dictionary<string, int> { ["reception.issued"] = 1, ["server.registered"] = 1 }, reg.Events);
+        var call = cov.Scenarios["call"];
+        Assert.Equal(new Dictionary<string, int> { ["reception.Home"] = 1 }, call.States);  // 持ち越した display.Board は入り直していないので数えない
+        Assert.Empty(call.Transitions);
+        Assert.Empty(call.Constraints);
+        Assert.Equal(new Dictionary<string, int> { ["server.called"] = 1 }, call.Events);
+        // 実行全体の数は今までどおり(シナリオ別の和と合う)
+        Assert.Equal(3, cov.Terminals["reception"].States["Home"]);
+        Assert.Equal(1, cov.Constraints["done shows"]);
+
+        // 同じ ID が記録に 2 回出れば足す(並びも同じ記録なら同じ)
+        var twice = events.Concat(events.Select(e => e with { Rt = e.Rt.AddMinutes(1) })).ToList();
+        var cov2 = Coverage.Compute(twice, model, Judge.Run(twice, model, "h"));
+        Assert.Equal(2, cov2.Scenarios["register"].States["reception.Sending"]);
+        Assert.Equal(2, cov2.Scenarios["register"].Events["server.registered"]);
+        Assert.Equal(2, cov2.Scenarios["register"].Constraints["done shows"]);
+    }
+
+    [Fact]
     public void Finding_signature_ignores_time_and_numbers()
     {
         Finding F(double at, string msg, JsonObject? d = null) => new() { Kind = "agreement", Terminal = "db", At = T0.AddSeconds(at), Message = msg, Detail = d };

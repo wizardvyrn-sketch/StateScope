@@ -1,0 +1,10 @@
+schema: 1
+scenario: notice
+title: QML の Dialog に答える
+setup:
+  launch: [qml]
+steps:
+  - { on: qml, reach: { state: Ready, within: 15s } }
+  - { on: qml, do: { type: { txtName: "Taro" } } }
+  - { on: qml, do: { click: btnSubmit }, reach: { state: Noticed, within: 3s } }
+  - { on: qml, do: { click: noticeOk }, reach: { state: Done, within: 3s } }

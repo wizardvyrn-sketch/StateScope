@@ -1,0 +1,9 @@
+schema: 1
+terminal: reception
+screens:                      # 窓の題名で画面を決める(WPF 版と同じ)
+  - { id: Home, title: "^受付 - ホーム$" }
+  - { id: Edit, title: "^受付 - 入力$" }
+  - { id: Done, title: "^受付 - 完了$" }
+dialogs:
+  - { id: ErrorDialog, title: "^エラー$" }   # Qt の QMessageBox は AT-SPI の名前が窓の題名(S-14)
+  - { id: Notice, title: "^お知らせ$" }      # バグ notice-loop の「お知らせ」(1.54A)

@@ -1,0 +1,12 @@
+# 切り出しの依頼(データ源)のあるべき状態。../statescope/model/cropper.yaml の jobs と同じ(Linux の部分だけで使うので分けた)
+schema: 1
+terminals:
+  jobs:
+    states:
+      NoJob:    { expect: { last.job: { empty: true } } }
+      Open:     { expect: { last.status: { pattern: "^(sent|delivered)$" }, last.file: false } }
+      Saved:    { expect: { last.status: saved, last.file: true } }
+      Canceled: { expect: { last.status: canceled, last.file: false } }
+    forbidden:
+      - { expect: { canceledFiles.count: { min: 1 } }, name: canceled crop kept }
+      - { expect: { mismatches.count: { min: 1 } }, name: crop differs from the range }

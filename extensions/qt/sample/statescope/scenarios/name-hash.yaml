@@ -1,0 +1,13 @@
+schema: 1
+scenario: name-hash
+title: 名前に # を含めて受け付ける(Qt。バグ crash-input で落ちる)
+setup:
+  reset: [reset-db]
+  launch: [server, db, display, reception]
+steps:
+  - { on: reception, reach: { state: Home, within: 15s } }
+  - { on: reception, do: { click: btnNew }, reach: { state: Editing, within: 3s } }
+  - { on: reception, do: { type: { txtName: "田中#次郎" } } }
+  - { on: reception, do: { click: btnSubmit }, reach: { state: Sent, within: 5s } }
+  - { on: display, reach: { state: Listing, within: 3s } }
+  - { wait: 2s, note: 端末間の制約の期限まで待つ }

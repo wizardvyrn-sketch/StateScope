@@ -1,0 +1,14 @@
+# S-16 → 1.57A の確かめ: Qt Quick(QML)の Dialog を、製品のエージェントでダイアログとして見分けて答えられるか。使い捨て
+schema: 1
+name: s16-qml
+tokenFile: secrets/agent.token
+agents:
+  local: { address: "127.0.0.1:7700" }
+terminals:
+  qml:
+    agent: local
+    adapter: atspi
+    role: QML の受付(架空)
+    launch:
+      path: ../run-qml.sh
+      env: { STATESCOPE_QT_PYTHON: "${env:STATESCOPE_QT_PYTHON}" }

@@ -131,16 +131,10 @@ public static class Triage
         string stdout;
         try
         {
-            var psi = new ProcessStartInfo("cmd.exe", $"/d /s /c \"{command} -p --output-format text\"")
-            {
-                UseShellExecute = false,
-                RedirectStandardInput = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                StandardInputEncoding = new UTF8Encoding(false),
-                StandardOutputEncoding = Encoding.UTF8,
-                CreateNoWindow = true,
-            };
+            var psi = HostCommand.Shell($"{command} -p --output-format text");   // 1.51A: Windows は cmd、ほかは sh
+            psi.RedirectStandardInput = psi.RedirectStandardOutput = psi.RedirectStandardError = true;
+            psi.StandardInputEncoding = new UTF8Encoding(false);
+            psi.StandardOutputEncoding = Encoding.UTF8;
             using var p = Process.Start(psi)!;
             p.StandardInput.Write(prompt);
             p.StandardInput.Close();

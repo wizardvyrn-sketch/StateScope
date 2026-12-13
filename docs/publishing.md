@@ -14,6 +14,7 @@ StateScope は 2026-12-06（1.31A）から GitHub の公開リポジトリ `wiza
 | 言語 | README・SECURITY・ライセンスの表記は英語＋日本語。マニュアルは日英。仕様書などの `docs/` は日本語 |
 | AI の利用 | コードと文書の多くを AI（Claude Code）で作ったことを README に書く。コミットには Co-Authored-By の行を付ける |
 | 版と配布 | 版は `1.45A` の形。タグ `v<版>` の push で `release.yml` が Release（pre-release）に ZIP と `.sha256` を添付する。ZIP はフレームワーク依存 |
+| 別モジュール | `extensions/<名前>/`（1.52A、[仮案-87]。今は `extensions/qt`）: 公開のリポジトリには入れる（コードは MIT）が、**配布物の ZIP には入れない**。依存（PySide6 = LGPL-3.0）は同梱せず、README の先頭にライセンスを書く。`THIRD-PARTY-NOTICES.md` は本体の配布物の分だけ |
 | CI | `ci.yml`（`main` への push で build・test・Python のプローブ・追跡ファイルの検査）。UIA を使う端から端までの試験は CI では動かさない |
 
 ## 2. 版を公開側へ反映する手順

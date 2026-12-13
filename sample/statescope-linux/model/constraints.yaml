@@ -1,0 +1,13 @@
+# 端末間の制約と一致の規則(Linux の部分だけ)
+schema: 1
+constraints:
+  - name: 管理画面から送った画像の依頼が2秒以内にサーバーの一覧に出る
+    when: { terminal: server, event: imageSent }
+    then: { terminal: jobs, reaches: Open, within: 2s }
+    data: { value: event.job, equalTo: jobs.last.job }
+
+agreements:
+  - name: 管理画面の待ちの番号は、サーバーの待ちの番号と一致する
+    a: admin.lstWaiting.items
+    b: db.waiting.items
+    settle: 2s

@@ -104,8 +104,8 @@ public class ModalTests
         Assert.Contains(errors, e => e.Contains($"screens/{uia}: element 'lonely': button needs in"));
         Assert.Contains(errors, e => e.Contains($"screens/{uia}: element 'mixed': button cannot be combined"));
         Assert.Contains(errors, e => e.Contains($"screens/{uia}: element 'zero': button must be a positive control ID"));
-        Assert.Contains(errors, e => e.Contains($"screens/{web}: dialog 'W': class and text work with uia terminals"));
-        Assert.Contains(errors, e => e.Contains($"screens/{web}: element 'e': in works with uia terminals"));
+        Assert.Contains(errors, e => e.Contains($"screens/{web}: dialog 'W': text works with uia and atspi terminals"));   // 1.52A: atspi も本文で当てる
+        Assert.Contains(errors, e => e.Contains($"screens/{web}: element 'e': in works with uia and atspi terminals"));
         Assert.Contains(errors, e => e.Contains($"system.yaml: terminal '{web}': win32Dialogs works with uia terminals"));
 
         d.System.Terminals[uia].Win32Dialogs = true;

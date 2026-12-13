@@ -1,0 +1,8 @@
+schema: 1
+terminal: qml
+screens:
+  - { id: Main, title: "^S16 QML reception$" }
+dialogs:
+  - { id: Notice, title: "^Notice$" }
+elements:
+  noticeOk: { name: "OK", in: Notice }

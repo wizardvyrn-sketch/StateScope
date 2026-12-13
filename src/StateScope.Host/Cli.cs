@@ -26,6 +26,7 @@ public static class Cli
     private static readonly Command[] Commands =
     [
         new("validate", "<defs>", "check definition files (schema and cross references)"),
+        new("export", "<defs> --index [--out file]", "write an index of the definitions as JSON (statescope-index/1: terminals, element selectors, states, actions, forbidden states, events, dialog handling, constraints, agreements and scenario steps; names only, no input values) for other tools such as a traceability ledger"),
         new("run", "<defs> [--scenario id,...] [--attach term,...] [--watch] [--no-interim] [--stop-on-failure | --no-stop-on-failure] [--seed n] [--episodes n] [--shrink [runs]] [--out dir] [--triage] [--ai-command claude] [--junit file] [--history 10] [--no-notify]", "run scenarios against the agents and judge them (--junit: also write a JUnit XML file for CI; --history: compare with that many earlier runs with the same labels, 0 = off; system.yaml notify runs a command at the end unless --no-notify; exit 0 also when every finding is a known issue in known.yaml); findings that are already certain are printed while running (--watch: run again on every save; --seed / --episodes: explore scenarios; --shrink: cut a failing explore run down to a short replay; a scenario stops about 1 s after a failure becomes certain unless it says stopOnFailure: false or you pass --no-stop-on-failure)"),
         new("observe", "<defs> [--seconds 60] [--reset cmd,...] [--launch term,...] [--attach term,...] [--settle 2s] [--no-interim] [--draft [name]] [--out dir]", "record and judge what people do, without a scenario (K-4 ③); defaults from system.yaml 'observe'; prints findings as they become certain; type a line + Enter to mark a test step; --draft: also record their operations (uia terminals, listen only) and write a scenario draft to the run folder (draft.yaml)"),
         new("draft", "<runDir> [--name id] [--defs dir] [--out file]", "write the scenario draft of an 'observe --draft' run again from its record (after changing the definitions)"),
@@ -65,6 +66,7 @@ public static class Cli
             return args[0] switch
             {
                 "validate" => Validate(a.Positional(0, "defs"), stdout, stderr),
+                "export" => Export(a, stdout, stderr),
                 "run" => RunScenarios(a, stdout, stderr, observe: false),
                 "observe" => RunScenarios(a, stdout, stderr, observe: true),
                 "check" => Check.Run(a, stdout, stderr),
@@ -112,6 +114,32 @@ public static class Cli
         foreach (var e in errors) stderr.WriteLine(e);
         if (errors.Count > 0) return ExitUsage;
         stdout.WriteLine($"ok: {d.System.Terminals.Count} terminals, {d.Model.Terminals.Count} modeled, {d.Model.Constraints.Count} constraints, {d.Scenarios.Count} scenarios (model {d.ModelHash})");
+        return ExitOk;
+    }
+
+    /// <summary>
+    /// 1.50A: 定義の索引を書く(spec 04 §4.5.1)。検証の誤りがあれば書かない(索引は検証を通った定義だけ)。
+    /// --out なしは標準出力に JSON だけ(ほかの道具へ渡しやすく)。--out は書いた先と件数を 1 行出す。
+    /// </summary>
+    private static int Export(Args a, TextWriter stdout, TextWriter stderr)
+    {
+        if (!a.Flag("--index")) throw new UsageException("say what to export: --index");
+        var d = DefinitionSet.Load(a.Positional(0, "defs"));
+        var errors = d.Validate();
+        if (errors.Count > 0)
+        {
+            foreach (var e in errors) stderr.WriteLine(e);
+            return ExitUsage;
+        }
+        var doc = DefinitionIndex.Build(d);
+        string json = DefinitionIndex.ToJson(doc);
+        if (a.Option("--out") is { } outFile)
+        {
+            File.WriteAllText(outFile, json + "\n");
+            stdout.WriteLine($"index: {outFile} ({doc.Terminals.Count} terminals, {doc.Terminals.Sum(t => t.States.Count)} states, " +
+                $"{doc.Constraints.Count} constraints, {doc.Scenarios.Count} scenarios, model {doc.ModelHash})");
+        }
+        else stdout.WriteLine(json);
         return ExitOk;
     }
 

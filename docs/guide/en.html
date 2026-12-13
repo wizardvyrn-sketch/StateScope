@@ -395,7 +395,7 @@ steps:
   <tr><td><code>--no-tray</code></td><td>—</td><td>No tray icon (for consoles and scripts). Without it the agent stays in the notification area</td></tr>
   <tr><td><code>--allow-attach</code></td><td>not allowed</td><td>Allow operating target apps the developer started (<code>run --attach</code>, <a href="#more">chapter 9</a>). Since 1.34A the bundled probes are on only when the agent launched the app: start an app that uses a probe with <code>STATESCOPE_PROBE=1</code></td></tr>
   <tr><td><code>--keep-awake</code></td><td>off</td><td>While the agent runs, prevents the display from turning off, sleep, and the screen lock that follows them (tells Windows the display is needed — the same mechanism video players use). <strong>Use it on test PCs and for nightly runs</strong>. No synthetic keystrokes or mouse moves, so test verdicts are not disturbed. A lock enforced by your organisation's policy still applies (<a href="#pc">5.5</a>). Since 1.45A it also closes the screen saver whenever it starts (no settings are changed; one set by policy or one that asks for sign-in on resume is left alone)</td></tr>
-  <tr><td><code>--probe-pipe &lt;name&gt;</code></td><td><code>statescope-probe</code></td><td>Probe named pipe. Change it only when two agents run on one PC (launched apps learn it from the <code>STATESCOPE_PROBE_PIPE</code> environment variable)</td></tr>
+  <tr><td><code>--probe-pipe &lt;name&gt;</code></td><td><code>statescope-probe</code></td><td>Probe named pipe. Change it only when two agents run on one PC (launched apps learn it from the <code>STATESCOPE_PROBE_PIPE</code> environment variable). 1.53A: on Linux it is the Unix socket <code>CoreFxPipe_&lt;name&gt;</code> in the temp folder, passed in <code>STATESCOPE_PROBE_SOCKET</code></td></tr>
 </table>
 <p><b>Starting at logon</b>: press <code>Win+R</code>, open <code>shell:startup</code>, put a shortcut to <code>StateScope.Agent.exe</code> there and append the options to its target, e.g. <code>--token-file "C:\StateScope\secrets\agent.token"</code> (without <code>--no-tray</code>; on a test PC add <code>--keep-awake</code> too). The tray mode and logon start have not been tested yet.</p>
 <div class="warn">The agent reads and operates only the target app windows given in the definitions (<code>launch</code>). Initialisation commands run on the host PC, and only those listed under <code>commands</code>. See <a href="../../SECURITY.md">SECURITY.md</a>.</div>
@@ -460,7 +460,7 @@ agents:
 terminals:
   reception:
     agent: local
-    adapter: uia                      <span class="c"># WPF / WinForms: uia, web: web, log files: log, read-only APIs: http</span>
+    adapter: uia                      <span class="c"># WPF / WinForms: uia, Linux Qt apps: atspi (1.52A), web: web, log files: log, read-only APIs: http</span>
     launch:
       path: ../apps/Reception/Sample.Reception.exe   <span class="c"># relative to the definition folder</span>
       env: { SAMPLE_BUGS: "${env:SAMPLE_BUGS}" }
@@ -501,7 +501,7 @@ observe:
   settle: 2s</code></pre>
 <ul>
   <li><code>${env:NAME}</code> is a host environment variable, <code>${defs}</code> the definition folder's absolute path. Write your own Windows paths in single quotes or with <code>/</code> (inside double quotes <code>\</code> starts an escape).</li>
-  <li><code>browser</code> is <code>msedge</code> / <code>chrome</code> / <code>firefox</code>. <code>locale</code> and <code>timezone</code> fix the browser's language and time zone (for apps whose wording follows the OS language).</li>
+  <li><code>browser</code> is <code>msedge</code> / <code>chrome</code> / <code>firefox</code> (1.51A: <code>chromium</code> on a Linux agent: Playwright's Chromium; point the agent's <code>STATESCOPE_CHROMIUM</code> environment variable at its executable if needed). <code>locale</code> and <code>timezone</code> fix the browser's language and time zone (for apps whose wording follows the OS language).</li>
   <li>For apps that log to stdout use <code>log: { stdout: true }</code> (only for processes the agent started; output of attached processes cannot be read).</li>
 </ul>
 
@@ -627,7 +627,7 @@ steps:
   <tr><td><code>events.jsonl</code></td><td>Every state symbol, action and log line received (the source for re-judging)</td></tr>
   <tr><td><code>verdicts.json</code></td><td>Scenario and step verdicts, findings</td></tr>
   <tr><td><code>report.html</code> / <code>summary.md</code></td><td>Reports for people</td></tr>
-  <tr><td><code>coverage.json</code></td><td>States, transitions, triggered constraints, chosen actions</td></tr>
+  <tr><td><code>coverage.json</code></td><td>States, transitions, triggered constraints, chosen actions; per scenario under <code>scenarios</code> (states, transitions, constraint triggers, events; 1.55A)</td></tr>
   <tr><td><code>evidence\</code></td><td>Screenshots and element trees at findings</td></tr>
   <tr><td><code>defs\</code></td><td>Copy of the definitions used</td></tr>
 </table>
@@ -685,6 +685,7 @@ result: <span class="ng">fail</span>  (report: …\runs\20261205-080154\report.h
   <tr><td><code>statescope observe &lt;defs&gt; [--seconds 60] [--reset reset-db] [--launch reception,display]</code></td><td>Records and judges what people do, without a scenario (watching manual tests). Start operating after <code>observing for 60s from now</code>. Type a line + Enter to mark a test step. 1.48A: <code>--draft [name]</code> records the operations and writes a scenario draft (<a href="#draft">9.2</a>)</td></tr>
   <tr><td><code>statescope draft &lt;runDir&gt; [--name id] [--defs dir] [--out file]</code></td><td>1.48A. Writes the draft of an <code>observe --draft</code> run again from its record (<a href="#draft">9.2</a>)</td></tr>
   <tr><td><code>statescope rejudge &lt;runDir | runsDir&gt; [--defs dir] [--write]</code></td><td>Judges a past run again with the current model and shows the difference (the target is not run; only recorded values are available) 1.46A: given a folder of runs (<code>runs</code>), it judges all of them and lists only the runs whose verdict or findings change, with added (<code>+</code>) and removed (<code>-</code>) findings. It writes no files (only <code>--write</code> replaces them)</td></tr>
+  <tr><td><code>statescope export &lt;defs&gt; --index [--out file]</code></td><td>1.50A. Writes an index of the definitions as JSON (<code>statescope-index/1</code>): names and references of terminals, element selectors, states, actions, forbidden states, constraints and scenario steps, without input values or launch arguments. For handing the definitions to other tools such as a traceability ledger</td></tr>
   <tr><td><code>statescope report &lt;runDir&gt; [--junit file]</code></td><td>Writes the report again; <code>--junit</code> also writes a JUnit XML file</td></tr>
   <tr><td><code>statescope explore &lt;defs&gt; --terminal reception --launch [--seconds 120]</code></td><td>Saves the full element tree at each screen change (material for drafting definitions; contains real values)</td></tr>
   <tr><td><code>statescope lint-ids &lt;tree.json | dir&gt;</code></td><td>Lists elements without a stable AutomationId</td></tr>
@@ -929,6 +930,7 @@ notify:
   <tr><td>The agent exits at once</td><td>Its log says <code>cannot read token file</code> (wrong path, shorter than 16 characters), or the port is in use (another agent is running)</td></tr>
   <tr><td><code>desktop is not interactive (locked?)</code></td><td>The test PC's screen is locked (<a href="#pc">5.5</a>)</td></tr>
   <tr><td>The screen locked overnight and the morning run stopped with <code>desktop is not interactive</code></td><td>Start the agent with <code>--keep-awake</code> (the log shows <code>keep-awake on</code>). If it still locks, it is an inactivity lock enforced by policy (ask your administrator)</td></tr>
+  <tr><td>Warning <code>the agent runs …, this host is …</code></td><td>The agent and the host are different versions (an agent on another PC was not updated). Update the package on that PC (two machines: <code>sample/lan/README.md</code> D4). The run goes on, but the results come from that version of the agent</td></tr>
   <tr><td>Warning that UI operations take about 2 s each</td><td>A screen saver is running. Restart the agent with <code>--keep-awake</code> (it closes it) or turn it off. If the log says <code>screen saver left alone</code>, it is set by policy or shows the logon screen on resume and is not closed</td></tr>
   <tr><td>Evidence screenshots are blank</td><td>The display was off (WPF content is not rendered then)</td></tr>
   <tr><td>Firefox terminal: <code>Executable doesn't exist at …ms-playwright…</code></td><td>Playwright's Firefox is not installed: <code>tools\install-firefox.cmd</code></td></tr>

@@ -33,6 +33,20 @@ dotnet run --project src/StateScope.Host -- run sample/statescope
 結果は `sample/statescope/runs/<実行ID>/`（`events.jsonl`, `verdicts.json`, `report.html`, `summary.md`, `evidence/`）。`runs/` は Git の対象外。
 受付端末と表示端末のウィンドウは画面の左上に出る（アクティブにはならない）。管理画面は Edge をヘッドレスで動かす。
 
+## Linux で流す（1.51A、`statescope-linux/`）
+
+Linux のエージェントで流せる部分（サーバー・データ源 `db` / `jobs`・Web の管理画面）だけの定義。受付・表示・切り出し端末（WPF / WinForms）は Windows のエージェントが要るので入れていない（Linux の GUI の端末は Qt で、本体の外の別モジュール `extensions/qt/` に後で足す）。シナリオは `admin-call-empty`（待ちが無いときに呼び出す）と `admin-send-image`（画像を送るとサーバーに依頼ができる）。クラウドのセッション（画面なし）でも流せる。
+
+```bash
+dotnet build sample/Server && dotnet build src/StateScope.Agent -f net10.0
+dotnet run --project src/StateScope.Host -- token new sample/statescope-linux/secrets/agent.token
+export STATESCOPE_CHROMIUM=/path/to/chrome     # Playwright の Chromium(クラウドのコンテナでは /opt/pw-browsers/chromium-*/chrome-linux64/chrome)
+src/StateScope.Agent/bin/Debug/net10.0/StateScope.Agent --token-file sample/statescope-linux/secrets/agent.token --no-tray &
+dotnet run --project src/StateScope.Host -- run sample/statescope-linux [--junit out.xml]
+```
+
+仕込んだバグのうち、この 2 本で見つかるものは無い（呼び出しの通知・登録の経路は表示端末・受付端末が要る）。
+
 ## 仕込んだバグ
 
 環境変数 `SAMPLE_BUGS`（カンマ区切り）で有効にする。有効にしたバグは記録の `labels.bugs` に正解として残る。

@@ -47,10 +47,11 @@ sealed class Agent : IDisposable
         _web.Map("/ws", HandleAsync);
         _web.StartAsync().GetAwaiter().GetResult();
         ProbeServer.PipeName = _options.ProbePipe;
+        // 1.53A: Linux でも開く(.NET の名前付きパイプは Linux では Unix ソケット。相手の PID は SO_PEERCRED)
         _probe = new ProbeServer(FindByPid);
         _probe.Start();
         _ = Task.Run(CpuLoop);
-        AgentLog.Info($"listening (probe pipe {ProbeServer.PipeName})");
+        AgentLog.Info(OperatingSystem.IsWindows() ? $"listening (probe pipe {ProbeServer.PipeName})" : $"listening (probe socket {ProbeServer.SocketPath})");
     }
 
     public string StatusText() =>
@@ -152,7 +153,12 @@ sealed class Agent : IDisposable
                     ["version"] = AppInfo.Version,
                     ["interactive"] = Desktop.IsInteractive(),
                     // 1.45A: --keep-awake なら、動いているスクリーンセーバーを先に閉じる(閉じてすぐは動いていると返りうるので少し待つ)
+#if WINDOWS
                     ["screensaver"] = _options.KeepAwake && ScreenSaverGuard.CloseIfRunning() ? await StillRunningAfterClose() : Desktop.ScreenSaverRunning(),
+#else
+                    ["screensaver"] = false,
+                    ["os"] = OperatingSystem.IsLinux() ? "linux" : System.Runtime.InteropServices.RuntimeInformation.OSDescription,
+#endif
                     ["terminals"] = new JsonArray(_terminals.Keys.Select(k => (JsonNode)k).ToArray()),
                 };
             case Ops.Configure:
@@ -292,10 +298,13 @@ static class Desktop
     /// スクリーンセーバーが動いているか(1.4A)。動いている間は UIA の操作(Invoke / SetValue)が 1 回 2 秒ほどかかる
     /// (読み取りは速いまま)。時間に敏感な確認(競合など)を見逃すことがあるので、実行の前に知らせる。
     /// </summary>
-    public static bool ScreenSaverRunning() => SystemParametersInfo(0x0072 /* SPI_GETSCREENSAVERRUNNING */, 0, out bool running, 0) && running;
+    public static bool ScreenSaverRunning() => OperatingSystem.IsWindows() && SystemParametersInfo(0x0072 /* SPI_GETSCREENSAVERRUNNING */, 0, out bool running, 0) && running;
 
     public static bool IsInteractive()
     {
+        // 1.51A(Linux 対応 L-1): Linux は画面(X11 / Wayland。Xvfb を含む)があるか。Web・ログ・データ源の端末は画面が無くても動く
+        if (!OperatingSystem.IsWindows())
+            return !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY")) || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY"));
         var d = OpenInputDesktop(0, false, 0x0100 /* DESKTOP_SWITCHDESKTOP */);
         if (d == IntPtr.Zero) return false;
         try { return SwitchDesktop(d); }

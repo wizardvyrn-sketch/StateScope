@@ -52,6 +52,7 @@ sealed class ProcessHost : IDisposable
             psi.StandardOutputEncoding = psi.StandardErrorEncoding = System.Text.Encoding.UTF8;
         }
         psi.Environment[ProbeServer.PipeEnv] = ProbeServer.PipeName; // 起動したアプリのプローブは、このエージェントのパイプへ(1.12A)
+        if (!OperatingSystem.IsWindows()) psi.Environment[ProbeServer.SocketEnv] = ProbeServer.SocketPath; // 1.53A: Linux の Python・Node のプローブはこの Unix ソケットへ
         foreach (var (k, v) in launch.Env) psi.Environment[k] = v;
         // 新しいプロセスが立ち上がってから印を消す。先に消すと、起動にかかる数十ミリ秒の間、強制終了した前のプロセス
         // (終了コードが 0 でない)が「落ちた」(crashed)に見える(1.6A の試験で、シナリオの開始直後にサーバーの crash が出た)
@@ -88,7 +89,7 @@ sealed class ProcessHost : IDisposable
             }
             catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { } // 別のユーザーのプロセスなど
         }
-        if (candidates.Count > 1) candidates = candidates.Where(p => Windows(p.Id).Any(w => w.Owner == IntPtr.Zero)).ToList();
+        if (candidates.Count > 1) candidates = candidates.Where(p => WindowsOrNone(p.Id).Any(w => w.Owner == IntPtr.Zero)).ToList();
         if (candidates.Count == 0) throw new InvalidOperationException($"no running process of {Path.GetFileName(full)} to attach to (start it first, e.g. from the IDE)");
         if (candidates.Count > 1) throw new InvalidOperationException($"{candidates.Count} running processes of {Path.GetFileName(full)}: cannot tell which one to attach to");
         if (_proc is { HasExited: false } && !_adopted) Kill();
@@ -118,6 +119,14 @@ sealed class ProcessHost : IDisposable
         if (_adopted) { Release(); return; }
         if (p.HasExited) return;
         _closedByAgent = true;
+        if (!OperatingSystem.IsWindows())
+        {
+            // 1.51A: Linux は SIGTERM で閉じる要求を出し、3 秒で終わらなければ強制終了(Windows の窓のないプロセスと違い、サーバーも SIGTERM を受けられる)
+            RequestTerminate(p);
+            try { await p.WaitForExitAsync(new CancellationTokenSource(3000).Token); } catch { }
+            if (!p.HasExited) Kill();
+            return;
+        }
         if (Windows(p.Id).Count == 0) { Kill(); return; }
         try { p.CloseMainWindow(); } catch { }
         try { await p.WaitForExitAsync(new CancellationTokenSource(3000).Token); } catch { }
@@ -172,6 +181,7 @@ sealed class ProcessHost : IDisposable
     /// </summary>
     public static List<int> Ancestors(int pid)
     {
+        if (!OperatingSystem.IsWindows()) return AncestorsFromProc(pid);
         var parent = new Dictionary<int, int>();
         IntPtr snap = CreateToolhelp32Snapshot(0x2 /* TH32CS_SNAPPROCESS */, 0);
         if (snap == IntPtr.Zero || snap == new IntPtr(-1)) return [];
@@ -187,6 +197,43 @@ sealed class ProcessHost : IDisposable
             list.Add(pp);
         return list;
     }
+
+    /// <summary>1.51A(Linux 対応 L-1): /proc/&lt;pid&gt;/stat の 4 番目の欄(親の PID)をたどる。</summary>
+    private static List<int> AncestorsFromProc(int pid)
+    {
+        var list = new List<int>();
+        for (int cur = pid, i = 0; i < 16; i++)
+        {
+            int pp = ParentFromProc(cur);
+            if (pp <= 0 || pp == cur || list.Contains(pp)) break;
+            list.Add(pp);
+            cur = pp;
+        }
+        return list;
+    }
+
+    private static int ParentFromProc(int pid)
+    {
+        try
+        {
+            // 形: "pid (comm) state ppid ..."。comm に空白や括弧が入りうるので、最後の ')' の後から読む
+            string stat = File.ReadAllText($"/proc/{pid}/stat");
+            var rest = stat[(stat.LastIndexOf(')') + 2)..].Split(' ');
+            return int.Parse(rest[1], System.Globalization.CultureInfo.InvariantCulture);
+        }
+        catch { return 0; }
+    }
+
+    [DllImport("libc", EntryPoint = "kill", SetLastError = true)] private static extern int SysKill(int pid, int sig);
+
+    /// <summary>1.51A: Linux で「閉じる要求」(SIGTERM)。Windows の CloseMainWindow に当たる。</summary>
+    private static void RequestTerminate(Process p)
+    {
+        try { _ = SysKill(p.Id, 15 /* SIGTERM */); } catch { }
+    }
+
+    /// <summary>表示中の窓(Windows だけ。ほかの OS は空)。</summary>
+    private static List<Win> WindowsOrNone(int pid) => OperatingSystem.IsWindows() ? Windows(pid) : [];
 
     // ---- ウィンドウ(Win32。UIA より安い)----
 

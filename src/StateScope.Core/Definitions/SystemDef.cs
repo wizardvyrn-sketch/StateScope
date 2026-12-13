@@ -148,7 +148,7 @@ public sealed class LaunchDef
     /// <summary>開く URL(web)。</summary>
     public string? Url { get; set; }
 
-    /// <summary>msedge / chrome(端末にインストールされた通常版、U-8)/ firefox(Playwright 同梱版、R-6)。</summary>
+    /// <summary>msedge / chrome(端末にインストールされた通常版、U-8)/ firefox(Playwright 同梱版、R-6)/ chromium(Playwright の Chromium、1.51A。エージェントの環境変数 STATESCOPE_CHROMIUM で実行ファイルを指せる)。</summary>
     public string? Browser { get; set; }
 
     /// <summary>ブラウザを画面に出さずに動かす。</summary>

@@ -1,10 +1,11 @@
 """StateScope probe for Python (standard library only). MIT License, part of StateScope.
 
 Reports screen IDs, internal values and events of the target app to the StateScope agent on the
-same Windows PC, and receives commands from scenarios (1.31A), over the same wire protocol as the
+same Windows or (1.53A) Linux PC, and receives commands from scenarios (1.31A), over the same wire protocol as the
 C# SDK (src/StateScope.Probe) and the Node probe (probes/node/statescope-probe.js):
 
-- reports: the named pipe \\\\.\\pipe\\statescope-probe, one JSON object per line (UTF-8, "\\n"):
+- reports: the named pipe \\\\.\\pipe\\statescope-probe (Linux: the Unix socket in STATESCOPE_PROBE_SOCKET, or
+  {TMPDIR or /tmp}/CoreFxPipe_statescope-probe), one JSON object per line (UTF-8, "\\n"):
     {"screen":"Board"}  {"key":"cart.count","value":3}  {"event":"order.saved","data":{"id":"A1"}}
 - commands: a second pipe "<name>.cmd" that the agent only writes to, one {"cmd":"...","id":n} per line.
   Reports and commands use separate pipes on purpose: with Python's synchronous file I/O, a read
@@ -52,6 +53,9 @@ _PIPE_ENV = (os.environ.get("STATESCOPE_PROBE_PIPE") or "").strip()
 _NAME = _PIPE_ENV or "statescope-probe"
 PIPE = "\\\\.\\pipe\\" + _NAME           # the agent sets STATESCOPE_PROBE_PIPE for processes it launches
 COMMAND_PIPE = PIPE + ".cmd"
+# 1.53A: on Linux the agent's pipe is a Unix domain socket (.NET puts it at {temp}/CoreFxPipe_{name}); the agent passes
+# its exact path in STATESCOPE_PROBE_SOCKET to the processes it launches.
+SOCKET = (os.environ.get("STATESCOPE_PROBE_SOCKET") or "").strip() or os.path.join(os.environ.get("TMPDIR") or "/tmp", "CoreFxPipe_" + _NAME)
 MAX_QUEUE = 1000                        # lines waiting for a connection; oldest dropped first
 RETRY_S = 2.0
 EXIT_FLUSH_S = 0.5
@@ -64,7 +68,24 @@ def _mode(value):
 
 
 def _decide(mode, pipe_env, platform=sys.platform):
-    return platform == "win32" and (mode == "on" or (mode == "auto" and bool(pipe_env)))
+    # Windows and Linux (1.53A), the same rule as the C# and Node probes
+    return platform in ("win32", "linux") and (mode == "on" or (mode == "auto" and bool(pipe_env)))
+
+
+def _open(path_win, suffix, mode):
+    """Open the agent's report pipe (mode "wb") or command pipe ("rb"): a named pipe on Windows, a Unix socket on Linux."""
+    if sys.platform == "win32":
+        return open(path_win, mode, buffering=0)
+    import socket
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.connect(SOCKET + suffix)
+    except OSError:
+        s.close()
+        raise
+    f = s.makefile(mode, buffering=0)
+    s.close()                           # the file object keeps the socket open
+    return f
 
 
 _enabled = _decide(_mode(os.environ.get("STATESCOPE_PROBE")), _PIPE_ENV)
@@ -114,7 +135,7 @@ def _send_loop():
             _wake.clear()
             if pipe is None:
                 try:
-                    pipe = open(PIPE, "wb", buffering=0)
+                    pipe = _open(PIPE, "", "wb")
                 except OSError:
                     time.sleep(RETRY_S)
                     continue
@@ -162,7 +183,7 @@ def _receive_loop():
                 time.sleep(RETRY_S)
                 continue
             try:
-                f = open(COMMAND_PIPE, "rb", buffering=0)
+                f = _open(COMMAND_PIPE, ".cmd", "rb")
             except OSError:
                 time.sleep(RETRY_S)
                 continue
@@ -276,15 +297,16 @@ def flush(timeout=0.5):
 def configure(enabled=None, pipe=None):
     """For tests: switch the probe on / off or point it at another pipe name. Works only before the first
     report or command handler starts the background threads; returns False (and changes nothing) after."""
-    global _enabled, PIPE, COMMAND_PIPE
+    global _enabled, PIPE, COMMAND_PIPE, SOCKET
     with _lock:
         if _sender is not None or _receiver is not None:
             return False
         if pipe is not None:
             PIPE = "\\\\.\\pipe\\" + str(pipe)
             COMMAND_PIPE = PIPE + ".cmd"
+            SOCKET = os.path.join(os.environ.get("TMPDIR") or "/tmp", "CoreFxPipe_" + str(pipe))
         if enabled is not None:
-            _enabled = bool(enabled) and sys.platform == "win32"
+            _enabled = bool(enabled) and sys.platform in ("win32", "linux")
         return True
 
 

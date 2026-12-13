@@ -188,10 +188,11 @@ terminals:
     faults: [restart, kill]     # optional, allows fault injection
     poll: 100ms                 # optional
   app2: { agent: pc1, adapter: uia, like: app, launch: { path: 'C:/App/App.exe' } }
+  qtapp: { agent: linux1, adapter: atspi, launch: { path: ./run-app.sh } }   # 1.52A: Linux Qt app via AT-SPI; id = objectName (last segment of the accessible id); click / type / select only; no dialogs:/button/itemName/cell
   web:
     agent: pc1
     adapter: web
-    launch: { url: "http://localhost:8080/", browser: msedge, headless: true, locale: en-US, timezone: Asia/Tokyo }   # msedge | chrome | firefox
+    launch: { url: "http://localhost:8080/", browser: msedge, headless: true, locale: en-US, timezone: Asia/Tokyo }   # msedge | chrome | firefox | chromium (1.51A, Linux agent; executable from the agent's STATESCOPE_CHROMIUM)
   server:
     agent: pc1
     adapter: log

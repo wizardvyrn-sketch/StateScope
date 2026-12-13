@@ -53,6 +53,7 @@ binary releases must include those full texts (see `docs/publishing.md`).
 | System.IO.Pipelines | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
 | System.Text.Encodings.Web | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
 | System.Text.Json | 11.0.1 | [MIT](https://spdx.org/licenses/MIT.html) | © Microsoft Corporation. All rights reserved. |
+| Tmds.DBus.Protocol | 0.95.2 | [MIT](https://spdx.org/licenses/MIT.html) | Tom Deseyn |
 | YamlDotNet | 18.1.0 | [MIT](https://spdx.org/licenses/MIT.html) | Copyright (c) Antoine Aubry and contributors |
 
 ## Sample system (sample/, for evaluation only)

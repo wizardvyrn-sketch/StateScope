@@ -1,0 +1,6 @@
+schema: 1
+terminal: admin
+screens:                      # 管理画面はページのプローブ(JS)で "Admin" を申告する。無ければ URL と要素で決める
+  - { id: Admin, url: "/$", exists: [btnCallNext] }
+dialogs:
+  - { id: ErrorAlert, title: "^エラー" }

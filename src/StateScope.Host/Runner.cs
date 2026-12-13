@@ -258,6 +258,16 @@ public sealed partial class Runner : IAsyncDisposable
 
     private IEnumerable<string> UsedAgents() => _defs.System.Terminals.Values.Select(t => t.Agent).Distinct();
 
+    /// <summary>1.51A: このエージェントの端末に、画面(ロックされていないデスクトップ)が要るものがあるか(uia・atspi・headless でない web)。</summary>
+    /// <summary>1.58A: エージェントの版がこのホストの版と違うときの注意の文(同じなら null)。</summary>
+    public static string? AgentVersionWarning(string agent, string? agentVersion) =>
+        agentVersion == AppInfo.Version ? null
+        : $"agent {agent}: warning: the agent runs {agentVersion ?? "an unknown version"}, this host is {AppInfo.Version} (results may not reflect this version; update the agent)";
+
+    public static bool NeedsDesktop(SystemDef system, string agent) =>
+        system.Terminals.Values.Any(t => t.Agent == agent &&
+            (t.Adapter is "uia" or "atspi" || (t.Adapter == "web" && t.Launch?.Headless != true)));
+
     private async Task<bool> ConnectAllAsync(CancellationToken ct, bool first)
     {
         bool ok = true;
@@ -275,10 +285,15 @@ public sealed partial class Runner : IAsyncDisposable
             {
                 await client.ConnectAsync(_token, ct);
                 var status = await client.RequestAsync(Ops.Status, ct: ct);
-                bool interactive = status?["interactive"]?.GetValue<bool>() == true;
-                Write("preflight", term: null, data: new JsonObject { ["agent"] = name, ["status"] = status?.DeepClone() }, ok: interactive,
+                // 1.51A(Linux 対応 L-1): 画面が要るのは、画面を読む端末(uia・atspi・headless でない web)がこのエージェントにあるときだけ。
+                // ログ・データ源・headless の web だけなら、画面の無い PC(クラウド・サーバー)でも流せる
+                bool needsDesktop = NeedsDesktop(_defs.System, name);
+                bool interactive = status?["interactive"]?.GetValue<bool>() == true || !needsDesktop;
+                Write("preflight", term: null, data: new JsonObject { ["agent"] = name, ["version"] = client.AgentVersion, ["status"] = status?.DeepClone(), ["needsDesktop"] = needsDesktop }, ok: interactive,
                     error: interactive ? null : "desktop is locked or not interactive (R-8)");
                 if (!interactive) { ok = false; _out.WriteLine($"  agent {name}: desktop is not interactive (locked?)"); }
+                // 1.58A: 別の PC のエージェントを新しい版に替え忘れると、結果がこの版のものでなくなる(流すのは止めない)
+                if (first && AgentVersionWarning(name, client.AgentVersion) is { } versionWarning) _out.WriteLine($"  {versionWarning}");
                 if (status?["screensaver"]?.GetValue<bool>() == true)
                     _out.WriteLine($"  agent {name}: warning: the screen saver is running; UI operations take about 2 s each, so timing-sensitive checks may miss bugs (an agent started with --keep-awake closes it)");
                 await MeasureClockAsync(client, ct);
@@ -1260,7 +1275,7 @@ public sealed partial class Runner
     {
         if (_scenario is null) return;
         var adapter = _defs.System.Terminals.GetValueOrDefault(term)?.Adapter;
-        if (adapter is not ("uia" or "web")) return;
+        if (adapter is not ("uia" or "web" or "atspi")) return;   // 1.56A: atspi(Linux、X11)も画像と要素ツリー
         string scenario = _scenario;
         int? step = _step;
         lock (_lock)

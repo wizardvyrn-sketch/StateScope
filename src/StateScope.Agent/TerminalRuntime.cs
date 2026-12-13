@@ -150,7 +150,9 @@ sealed class TerminalRuntime : IDisposable
     private string? _lastScreen, _lastDialog;
     private Dictionary<string, JsonNode?> _last = new(StringComparer.Ordinal);
     private volatile bool _fullRequested = true;
+#if WINDOWS
     private OperationRecorder? _recorder; // 1.48A(G-1): observe --draft のとき、人の操作を聞く
+#endif
     private readonly System.Collections.Concurrent.ConcurrentQueue<OperationLine> _operations = new();
 
     public Action<WireMessage>? Sender { get; set; }
@@ -163,8 +165,17 @@ sealed class TerminalRuntime : IDisposable
         _config = config;
         _adapter = config.Adapter switch
         {
+#if WINDOWS
             "uia" => new UiaAdapter(config),
+#else
+            "uia" => throw new ArgumentException("adapter 'uia' needs a Windows agent (this agent runs on " + System.Runtime.InteropServices.RuntimeInformation.OSDescription + ")"),
+#endif
             "web" => new WebAdapter(config),
+#if WINDOWS
+            "atspi" => throw new ArgumentException("adapter 'atspi' needs a Linux agent"),
+#else
+            "atspi" => new AtspiAdapter(config),   // 1.52A(Linux 対応 L-2)
+#endif
             "log" => new LogAdapter(config),
             "http" => new HttpAdapter(config),
             _ => throw new ArgumentException($"unknown adapter '{config.Adapter}'"),
@@ -182,7 +193,7 @@ sealed class TerminalRuntime : IDisposable
     public void Start()
     {
         _thread = new Thread(Loop) { IsBackground = true, Name = $"term:{_config.Name}" };
-        _thread.SetApartmentState(ApartmentState.MTA);
+        if (OperatingSystem.IsWindows()) _thread.SetApartmentState(ApartmentState.MTA);   // 1.51A: アパートメントは Windows だけ(ほかの OS は呼ぶと例外)
         _thread.Start();
     }
 
@@ -405,6 +416,7 @@ sealed class TerminalRuntime : IDisposable
     /// </summary>
     private void UpdateRecorder()
     {
+#if WINDOWS
         if (!_config.RecordOperations || _config.Adapter != "uia") return;
         var pid = _adapter.ProcessId;
         if (_recorder is { } r && r.Pid != pid) { r.Dispose(); _recorder = null; }
@@ -416,6 +428,7 @@ sealed class TerminalRuntime : IDisposable
                 while (_operations.Count > 2000) _operations.TryDequeue(out _);
                 _wake.Set();
             });
+#endif
     }
 
     private void Emit(Observation obs, bool forceFull)
@@ -446,8 +459,10 @@ sealed class TerminalRuntime : IDisposable
     {
         _stop.Cancel();
         _wake.Set();
-        _thread?.Join(2000);
+        if (_thread is { ThreadState: not ThreadState.Unstarted }) _thread.Join(2000);   // 1.51A: 始める前に失敗した端末も片付けられるように
+#if WINDOWS
         _recorder?.Dispose();
+#endif
         try { _adapter.CloseAsync().Wait(5000); } catch { }
         _adapter.Dispose();
     }
@@ -485,6 +500,25 @@ sealed class ProbeServer(Func<int, IReadOnlyList<int>, TerminalRuntime?> findByP
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetNamedPipeClientProcessId(IntPtr pipe, out uint clientProcessId);
+
+    /// <summary>
+    /// 1.53A(Linux 対応): Linux のプローブが直接つなぐ Unix ソケットの場所。.NET の名前付きパイプは Linux では
+    /// <c>{一時フォルダ}/CoreFxPipe_{名前}</c> の Unix ソケットになる。起動したアプリには環境変数 <see cref="SocketEnv"/> で渡す。
+    /// </summary>
+    public const string SocketEnv = "STATESCOPE_PROBE_SOCKET";
+    public static string SocketPath => Path.Combine(Path.GetTempPath(), "CoreFxPipe_" + PipeName);
+
+    [StructLayout(LayoutKind.Sequential)] private struct UCred { public int Pid; public uint Uid; public uint Gid; }
+    [DllImport("libc", EntryPoint = "getsockopt", SetLastError = true)] private static extern int GetSockOpt(IntPtr fd, int level, int name, out UCred value, ref int length);
+
+    /// <summary>つないできたプロセスの ID。Windows は GetNamedPipeClientProcessId、Linux は Unix ソケットの SO_PEERCRED(1.53A)。分からなければ 0。</summary>
+    private static int PeerPid(PipeStream pipe)
+    {
+        var handle = pipe.SafePipeHandle.DangerousGetHandle();
+        if (OperatingSystem.IsWindows()) return GetNamedPipeClientProcessId(handle, out uint pid) ? (int)pid : 0;
+        int len = Marshal.SizeOf<UCred>();
+        return GetSockOpt(handle, 1 /* SOL_SOCKET */, 17 /* SO_PEERCRED */, out var cred, ref len) == 0 ? cred.Pid : 0;
+    }
 
     public void Start()
     {
@@ -526,8 +560,8 @@ sealed class ProbeServer(Func<int, IReadOnlyList<int>, TerminalRuntime?> findByP
                 await Task.Delay(500);
                 continue;
             }
-            GetNamedPipeClientProcessId(server.SafePipeHandle.DangerousGetHandle(), out uint pid);
-            var sink = new CommandSink(server, (int)pid, ProcessHost.Ancestors((int)pid));
+            int pid = PeerPid(server);
+            var sink = new CommandSink(server, pid, ProcessHost.Ancestors(pid));
             lock (_sinks)
             {
                 // 終わったプロセスの接続を捨てる(書くだけのパイプでは、相手が閉じたことは書くまで分からない)
@@ -601,8 +635,8 @@ sealed class ProbeServer(Func<int, IReadOnlyList<int>, TerminalRuntime?> findByP
     {
         using (pipe)
         {
-            GetNamedPipeClientProcessId(pipe.SafePipeHandle.DangerousGetHandle(), out uint pid);
-            var ancestors = ProcessHost.Ancestors((int)pid);
+            int pid = PeerPid(pipe);
+            var ancestors = ProcessHost.Ancestors(pid);
             AgentLog.Info($"probe connected: pid={pid} (ancestors {string.Join(",", ancestors)})");
             string? lastTarget = "";
             using var reader = new StreamReader(pipe, Encoding.UTF8);
@@ -611,7 +645,7 @@ sealed class ProbeServer(Func<int, IReadOnlyList<int>, TerminalRuntime?> findByP
                 string? line;
                 try { line = await reader.ReadLineAsync(_stop.Token); } catch { return; }
                 if (line is null) { AgentLog.Info($"probe disconnected: pid={pid}"); return; }
-                var term = findByPid((int)pid, ancestors);
+                var term = findByPid(pid, ancestors);
                 if (term?.Name != lastTarget)
                 {
                     lastTarget = term?.Name;

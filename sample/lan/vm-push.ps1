@@ -7,7 +7,9 @@
 #   powershell -ExecutionPolicy Bypass -File \\VBOXSVR\<ShareName>\update\sample\lan\vm-update.ps1
 # The token is not copied (the VM keeps its own). Nothing on the VM is changed by this script.
 [CmdletBinding()]
-param([string]$Share, [string]$ShareName = 'ss', [string]$Vm, [switch]$Build)
+# -NoScan (1.58E): build the package without the personal / environment data scan (deploy\build.ps1 -NoScan). Only for
+#   this VM (the package is not handed out); gate-lan.ps1 scans the package itself and reports it as its own step.
+param([string]$Share, [string]$ShareName = 'ss', [string]$Vm, [switch]$Build, [switch]$NoScan)
 
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -16,7 +18,8 @@ $pkg = Join-Path $repo "deploy\out\StateScope-$version-win-x64"
 
 if ($Build -or -not (Test-Path (Join-Path $pkg 'BUILD-INFO.txt'))) {
     Write-Host "== build the package $version (stop the agent and any run first)"
-    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'deploy\build.ps1') -NoZip
+    $buildArgs = @('-NoZip') + $(if ($NoScan) { @('-NoScan') } else { @() })
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'deploy\build.ps1') @buildArgs
     if ($LASTEXITCODE -ne 0) { throw "deploy\build.ps1 failed (exit $LASTEXITCODE)" }
 }
 $built = (Get-Item (Join-Path $pkg 'bin\agent\StateScope.Agent.dll')).LastWriteTime

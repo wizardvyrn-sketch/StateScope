@@ -84,7 +84,7 @@ public class LaunchOverrideTests
         };
         var errors = d.Validate().Where(e => e.Contains("launchWith")).ToList();
         var where = $"scenarios/{s.Scenario}: setup.launchWith.";
-        Assert.Contains($"{where}admin: only uia / log terminals with launch.path can be overridden (adapter web)", errors);
+        Assert.Contains($"{where}admin: only uia / atspi / log terminals with launch.path can be overridden (adapter web)", errors);
         Assert.Contains($"{where}reception2: the terminal is not in setup.launch", errors);
         Assert.Contains($"{where}nobody: unknown terminal 'nobody'", errors);
         Assert.Contains($"{where}display: write args or env", errors);

@@ -98,7 +98,7 @@ public static class LiveCheck
             ScreenByProbe = r.ProbeScreen is not null,
             ProbeConnected = r.ProbeScreen is not null || byProbe.Count > 0,
             // 1.34A(U-1): プローブがつながっていないのに、探し方を書いていない要素が見つからない(プローブの値の見込み)
-            ProbeLikelyMissing = r.ProbeScreen is null && byProbe.Count == 0 && adapter is "uia" or "log"
+            ProbeLikelyMissing = r.ProbeScreen is null && byProbe.Count == 0 && adapter is "uia" or "atspi" or "log"
                 && elements.Any(e => e.Problem == "missing" && e.Name != "process" && !sd.Elements.ContainsKey(e.Name)),
             MatchedState = tm is null ? null : Evaluator.MatchState(tm, state),
             Modeled = tm is { States.Count: > 0 },

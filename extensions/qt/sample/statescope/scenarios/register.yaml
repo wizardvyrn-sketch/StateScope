@@ -1,0 +1,15 @@
+schema: 1
+scenario: register
+title: 受付から呼出表示まで(Qt)
+setup:
+  reset: [reset-db]
+  launch: [server, db, display, admin, reception]
+steps:
+  - { on: reception, reach: { state: Home, within: 15s } }
+  - { on: display, reach: { state: Empty, within: 15s } }
+  - { on: reception, do: { click: btnNew }, reach: { state: Editing, within: 3s } }
+  - { on: reception, do: { type: { txtName: "テスト 太郎" } } }
+  - { on: reception, do: { click: btnSubmit }, reach: { state: Sent, within: 5s } }
+  - note: 表示端末に1件だけ出る
+    reach: { terminal: display, state: Listing, within: 3s, expect: { lstWaiting.count: 1 } }
+  - { wait: 2s, note: 端末間の制約の期限まで待つ }

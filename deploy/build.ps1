@@ -21,8 +21,10 @@ function Invoke-Dotnet([string[]]$arguments) {
     if ($LASTEXITCODE -ne 0) { throw "dotnet $($arguments -join ' ') failed (exit $LASTEXITCODE)" }
 }
 
-function Publish([string]$project, [string]$dest) {
-    Invoke-Dotnet @('publish', (Join-Path $root $project), '-c', 'Release', '-r', 'win-x64', '--self-contained', 'false', '-o', $dest, '--nologo', '-v', 'q')
+function Publish([string]$project, [string]$dest, [string]$framework = '') {
+    # 1.51A: エージェントは net10.0-windows と net10.0 の 2 つを持つので、Windows の配布物は -f net10.0-windows を渡す
+    $fw = if ($framework) { @('-f', $framework) } else { @() }
+    Invoke-Dotnet (@('publish', (Join-Path $root $project), '-c', 'Release', '-r', 'win-x64', '--self-contained', 'false', '-o', $dest, '--nologo', '-v', 'q') + $fw)
 }
 
 function Copy-Into([string]$from, [string]$to) {
@@ -37,7 +39,7 @@ New-Item -ItemType Directory -Force $pkg | Out-Null
 
 Step 'publish host, agent, desktop'
 Publish 'src/StateScope.Host/StateScope.Host.csproj' (Join-Path $pkg 'bin/host')
-Publish 'src/StateScope.Agent/StateScope.Agent.csproj' (Join-Path $pkg 'bin/agent')
+Publish 'src/StateScope.Agent/StateScope.Agent.csproj' (Join-Path $pkg 'bin/agent') 'net10.0-windows'
 Publish 'src/StateScope.Desktop/StateScope.Desktop.csproj' (Join-Path $pkg 'bin/desktop')
 
 Step 'probes'

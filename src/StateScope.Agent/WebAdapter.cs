@@ -140,6 +140,9 @@ sealed class WebAdapter : IAdapter
 
     private readonly List<string> _all;
 
+    /// <summary>1.51A: browser: chromium のとき使う Chromium の実行ファイル(エージェントの PC の環境変数)。</summary>
+    public const string ChromiumEnv = "STATESCOPE_CHROMIUM";
+
     public async Task<JsonNode?> LaunchAsync(LaunchDef? overrideLaunch = null)
     {
         var launch = _config.Launch ?? throw new InvalidOperationException("no launch settings");
@@ -150,6 +153,13 @@ sealed class WebAdapter : IAdapter
         string browser = launch.Browser ?? "msedge";
         var opts = new BrowserTypeLaunchOptions { Headless = launch.Headless };
         if (browser == "firefox") _browser = await _pw.Firefox.LaunchAsync(opts);
+        else if (browser == "chromium")
+        {
+            // 1.51A(Linux 対応 L-1): Playwright の Chromium(Linux には Edge・Chrome が無いことが多い)。
+            // 取り込み先が網で止まる環境(クラウドなど)では、入っている Chromium を環境変数 STATESCOPE_CHROMIUM で指す(PC ごとの場所なので定義には書かない)
+            if (Environment.GetEnvironmentVariable(ChromiumEnv) is { Length: > 0 } exe) opts.ExecutablePath = exe;
+            _browser = await _pw.Chromium.LaunchAsync(opts);
+        }
         else
         {
             opts.Channel = browser; // msedge / chrome: 端末にインストールされた通常版(U-8)

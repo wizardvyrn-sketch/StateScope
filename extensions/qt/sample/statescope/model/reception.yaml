@@ -1,0 +1,30 @@
+# 受付端末(Qt)のあるべき状態。WPF 版(sample/statescope/model/reception.yaml)と同じ形。お知らせのダイアログは無い
+schema: 1
+terminals:
+  reception:
+    dialogs:                             # 1.54A: いつ出るか分からない「お知らせ」には「後で」で答える。1 シナリオで 2 回まで(3 回目は指摘)
+      Notice: { do: { click: noticeLater }, max: 2 }
+    states:
+      Home:
+        screen: Home
+        expect: { btnNew.enabled: true }
+        actions:
+          - { name: new, click: btnNew }
+      Editing:
+        screen: Edit
+        expect: { btnBack.enabled: true }
+        actions:
+          - name: submit
+            type: { txtName: { values: ["山田 太郎", "佐藤 花子"] } }
+            click: btnSubmit
+          - { name: back, click: btnBack }
+      Sent:
+        screen: Done
+        expect: { lblNumber.value: { pattern: "^A[0-9]{4}$" } }
+        actions:
+          - { name: home, click: btnHome }
+    events:
+      issued: { probe: ticket.issued }     # 1.53A: Linux でもプローブの出来事が届く(Python のプローブ)
+    forbidden:
+      - { dialog: ErrorDialog, name: error dialog }
+      - { process: crashed, name: crash }

@@ -29,27 +29,40 @@ static class Program
         catch (Exception e)
         {
             AgentLog.Error($"cannot read token file '{options.TokenFile}': {e.Message}");
+#if WINDOWS
             if (!options.NoTray) MessageBox.Show($"cannot read token file '{options.TokenFile}': {e.Message}", "StateScope Agent");
+#endif
             return 2;
         }
 
         var agent = new Agent(options, token);
         agent.Start();
+#if WINDOWS
         using var awake = options.KeepAwake ? KeepAwake.Start() : null;
         using var saver = options.KeepAwake ? ScreenSaverGuard.Start() : null;   // 1.45A: 動き出したスクリーンセーバーを閉じる
+#else
+        // 1.51A(Linux 対応 L-1): トレイ・--keep-awake は Windows だけ。Linux は常に --no-tray の形で動く
+        if (options.KeepAwake) AgentLog.Warn("--keep-awake is Windows only; ignored");
+#endif
 
-        if (options.NoTray)
+        if (options.NoTray || !OperatingSystem.IsWindows())
         {
             using var done = new ManualResetEventSlim();
             Console.CancelKeyPress += (_, e) => { e.Cancel = true; done.Set(); };
             AppDomain.CurrentDomain.ProcessExit += (_, _) => done.Set();
+            // 1.52A: Linux では Kestrel の仕組みが SIGTERM を引き受けて既定の終了を取り消すので、自分で受けて片付けてから終わる
+            // (以前は kill で終わらず、起動した対象も残った)
+            using var sigterm = OperatingSystem.IsWindows() ? null
+                : System.Runtime.InteropServices.PosixSignalRegistration.Create(System.Runtime.InteropServices.PosixSignal.SIGTERM, c => { c.Cancel = true; done.Set(); });
             done.Wait();
         }
+#if WINDOWS
         else
         {
             ApplicationConfiguration.Initialize();
             Application.Run(new TrayContext(agent));
         }
+#endif
         agent.Dispose();
         return 0;
     }
@@ -79,6 +92,7 @@ sealed record AgentOptions(string Name, string Listen, int Port, string[] Allow,
     }
 }
 
+#if WINDOWS
 /// <summary>タスクトレイのアイコン。右クリックで状態の確認と終了。</summary>
 sealed class TrayContext : ApplicationContext
 {
@@ -127,6 +141,7 @@ sealed class TrayContext : ApplicationContext
         base.ExitThreadCore();
     }
 }
+#endif
 
 /// <summary>エージェントのログ(ファイル)。対象アプリの画面の値は書かない。</summary>
 static class AgentLog

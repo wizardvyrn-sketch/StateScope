@@ -203,7 +203,9 @@ public class NightlyTests : IDisposable
         var defs = CopySample();
         File.WriteAllText(Path.Combine(defs, "known.yaml"), "schema: 1\nknown:\n  - reason: BUG-1\n    contains: did not reach Listing\n");
         var d = DefinitionSet.Load(defs);
-        d.System.Commands["tell"] = new CommandDef { Run = "echo %STATESCOPE_VERDICT% %STATESCOPE_EXIT% %STATESCOPE_KNOWN% > notified.txt" };
+        d.System.Commands["tell"] = new CommandDef { Run = OperatingSystem.IsWindows()   // 1.51A: OS のシェルの書き方
+            ? "echo %STATESCOPE_VERDICT% %STATESCOPE_EXIT% %STATESCOPE_KNOWN% > notified.txt"
+            : "echo $STATESCOPE_VERDICT $STATESCOPE_EXIT $STATESCOPE_KNOWN > notified.txt" };
         d.System.Notify = new NotifyDef { Command = "tell", When = "notPassed" };
         d.System.Labels = new() { ["bugs"] = "" };
         var runs = Path.Combine(_dir, "runs");

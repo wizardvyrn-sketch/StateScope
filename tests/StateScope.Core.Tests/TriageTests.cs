@@ -112,8 +112,15 @@ public class TriageTests : IDisposable
     [Fact]
     public void Fake_ai_command_result_is_saved_and_shown_in_the_report()
     {
-        var fake = Path.Combine(_dir, "fake-ai.cmd");
-        File.WriteAllText(fake, "@echo off\r\nmore > nul\r\necho {\"items\":[{\"id\":\"G1\",\"category\":\"model-candidate\",\"title\":\"disabled home\",\"reason\":\"test\",\"suggestion\":\"\"}]}\r\n");
+        // 1.51A: Windows は cmd のスクリプト、ほかは sh のスクリプト(ホストは OS のシェルで AI のコマンドを動かす)
+        const string json = "{\"items\":[{\"id\":\"G1\",\"category\":\"model-candidate\",\"title\":\"disabled home\",\"reason\":\"test\",\"suggestion\":\"\"}]}";
+        var fake = Path.Combine(_dir, OperatingSystem.IsWindows() ? "fake-ai.cmd" : "fake-ai.sh");
+        if (OperatingSystem.IsWindows()) File.WriteAllText(fake, $"@echo off\r\nmore > nul\r\necho {json}\r\n");
+        else
+        {
+            File.WriteAllText(fake, $"#!/bin/sh\ncat > /dev/null\necho '{json}'\n");
+            File.SetUnixFileMode(fake, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
         var stdout = new StringWriter();
         var stderr = new StringWriter();
 

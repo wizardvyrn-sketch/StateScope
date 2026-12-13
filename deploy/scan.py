@@ -29,8 +29,9 @@ TOKEN_PATTERNS = [
 ]
 PDB = re.compile(rb"[A-Za-z]:\\[^\x00\r\n\"<>|]{1,200}?\.pdb", re.I)
 EMAIL = re.compile(rb"[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,100}\.[A-Za-z]{2,10}")
-# sources shipped by the toolchain, not by us (the apphost template carries the .NET build machine's path)
-PDB_ALLOWED = (b"D:\\a\\", b"/_/")
+# sources shipped by the toolchain, not by us (the apphost template carries the .NET build machine's path:
+# D:\a\ on older SDKs, C:\a\_work\ on the .NET 10 SDKs seen in 1.58E -- Microsoft's build agents, never this PC)
+PDB_ALLOWED = (b"D:\\a\\", b"C:\\a\\_work\\", b"/_/")
 
 
 # our own build outputs (a pdb path inside them would come from this PC); third-party binaries carry their vendors' paths

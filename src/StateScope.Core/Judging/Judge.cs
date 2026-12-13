@@ -870,6 +870,11 @@ public static partial class Judge
         return result;
     }
 
+    /// <summary>1.55A(V-1): 記録の中の出来事(モデルの events に当たったログの行・プローブの出来事)を "端末.出来事" ごとに数える。網羅のシナリオ別の数。</summary>
+    public static Dictionary<string, int> EventCounts(IEnumerable<RunEvent> events, ModelDef model) =>
+        Occurrences(events, model).GroupBy(o => $"{o.Term}.{o.Name}", StringComparer.Ordinal)
+            .OrderBy(g => g.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+
     private static List<Occurrence> Occurrences(IEnumerable<RunEvent> events, ModelDef model)
     {
         var lag = Duration.Parse(model.Settings?.EventLag, DefaultEventLag);

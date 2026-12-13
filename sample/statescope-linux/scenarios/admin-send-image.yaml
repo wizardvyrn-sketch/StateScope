@@ -1,0 +1,12 @@
+schema: 1
+scenario: admin-send-image
+title: 管理画面から画像を送ると、サーバーに依頼ができる(Linux)
+setup:
+  reset: [reset-db]
+  launch: [server, jobs, admin]
+steps:
+  - { on: admin, reach: { state: Ready, within: 15s } }
+  - { on: jobs, reach: { state: NoJob, within: 5s } }
+  - { on: admin, do: { click: btnSendImage }, reach: { state: ImageSent, within: 3s } }
+  - { note: サーバーに依頼ができる, on: jobs, reach: { state: Open, within: 3s, expect: { last.job: J0001 } } }
+  - { wait: 2s, note: 端末間の制約の期限まで待つ }

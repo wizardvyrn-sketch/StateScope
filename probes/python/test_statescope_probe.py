@@ -1,8 +1,9 @@
-"""Round-trip test of statescope_probe.py without an agent (Windows, standard library only).
+"""Round-trip test of statescope_probe.py without an agent (Windows and, since 1.53A, Linux; standard library only).
 
     python -m unittest probes/python/test_statescope_probe.py      (or: python probes/python/test_statescope_probe.py)
 
-Stands up the two pipes the agent serves (reports: inbound, commands: outbound) with _winapi and checks
+Stands up the two pipes the agent serves (reports: inbound, commands: outbound) with _winapi (on Linux: two Unix
+domain sockets at {TMPDIR or /tmp}/CoreFxPipe_<name>[.cmd], where the agent's .NET named pipes live) and checks
 that reports arrive while the probe is waiting for a command (the reason for two pipes, spike S-7),
 and that commands reach the handler. 1.34A (U-1): when the probe is on, enabled() / flush() / configure(),
 and that an event reported just before an uncaught exception still arrives (atexit flush, in a child process).
@@ -40,7 +41,29 @@ class FakeAgent:
     def _pipe(self, name, mode):
         return _winapi.CreateNamedPipe("\\\\.\\pipe\\" + name, mode, 0, 1, 65536, 65536, 0, _winapi.NULL)
 
+    def _unix(self, name):
+        import socket
+        path = os.path.join(os.environ.get("TMPDIR") or "/tmp", "CoreFxPipe_" + name)
+        if os.path.exists(path):
+            os.unlink(path)
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(path)
+        srv.listen(1)
+        conn, _ = srv.accept()
+        return conn
+
     def _reports(self):
+        if sys.platform != "win32":
+            conn = self._unix(self.name)
+            buf = b""
+            while True:
+                data = conn.recv(4096)
+                if not data:
+                    return
+                buf += data
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    self.lines.put(line.decode("utf-8"))
         h = self._pipe(self.name, PIPE_ACCESS_INBOUND)
         _winapi.ConnectNamedPipe(h, False)
         buf = b""
@@ -57,12 +80,19 @@ class FakeAgent:
                 self.lines.put(line.decode("utf-8"))
 
     def _commands(self):
+        if sys.platform != "win32":
+            self.cmd_handle = self._unix(self.name + ".cmd")
+            self.cmd_ready.set()
+            return
         h = self._pipe(self.name + ".cmd", PIPE_ACCESS_OUTBOUND)
         _winapi.ConnectNamedPipe(h, False)
         self.cmd_handle = h
         self.cmd_ready.set()
 
     def send(self, line):
+        if sys.platform != "win32":
+            self.cmd_handle.sendall((line + "\n").encode("utf-8"))
+            return
         _winapi.WriteFile(self.cmd_handle, (line + "\n").encode("utf-8"))
 
     def expect(self, text, timeout=5.0):
@@ -79,7 +109,7 @@ class FakeAgent:
         raise AssertionError(f"{text!r} not received; got {seen}")
 
 
-@unittest.skipUnless(sys.platform == "win32", "named pipes")
+@unittest.skipUnless(sys.platform in ("win32", "linux"), "named pipes (Windows) or Unix sockets (Linux)")
 class ProbeRoundTrip(unittest.TestCase):
     # one agent for the module's probe (the pipe takes one connection; the probe keeps it)
     agent = None
@@ -166,7 +196,9 @@ class WhenOn(unittest.TestCase):
         self.assertFalse(d(m("auto"), "", "win32"))
         self.assertTrue(d(m(None), "pipe-x", "win32"))       # unset = auto
         self.assertFalse(d(m(None), "", "win32"))            # an app started normally does not connect
-        self.assertFalse(d(m("1"), "pipe-x", "linux"))       # named pipes: Windows only
+        self.assertTrue(d(m("1"), "pipe-x", "linux"))        # 1.53A: Linux too (Unix socket)
+        self.assertTrue(d(m("auto"), "pipe-x", "linux"))
+        self.assertFalse(d(m("1"), "pipe-x", "darwin"))      # other systems: off
         self.assertEqual(m(" AUTO "), "auto")
         self.assertEqual(m("yes"), "auto")
 

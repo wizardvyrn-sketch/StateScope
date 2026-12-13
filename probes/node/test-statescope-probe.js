@@ -1,4 +1,4 @@
-// Test of statescope-probe.js without an agent (Windows, no dependencies). 1.34A (U-1).
+// Test of statescope-probe.js without an agent (Windows and, since 1.53A, Linux; no dependencies). 1.34A (U-1).
 //
 //   node probes/node/test-statescope-probe.js        (exit code 0 = pass)
 //
@@ -10,7 +10,7 @@ const assert = require("assert");
 const net = require("net");
 const path = require("path");
 
-if (process.platform !== "win32") { console.log("skipped: named pipes are Windows only"); process.exit(0); }
+if (process.platform !== "win32" && process.platform !== "linux") { console.log("skipped: named pipes (Windows) or Unix sockets (Linux) only"); process.exit(0); }
 
 const NAME = `statescope-probe-node-test-${process.pid}`;
 process.env.STATESCOPE_PROBE_PIPE = NAME;     // read at require: auto -> on
@@ -25,7 +25,8 @@ function rule() {
     assert.strictEqual(d(m("auto"), "", "win32"), false);
     assert.strictEqual(d(m(undefined), "pipe-x", "win32"), true); // unset = auto
     assert.strictEqual(d(m(undefined), "", "win32"), false);      // an app started normally does not connect
-    assert.strictEqual(d(m("1"), "pipe-x", "linux"), false);
+    assert.strictEqual(d(m("1"), "pipe-x", "linux"), true);       // 1.53A: Linux too (Unix socket)
+    assert.strictEqual(d(m("1"), "pipe-x", "darwin"), false);
     assert.strictEqual(m(" AUTO "), "auto");
     assert.strictEqual(m("yes"), "auto");
     assert.strictEqual(probe.enabled, true);
@@ -43,7 +44,10 @@ async function roundTrip() {
         });
         c.on("error", () => {});
     });
-    await new Promise((r) => server.listen("\\\\.\\pipe\\" + NAME, r));
+    // the agent's pipe: a named pipe on Windows, a Unix socket at {TMPDIR or /tmp}/CoreFxPipe_<name> on Linux (.NET's place)
+    const where = process.platform === "win32" ? "\\\\.\\pipe\\" + NAME : path.join(process.env.TMPDIR || "/tmp", "CoreFxPipe_" + NAME);
+    if (process.platform !== "win32") { try { require("fs").unlinkSync(where); } catch {} }
+    await new Promise((r) => server.listen(where, r));
     probe.report("a.b", 1);
     for (let t = Date.now(); !probe.connected && Date.now() - t < 5000;) await new Promise((r) => setTimeout(r, 20));
     assert.strictEqual(probe.connected, true, "the probe did not connect");

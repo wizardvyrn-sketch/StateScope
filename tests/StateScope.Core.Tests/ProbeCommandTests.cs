@@ -48,7 +48,7 @@ public class ProbeCommandTests
         var errors = d.Validate().Where(e => e.StartsWith($"scenarios/{s.Scenario}")).ToList();
         string Step(int fromEnd) => $"scenarios/{s.Scenario}: step {n - fromEnd}";
         Assert.DoesNotContain(errors, e => e.StartsWith(Step(5) + ":") || e.StartsWith(Step(4) + ":"));
-        Assert.Contains($"{Step(3)}: probe commands work only on uia / log terminals ('admin' is web)", errors);
+        Assert.Contains($"{Step(3)}: probe commands work only on uia / atspi / log terminals ('admin' is web)", errors);
         Assert.Contains($"{Step(2)}: write probe alone in 'do' (without click, type, select, goto or reload)", errors);
         Assert.Contains($"{Step(1)}: probe needs a command line", errors);
         Assert.Contains(errors, e => e.Contains("secret 'no-such-secret' not found"));
@@ -64,9 +64,9 @@ public class ProbeCommandTests
     [InlineData(null, "pipe-x", true, true)]   // 未設定 = auto
     [InlineData(null, "", true, false)]        // ふだんの起動はつながない
     [InlineData(" yes ", null, true, false)]   // 知らない値 = auto
-    [InlineData("1", "pipe-x", false, false)]  // Windows だけ
-    public void The_csharp_probe_is_on_by_the_same_rule_as_the_other_probes(string? probe, string? pipe, bool windows, bool on) =>
-        Assert.Equal(on, StateProbe.Decide(StateProbe.Mode(probe), pipe, windows));
+    [InlineData("1", "pipe-x", false, false)]  // Windows・Linux だけ(1.53A から Linux も)
+    public void The_csharp_probe_is_on_by_the_same_rule_as_the_other_probes(string? probe, string? pipe, bool supported, bool on) =>
+        Assert.Equal(on, StateProbe.Decide(StateProbe.Mode(probe), pipe, supported));
 
     [Fact]
     public void Flush_returns_false_at_once_when_the_probe_is_off_or_not_connected()

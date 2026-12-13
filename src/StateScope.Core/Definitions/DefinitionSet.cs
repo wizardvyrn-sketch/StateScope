@@ -166,7 +166,7 @@ public sealed partial class DefinitionSet
                     if (lt.Adapter != t.Adapter) errors.Add($"system.yaml: terminal '{name}': like: '{like}' uses adapter {lt.Adapter}, this terminal {t.Adapter} (screens and model must be read the same way)");
                 }
             }
-            if (t.Adapter is not ("uia" or "web" or "log" or "http")) errors.Add($"system.yaml: terminal '{name}': adapter must be uia, web, log or http");
+            if (t.Adapter is not ("uia" or "atspi" or "web" or "log" or "http")) errors.Add($"system.yaml: terminal '{name}': adapter must be uia, atspi, web, log or http");
             if (t.Adapter == "http")
             {
                 if (t.Http is null) errors.Add($"system.yaml: terminal '{name}': http terminal needs http");
@@ -185,7 +185,7 @@ public sealed partial class DefinitionSet
             if (t.Adapter != "web" && (t.Launch?.Locale is not null || t.Launch?.Timezone is not null))
                 errors.Add($"system.yaml: terminal '{name}': launch.locale and launch.timezone are for web terminals");
             if (t.Adapter == "web" && string.IsNullOrEmpty(t.Launch?.Url)) errors.Add($"system.yaml: terminal '{name}': web terminal needs launch.url");
-            if (t.Adapter == "uia" && string.IsNullOrEmpty(t.Launch?.Path)) errors.Add($"system.yaml: terminal '{name}': uia terminal needs launch.path");
+            if (t.Adapter is "uia" or "atspi" && string.IsNullOrEmpty(t.Launch?.Path)) errors.Add($"system.yaml: terminal '{name}': {t.Adapter} terminal needs launch.path");
             if (t.Adapter == "log" && t.Log is null) errors.Add($"system.yaml: terminal '{name}': log terminal needs log");
             if (t.Log is { } lg)
             {
@@ -228,8 +228,8 @@ public sealed partial class DefinitionSet
                 var adapter = terms.TryGetValue(s.Terminal, out var st) ? st.Adapter : null;
                 if (adapter == "web" && ed.Css is null)
                     errors.Add($"screens/{s.Terminal}: element '{en}': all: true on a web terminal needs css");
-                else if (adapter is not null and not "web" and not "uia")
-                    errors.Add($"screens/{s.Terminal}: element '{en}': all: true works with web and uia elements");
+                else if (adapter is not null and not "web" and not "uia" and not "atspi")
+                    errors.Add($"screens/{s.Terminal}: element '{en}': all: true works with web, uia and atspi elements");
             }
             foreach (var r in s.Screens)
             {
@@ -243,8 +243,10 @@ public sealed partial class DefinitionSet
                 Regex(d.Class, $"screens/{s.Terminal}: dialog '{d.Id}': class");
                 Regex(d.Text, $"screens/{s.Terminal}: dialog '{d.Id}': text");
                 if (d.Title is null && d.Class is null && d.Text is null) errors.Add($"screens/{s.Terminal}: dialog '{d.Id}' needs title, class or text");
-                if ((d.Class is not null || d.Text is not null) && sAdapter is not null and not "uia")
-                    errors.Add($"screens/{s.Terminal}: dialog '{d.Id}': class and text work with uia terminals");
+                if (d.Class is not null && sAdapter is not null and not "uia")
+                    errors.Add($"screens/{s.Terminal}: dialog '{d.Id}': class works with uia terminals");
+                if (d.Text is not null && sAdapter is not null and not ("uia" or "atspi"))
+                    errors.Add($"screens/{s.Terminal}: dialog '{d.Id}': text works with uia and atspi terminals");
             }
             // 1.37A(X-4 / X-10): in(ダイアログの窓の下を探す)と button(標準のダイアログのボタン、Win32)
             foreach (var (en, ed) in s.Elements)
@@ -254,7 +256,7 @@ public sealed partial class DefinitionSet
                 if (ed.In is { } inId)
                 {
                     if (!s.Dialogs.Any(d => d.Id == inId)) errors.Add($"screens/{s.Terminal}: element '{en}': in '{inId}' is not a dialog of this terminal");
-                    if (sAdapter is not null and not "uia") errors.Add($"screens/{s.Terminal}: element '{en}': in works with uia terminals");
+                    if (sAdapter is not null and not ("uia" or "atspi")) errors.Add($"screens/{s.Terminal}: element '{en}': in works with uia and atspi terminals");
                 }
                 if (ed.Button is { } bid)
                 {
@@ -415,7 +417,7 @@ public sealed partial class DefinitionSet
                 string lw = $"{where}: setup.launchWith.{term}";
                 if (!terms.TryGetValue(term, out var td)) { errors.Add($"{lw}: unknown terminal '{term}'"); continue; }
                 if (!s.Setup.Launch.Contains(term)) errors.Add($"{lw}: the terminal is not in setup.launch");
-                if (td.Adapter is not ("uia" or "log") || td.Launch?.Path is null) errors.Add($"{lw}: only uia / log terminals with launch.path can be overridden (adapter {td.Adapter})");
+                if (td.Adapter is not ("uia" or "atspi" or "log") || td.Launch?.Path is null) errors.Add($"{lw}: only uia / atspi / log terminals with launch.path can be overridden (adapter {td.Adapter})");
                 if (ov is null || (ov.Args is null && ov.Env is null)) errors.Add($"{lw}: write args or env");
             }
             // 1.16A(G-11): 入力に書いた秘密のファイルがあるか(値は読まない・出さない)
@@ -532,8 +534,8 @@ public sealed partial class DefinitionSet
                 // 1.31A(T-2): プローブへの命令は uia / log の端末だけ、単独で
                 if (d.HasElementAction || d.IsNavigation) errors.Add($"{sw}: write probe alone in 'do' (without click, type, select, goto or reload)");
                 if (string.IsNullOrWhiteSpace(d.Probe)) errors.Add($"{sw}: probe needs a command line");
-                if (st.On is not null && System.Terminals.TryGetValue(st.On, out var pt) && pt.Adapter is not ("uia" or "log"))
-                    errors.Add($"{sw}: probe commands work only on uia / log terminals ('{st.On}' is {pt.Adapter})");
+                if (st.On is not null && System.Terminals.TryGetValue(st.On, out var pt) && pt.Adapter is not ("uia" or "atspi" or "log"))
+                    errors.Add($"{sw}: probe commands work only on uia / atspi / log terminals ('{st.On}' is {pt.Adapter})");   // 1.53A: atspi(Linux のプローブ)も
                 return;
             }
             if (d.IsNavigation)
@@ -552,7 +554,7 @@ public sealed partial class DefinitionSet
         {
             if (handles.Count == 0) return;
             if (!terms.TryGetValue(term, out var td)) { errors.Add($"{where}: unknown terminal '{term}'"); return; }
-            if (td.Adapter != "uia") errors.Add($"{where}: dialog handling works only on uia terminals ('{term}' is {td.Adapter})");
+            if (td.Adapter is not ("uia" or "atspi")) errors.Add($"{where}: dialog handling works only on uia and atspi terminals ('{term}' is {td.Adapter})");   // 1.54A: atspi も
             var known = Screens.TryGetValue(term, out var dsd) ? dsd.Dialogs.Select(d => d.Id).ToHashSet(StringComparer.Ordinal) : new HashSet<string>();
             foreach (var (id, h) in handles)
             {

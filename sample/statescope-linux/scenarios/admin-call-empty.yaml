@@ -1,0 +1,10 @@
+schema: 1
+scenario: admin-call-empty
+title: 待ちが無いときに呼び出すと「呼び出す受付がありません」(Linux)
+setup:
+  reset: [reset-db]
+  launch: [server, db, admin]
+steps:
+  - { on: admin, reach: { state: Ready, within: 15s } }
+  - { on: admin, do: { click: btnCallNext }, reach: { state: NothingToCall, within: 3s } }
+  - { wait: 2s, note: 一致の規則の落ち着きを待つ }

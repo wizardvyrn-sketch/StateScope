@@ -1,0 +1,63 @@
+# Qt の端末(受付・呼出表示、adapter: atspi、1.52A)つきのサンプル(Linux)。本体の外の別モジュール extensions/qt の定義。
+# 受付・表示は PySide6(LGPL-3.0、同梱しない)で動く。python の場所は環境変数 STATESCOPE_QT_PYTHON(launch.env で渡す)。
+# 使い方は ../../README.md。
+schema: 1
+name: sample-reception-system-qt
+tokenFile: secrets/agent.token
+
+agents:
+  local: { address: "127.0.0.1:7700" }
+
+labels:
+  bugs: "${env:SAMPLE_BUGS}"
+
+terminals:
+  server:
+    agent: local
+    adapter: log
+    role: サーバー(ログ転送だけ)
+    launch:
+      path: ../../../../sample/Server/bin/Debug/net10.0/Sample.Server
+      args: --urls http://localhost:5080 --db "${defs}/runs/sample.db" --log "${defs}/runs/server.jsonl"
+      url: http://localhost:5080/api/tickets
+      env: { SAMPLE_BUGS: "${env:SAMPLE_BUGS}" }
+      ready: 30s
+    log: { path: runs/server.jsonl, format: json, timeField: time, levelField: level, messageField: msg }
+
+  db:
+    agent: local
+    adapter: http
+    role: サーバーのデータ(受付の一覧の API を読むだけ)
+    http:
+      url: http://localhost:5080/api/tickets
+      every: 300ms
+      values:
+        waiting.items: { where: { status: waiting }, select: number }
+        calling.text:  { where: { status: called }, select: number, first: true }
+
+  reception:
+    agent: local
+    adapter: atspi
+    role: 受付端末(Qt)
+    launch:
+      path: ../run-reception.sh
+      env: { SAMPLE_BUGS: "${env:SAMPLE_BUGS}", STATESCOPE_QT_PYTHON: "${env:STATESCOPE_QT_PYTHON}" }
+
+  display:
+    agent: local
+    adapter: atspi
+    role: 呼出表示端末(Qt。300 ms ごとにサーバーを読む)
+    launch:
+      path: ../run-display.sh
+      env: { STATESCOPE_QT_PYTHON: "${env:STATESCOPE_QT_PYTHON}" }
+
+  admin:
+    agent: local
+    adapter: web
+    role: 管理画面(Web)
+    launch: { url: "http://localhost:5080/", browser: chromium, headless: true }
+
+commands:
+  reset-db:
+    run: 'rm -f runs/sample.db'
+    timeout: 10s

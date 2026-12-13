@@ -1,0 +1,64 @@
+# Linux のエージェント(1.51A、Linux 対応 L-1)で流せるサンプルの部分: サーバー(ログ)・データ源 2 つ・管理画面(Web、Chromium)。
+# 受付・表示・切り出し端末(WPF / WinForms)は Windows のエージェントが要るので入れていない(Qt の端末は extensions/qt で後に足す)。
+# クラウドのセッション(画面なし)でも流せる: Web は headless。Chromium の場所はエージェントの環境変数 STATESCOPE_CHROMIUM。
+# 使い方は ../README.md の「Linux で流す」。
+schema: 1
+name: sample-reception-system-linux
+tokenFile: secrets/agent.token        # statescope token new secrets/agent.token で作る(Git の対象外)
+
+agents:
+  local: { address: "127.0.0.1:7700" }
+
+labels:
+  bugs: "${env:SAMPLE_BUGS}"
+
+terminals:
+  server:
+    agent: local
+    adapter: log
+    role: サーバー(ログ転送だけ)
+    launch:
+      path: ../Server/bin/Debug/net10.0/Sample.Server     # Linux の実行ファイル(拡張子なし)
+      args: --urls http://localhost:5080 --db "${defs}/runs/sample.db" --log "${defs}/runs/server.jsonl"
+      url: http://localhost:5080/api/tickets
+      env: { SAMPLE_BUGS: "${env:SAMPLE_BUGS}" }
+      ready: 30s
+    log: { path: runs/server.jsonl, format: json, timeField: time, levelField: level, messageField: msg }
+
+  db:
+    agent: local
+    adapter: http
+    role: サーバーのデータ(受付の一覧の API を読むだけ)
+    http:
+      url: http://localhost:5080/api/tickets
+      every: 300ms
+      values:
+        waiting.items: { where: { status: waiting }, select: number }
+        calling.text:  { where: { status: called }, select: number, first: true }
+
+  jobs:
+    agent: local
+    adapter: http
+    role: サーバーの切り出しの依頼(依頼の一覧の API を読むだけ)
+    http:
+      url: http://localhost:5080/api/jobs
+      every: 300ms
+      values:
+        last.job:    { last: true, select: job }
+        last.status: { last: true, select: status }
+        last.size:   { last: true, select: size }
+        last.file:   { last: true, select: file }
+        canceledFiles.count: { where: { status: canceled, file: "true" }, count: true }
+        mismatches.count:    { where: { match: "false" }, count: true }
+
+  admin:
+    agent: local
+    adapter: web
+    role: 管理画面(Web)
+    launch: { url: "http://localhost:5080/", browser: chromium, headless: true }
+
+commands:
+  # データのリセット: サーバーを起動する前に DB のファイルを消す(Linux のシェルの書き方)
+  reset-db:
+    run: 'rm -f runs/sample.db'
+    timeout: 10s

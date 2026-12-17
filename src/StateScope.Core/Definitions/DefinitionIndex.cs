@@ -38,8 +38,34 @@ public static class DefinitionIndex
         var agreements = d.Model.Agreements.Select(a => new IndexAgreement(a.Name, a.A, a.B,
             Refs(new[] { a.A, a.B }))).ToList();
         var scenarios = d.Scenarios.Select(s => Scenario(d, s)).ToList();
+        // 1.61A: 確認に使うコマンド(名前と、コマンド行に書いた定義フォルダの中のファイル。コマンド行そのものは入れない)
+        var checkCommands = d.Scenarios.SelectMany(sc => Flatten(sc.Steps)).Where(st => st.Check is not null).Select(st => st.Check!.Command)
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
+            .Select(n => new IndexCommand(n, d.System.Commands.TryGetValue(n, out var c) ? CommandFiles(d, c.Run) : null)).ToList();
         return new IndexDoc(Format, AppInfo.Version, AppInfo.DefinitionSchema, d.System.Name, d.ModelHash,
-            terminals, constraints, agreements, scenarios);
+            terminals, constraints, agreements, scenarios, checkCommands.Count > 0 ? checkCommands : null);
+    }
+
+    /// <summary>
+    /// 1.61A: コマンド行の語のうち、定義フォルダの中にあるファイル(定義フォルダからの相対、区切りは /)。
+    /// 他の道具が「確認のスクリプトを変えたら、それを使うシナリオを流す」と決めるため。無ければ null。
+    /// </summary>
+    internal static List<string>? CommandFiles(DefinitionSet d, string? run)
+    {
+        if (string.IsNullOrWhiteSpace(run)) return null;
+        var root = Path.GetFullPath(d.Root);
+        var files = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var raw in run.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var word = raw.Trim('"', '\'');
+            if (word.Length == 0 || Path.IsPathRooted(word) || word.StartsWith('-')) continue;
+            string full;
+            try { full = Path.GetFullPath(Path.Combine(root, word.Replace('\\', Path.DirectorySeparatorChar))); }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { continue; }
+            if (!File.Exists(full) || !full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal)) continue;
+            files.Add(Path.GetRelativePath(root, full).Replace('\\', '/'));
+        }
+        return files.Count > 0 ? files.ToList() : null;
     }
 
     // ---- 端末
@@ -188,7 +214,8 @@ public static class DefinitionIndex
             step.Reach.Expect?.Keys.OrderBy(k => k, StringComparer.Ordinal).ToList(), step.Reach.GiveUpAfter ?? modelGiveUp);
         steps.Add(new IndexStep(path, step.On, ops is { Count: > 0 } ? ops : null,
             step.Do?.Goto is not null ? true : null, step.Do?.Reload == true ? true : null, step.Do?.Probe is not null ? true : null,
-            fault, faultTarget, reach, step.Wait, sync ? true : null, step.OnlyIn, step.Note));
+            fault, faultTarget, reach, step.Wait, sync ? true : null, step.OnlyIn, step.Note,
+            step.Check is null ? null : new IndexCheck(step.Check.Command, step.Check.Pass ?? Judging.CheckRule.Exit0)));   // 1.61A
     }
 
     private static IEnumerable<StepDef> Flatten(IEnumerable<StepDef> steps)
@@ -236,7 +263,11 @@ public static class DefinitionIndex
 // ---- 索引の形(statescope-index/1)。名前は JSON の camelCase になる
 
 public sealed record IndexDoc(string Format, string Tool, int Schema, string System, string ModelHash,
-    List<IndexTerminal> Terminals, List<IndexConstraint> Constraints, List<IndexAgreement> Agreements, List<IndexScenario> Scenarios);
+    List<IndexTerminal> Terminals, List<IndexConstraint> Constraints, List<IndexAgreement> Agreements, List<IndexScenario> Scenarios,
+    List<IndexCommand>? Commands = null);
+
+/// <summary>1.61A: 確認に使うコマンド。<see cref="Files"/> はコマンド行に書いた定義フォルダの中のファイル(相対、/ 区切り)。</summary>
+public sealed record IndexCommand(string Name, List<string>? Files);
 
 public sealed record IndexTerminal(string Name, string Adapter, string? Like, IndexLaunch? Launch, IndexLogSource? Log, IndexHttp? Http, List<string>? Data,
     List<IndexScreen>? Screens, List<IndexDialogRule>? DialogRules, List<IndexElement> Elements, List<IndexState> States,
@@ -271,7 +302,10 @@ public sealed record IndexExplore(List<string> Terminals, bool? Faults);
 
 /// <param name="Path">手順の番号(1 から)。parallel の中は <c>3.1</c>。</param>
 public sealed record IndexStep(string Path, string? On, List<IndexOp>? Ops, bool? Goto, bool? Reload, bool? Probe, string? Fault, string? FaultTarget,
-    IndexReach? Reach, string? Wait, bool? Sync, string? OnlyIn, string? Note);
+    IndexReach? Reach, string? Wait, bool? Sync, string? OnlyIn, string? Note, IndexCheck? Check = null);
+
+/// <summary>1.61A: ステップの確認。コマンドの名前と合否の約束だけ(コマンド行・環境変数の値は入れない)。</summary>
+public sealed record IndexCheck(string Command, string Pass);
 
 /// <param name="GiveUpAfter">1.60A: 早めにあきらめる時間(到達の giveUpAfter、無ければモデルの settings.reachGiveUpAfter)。無ければ null。</param>
 public sealed record IndexReach(string? Terminal, string State, List<string>? ExpectKeys, string? GiveUpAfter = null);

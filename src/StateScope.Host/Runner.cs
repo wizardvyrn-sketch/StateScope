@@ -585,7 +585,7 @@ public sealed partial class Runner
                 Write("step.start", data: new JsonObject { ["def"] = RecordJson.ToObject(step) });
                 string outcome = await RunStepAsync(step, vars, ct);
                 Write("step.end", data: new JsonObject { ["outcome"] = outcome });
-                if (outcome is "action-failed" or "agent-lost" or "stopped" || (outcome is "timeout" or "gave-up" && !step.ContinueOnFailure) || _stopped) aborted = true;
+                if (outcome is "action-failed" or "agent-lost" or "stopped" || (outcome is "timeout" or "gave-up" or "check-failed" && !step.ContinueOnFailure) || _stopped) aborted = true;
             }
             if (s.Explore is not null && !aborted && !ct.IsCancellationRequested)
                 aborted = await ExploreAsync(s, generated, vars, ct);
@@ -952,10 +952,69 @@ public sealed partial class Runner
             Write("capture", term: term, data: captured);
         }
 
-        // 1.20A(G-12): 保持。到達しなかったステップ(中断する)では待たない
-        if (step.Hold is not null && outcome is not ("timeout" or "gave-up"))
+        // 1.61A: 確認。操作・到達・capture の後に(capture した値を環境変数に渡せる)。到達しなかったステップでは確かめない
+        if (step.Check is { } chk && outcome is "done" or "reached") outcome = await RunCheckAsync(chk, vars, ct);
+
+        // 1.20A(G-12): 保持。到達しなかったステップ(中断する)・確認が通らなかったステップでは待たない
+        if (step.Hold is not null && outcome is "done" or "reached")
             await Task.Delay(Duration.Parse(step.Hold, TimeSpan.Zero), Wct(ct));
         return outcome;
+    }
+
+    /// <summary>
+    /// 1.61A(04 §4.4): ステップの確認。system.yaml の commands の run をホストで実行し(定義フォルダが作業フォルダ、env は環境変数だけで渡す)、
+    /// <see cref="CheckRule"/> で合否に分ける。合格するまで within の間 every ごとにやり直し、最後の回で決める。
+    /// 記録の check に結果・理由・回数・標準出力の最後の行(200 字まで)を残す(標準出力の全文は残さない)。判定(Judge)はこの記録だけを見る。
+    /// 戻り値: 合格 "done"、不合格 "check-failed"、決められない "action-failed"。止めた(stopOnFailure・Ctrl+C)ときは取り消しの例外。
+    /// </summary>
+    private async Task<string> RunCheckAsync(CheckDef chk, Dictionary<string, string> vars, CancellationToken ct)
+    {
+        var cmd = _defs.System.Commands[chk.Command];
+        var timeout = Duration.Parse(cmd.Timeout, TimeSpan.FromSeconds(30));
+        var within = Duration.Parse(chk.Within, TimeSpan.Zero);
+        var every = Duration.Parse(chk.Every, TimeSpan.FromSeconds(1));
+        var recordEnv = new JsonObject();
+        var env = new Dictionary<string, string>(StringComparer.Ordinal);
+        JsonObject Data(string result, string reason, int tries)
+        {
+            var d = new JsonObject { ["name"] = chk.Command, ["pass"] = chk.Pass ?? CheckRule.Exit0, ["result"] = result, ["reason"] = reason, ["tries"] = tries };
+            if (recordEnv.Count > 0) d["env"] = recordEnv.DeepClone();
+            return d;
+        }
+        foreach (var (name, raw) in chk.Env ?? new())
+        {
+            // 記録には ${secret:名前} のまま残し、コマンドに渡すものだけ置き換える(操作の入力と同じ、1.16A)
+            var text = VarPattern().Replace(raw, m => vars.TryGetValue(m.Groups[1].Value, out var v) ? v : m.Value);
+            recordEnv[name] = text;
+            try { env[name] = Secrets.Expand(text, s => Secrets.ReadFrom(_defs.Root, s)); }
+            catch (DefinitionException e)
+            {
+                Write("check", ok: false, error: e.Message, data: Data("error", e.Message, 0));
+                return "action-failed";
+            }
+        }
+        var sw = Stopwatch.StartNew();
+        var attempts = new JsonArray();
+        CheckTry last;
+        while (true)
+        {
+            var trySw = Stopwatch.StartNew();
+            var (_, err, output) = await HostCommand.RunAsync(cmd.Run, null, timeout, _defs.Root, env, Wct(ct));
+            Wct(ct).ThrowIfCancellationRequested(); // 止めた: 確認の結果にしない(RunStepAsync が stopped にする)
+            int? code = output["exitCode"]?.GetValue<int>();
+            if (code is null && trySw.Elapsed >= timeout) err = $"did not finish within {cmd.Timeout ?? "30s"}";
+            last = CheckRule.Classify(chk.Pass, code, (string?)output["stdout"], err);
+            attempts.Add(new JsonObject { ["result"] = last.Result, ["exitCode"] = code, ["ms"] = (int)trySw.ElapsedMilliseconds });
+            if (last.Result == "pass" || sw.Elapsed + every > within) break;
+            await Task.Delay(every, Wct(ct));
+        }
+        var data = Data(last.Result, last.Reason, attempts.Count);
+        data["exitCode"] = last.ExitCode;
+        data["last"] = last.Last;
+        data["ms"] = (int)sw.ElapsedMilliseconds;
+        data["attempts"] = attempts;
+        Write("check", ok: last.Result == "pass", error: last.Result == "pass" ? null : last.Reason, data: data);
+        return last.Result switch { "pass" => "done", "fail" => "check-failed", _ => "action-failed" };
     }
 
     /// <summary>1.43A(N-3): 準備がそろってから呼ぶ時刻までの間(エージェントへ fire が届き、待ちに入るまでの余裕)。</summary>

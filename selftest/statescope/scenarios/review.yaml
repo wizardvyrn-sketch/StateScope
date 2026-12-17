@@ -3,9 +3,15 @@ scenario: review
 title: 仕分けの画面に実行の記録が並び、判定し直せる
 setup:
   reset: [clean]
-  launch: [desktop]
+  launch: [sut-agent, desktop]
 steps:
   - { on: desktop, reach: { state: RunIdle, within: 20s } }
+  # 1.61B: 仕分けの画面は、要確認の指摘がある実行、無ければ一番新しい実行を開く(新しい順の 200 件から)。手元に残った過去の
+  # 記録に頼ると、記録の無い PC や、古い記録が 200 件の外へ出た PC では、判定の無い中断の記録が開いて落ちる。先に判定のある実行を 1 本作る
+  - { on: desktop, do: { click: NoneButton }, reach: { state: RunIdle, within: 3s, expect: { pickNameHash.checked: false } } }
+  - { on: desktop, do: { click: pickNameHash }, reach: { state: RunIdle, within: 3s, expect: { pickNameHash.checked: true } } }
+  - { on: desktop, do: { click: RunButton }, reach: { state: Running, within: 5s } }
+  - { on: desktop, reach: { state: RunDone, within: 90s, expect: { BannerLabel.text: "RESULT // PASS", StatusText.text: "STATUS // IDLE" } } }
   - on: desktop
     do: { click: NavReview }
     reach:

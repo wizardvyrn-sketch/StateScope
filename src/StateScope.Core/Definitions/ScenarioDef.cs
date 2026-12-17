@@ -141,6 +141,38 @@ public sealed class StepDef
 
     /// <summary>1.45A(D-1): ダイアログの ID → 扱い。このステップの間、on の端末のモデル・シナリオの扱いを上書きする(off で無くす)。</summary>
     public Dictionary<string, DialogHandleDef>? Dialogs { get; set; }
+
+    /// <summary>
+    /// 1.61A: 確認。このステップの操作・到達・capture の後に、system.yaml の commands の 1 つをホストで実行し、その結果で合否を決める
+    /// (04 §4.4、05 §5.2)。不合格は check-failed、決められない(起動できない・時間切れ・約束の外の出力)は中断。parallel の中には書けない。
+    /// </summary>
+    public CheckDef? Check { get; set; }
+}
+
+/// <summary>1.61A: ステップの確認(<see cref="StepDef.Check"/>)。</summary>
+public sealed class CheckDef
+{
+    /// <summary>system.yaml の commands の名前(run を持つもの)。実行してよいのは commands に書いたものだけ(2.7-5)。</summary>
+    public string Command { get; set; } = "";
+
+    /// <summary>
+    /// 合否の約束。<c>exit0</c>(既定): 終了コード 0 = 合格、1 = 不合格、ほか = 決められない。
+    /// <c>true</c>: 標準出力の最後の(空でない)行が True = 合格、False = 不合格(大文字小文字は問わない)、ほか = 決められない
+    /// (PowerShell の -File は $false を返しても終了コードが 0 なので、True / False を出すスクリプトはこちら)。
+    /// </summary>
+    public string? Pass { get; set; }
+
+    /// <summary>合格するまで、この時間まで <see cref="Every"/> ごとに実行し直す("5s" など)。省略時は 1 回だけ。</summary>
+    public string? Within { get; set; }
+
+    /// <summary>実行し直す間隔(既定 1s)。</summary>
+    public string? Every { get; set; }
+
+    /// <summary>
+    /// コマンドに渡す環境変数(名前 → 値)。値には <c>${変数}</c>(capture)と <c>${secret:名前}</c> を書ける。
+    /// コマンド行の文字列には埋め込まない(引用符の崩れと、画面の値でコマンドが変わることを避ける)。記録には置き換える前の値を残す。
+    /// </summary>
+    public Dictionary<string, string>? Env { get; set; }
 }
 
 /// <summary>

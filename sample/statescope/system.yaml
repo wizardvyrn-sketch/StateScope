@@ -103,3 +103,7 @@ commands:
     run: 'if exist runs\sample.db del /q runs\sample.db'
     timeout: 10s
     attached: { terminal: server, http: "POST http://localhost:5080/api/reset" }
+  # 1.61A: 確認(シナリオのステップの check)に使うスクリプト。True / False を出す(PowerShell の -File は $false でも終了コード 0 なので pass: "true")
+  ticket-stored:
+    run: 'powershell -NoProfile -ExecutionPolicy Bypass -File checks\ticket-stored.ps1'
+    timeout: 15s

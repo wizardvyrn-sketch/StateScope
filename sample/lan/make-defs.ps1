@@ -76,6 +76,9 @@ $header = @(
 if (Test-Path $out) { Get-ChildItem -LiteralPath $out -Force | Where-Object { @('runs', 'secrets') -notcontains $_.Name } | Remove-Item -Recurse -Force }
 New-Item -ItemType Directory -Force $out | Out-Null
 foreach ($item in @('screens', 'model', 'scenarios')) { Copy-Item -Recurse -Force (Join-Path $Defs $item) (Join-Path $out $item) }
+# 1.61A: scripts that scenario checks run (commands in system.yaml point at checks\ relative to the definitions folder).
+# They run on the host (this PC), where the server is, so localhost in them stays right
+if (Test-Path (Join-Path $Defs 'checks')) { Copy-Item -Recurse -Force (Join-Path $Defs 'checks') (Join-Path $out 'checks') }
 
 # 4. a scenario may replace a terminal's args (setup.launchWith). For a VM terminal, localhost there would be the VM
 #    itself (first real two-machine run: the display stayed disconnected; a one-machine rehearsal cannot show this)

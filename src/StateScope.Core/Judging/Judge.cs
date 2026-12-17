@@ -9,7 +9,7 @@ namespace StateScope.Core.Judging;
 /// <summary>判定の根拠1件。</summary>
 public sealed record Finding
 {
-    /// <summary>dialog(ダイアログの扱いの違反、1.45A)/ unreached / forbidden / undefined / constraint / action-failed / agent-lost / not-executed / unknown-state / at-start(観測の開始の前からあった、1.4A)/ agreement(一致の規則の違反、1.6A)/ constraint-open(期限の前に記録が終わって決められない制約、1.11A)</summary>
+    /// <summary>dialog(ダイアログの扱いの違反、1.45A)/ unreached / forbidden / undefined / constraint / action-failed / agent-lost / not-executed / unknown-state / at-start(観測の開始の前からあった、1.4A)/ agreement(一致の規則の違反、1.6A)/ constraint-open(期限の前に記録が終わって決められない制約、1.11A)/ check-failed(ステップの確認が不合格、1.61A)</summary>
     public required string Kind { get; init; }
     public string? Terminal { get; init; }
     public required DateTimeOffset At { get; init; }
@@ -521,6 +521,20 @@ public static partial class Judge
                 // 1.45A(D-1): ダイアログへの答え(data.handler)の失敗は dialog の指摘にする(上)
                 foreach (var a in tr.Events.Where(e => e.Step == idx && e.Ev is "action" or "launch" or "command" or "fault" && e.Ok == false && e.Data?["handler"] is null))
                     sf.Add(F("action-failed", a.Terminal, a.Rt, $"{a.Ev} failed on {a.Terminal ?? "host"}: {a.Error}"));
+                // 1.61A: ステップの確認。記録の check の結果だけで決める(再判定でコマンドを動かし直さない)
+                foreach (var c in tr.Events.Where(e => e.Step == idx && e.Ev == "check"))
+                {
+                    var name = (string?)c.Data?["name"] ?? "?";
+                    var reason = (string?)c.Data?["reason"] ?? "";
+                    int tries = c.Data?["tries"]?.GetValue<int>() ?? 1;
+                    var span = tries > 1 ? $" after {tries} tries" : "";
+                    var detail = new JsonObject { ["command"] = name, ["tries"] = tries, ["last"] = (string?)c.Data?["last"] };
+                    switch ((string?)c.Data?["result"])
+                    {
+                        case "fail": sf.Add(F("check-failed", null, c.Rt, $"check {name} failed{span}: {reason}", detail)); break;
+                        case "error": sf.Add(F("action-failed", null, c.Rt, $"check {name} could not decide{span}: {reason}", detail)); break;
+                    }
+                }
                 if (step.Reach is not null)
                 {
                     var rterm = step.Reach.Terminal ?? step.On ?? "";
@@ -673,7 +687,7 @@ public static partial class Judge
     private static Verdict StepResult(List<Finding> f)
     {
         if (f.Any(x => x.Kind is "action-failed" or "agent-lost")) return Verdict.Aborted;
-        if (f.Any(x => x.Kind is "unreached" or "forbidden" or "constraint" or "agreement" or "unknown-state" or "dialog")) return Verdict.Fail;
+        if (f.Any(x => x.Kind is "unreached" or "forbidden" or "constraint" or "agreement" or "unknown-state" or "dialog" or "check-failed")) return Verdict.Fail;
         if (f.Any(x => x.Kind is "undefined" or "at-start" or "constraint-open")) return Verdict.NeedsReview;
         return Verdict.Pass;
     }
@@ -1062,6 +1076,7 @@ public static partial class Judge
         if (s.Quiet is not null) parts.Add($"quiet {s.Quiet}");
         if (s.Hold is not null) parts.Add($"hold {s.Hold}");
         if (s.OnlyIn is not null) parts.Add($"only in {s.On}.{s.OnlyIn}");
+        if (s.Check is not null) parts.Add($"check {s.Check.Command}");
         return string.Join(" → ", parts);
     }
 

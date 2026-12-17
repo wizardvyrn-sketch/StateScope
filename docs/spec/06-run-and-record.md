@@ -71,6 +71,7 @@
 | `run.start` / `run.end` | 実行 ID、システム名、版、モデルのハッシュ、定義フォルダ、ラベル（仕込んだバグなど）、シナリオの一覧 |
 | `preflight`, `clock`, `agent.lost`, `agent.reconnected`, `gap` | 接続、事前診断、時計のずれ、切断、連番の飛び |
 | `scenario.start` / `scenario.end` | シナリオの定義（そのまま）、中断したか、所要時間 |
+| `check` | 1.61A: ステップの確認（04 §4.4）。`data`: `name`・`pass`・`result`（pass / fail / error）・`reason`・`tries`・`exitCode`・`last`（標準出力の最後の空でない行、200 字まで）・`ms`・`attempts[]`（回ごとの `result`・`exitCode`・`ms`）・`env`（置き換える前の値。`${secret:}` はそのまま）。**標準出力の全文・標準エラーは書かない**（対象のデータが入りうる）。`ok` は合格のときだけ true |
 | `command`, `launch`, `close` | 初期化コマンド、起動（pid、ブラウザの版）、終了。1.30A（T-3）: `command` に `exitCode`（HTTP なら `status`）、`stdout`、`stderr`（それぞれ最後の 2,000 文字。空なら書かない）。`launch` に、シナリオの `launchWith` を使ったときは `launchWith`（`args` = 書いたままの形、`env` = 名前の一覧。値は書かない） |
 | `step.start` / `step.end` | ステップの定義、実行中の結果（reached / timeout / done / action-failed / agent-lost。1.35A: gave-up = giveUpAfter であきらめた、stopped = 不合格の確定で止めた） |
 | `reach.giveup`（1.35A） | 到達を早めにあきらめた時点（`term`、`data` = `state` / `after` / `quietMs` / `mismatches`）。判定はこの時点までで到達を判定する |

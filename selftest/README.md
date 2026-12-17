@@ -35,7 +35,7 @@ powershell -ExecutionPolicy Bypass -File scripts/selftest.ps1 -Refresh   # 版�
 | `desktop-run` | 画面からサンプルの `name-hash` を流して合格が出る。実行の一覧の行（`all: true` の要素 `rowIds` / `rowStatus`）が、流す前は 0 行、終わると `[name-hash]` / `[PASS]`。制約: 実行が試験対象のエージェントにつながる（`host connected` のログ） |
 | `desktop-stop` | 全部を流して途中で止めると、後始末して結果が出る |
 | `live` | 端末の今で試験対象のエージェントにつなぎ、状態の表示が LIVE VIEW になり、切ると戻る |
-| `review` | 仕分けの画面に記録が並び、判定し直しの出力が出る |
+| `review` | 画面から `name-hash` を流して判定のある実行を作り（1.61B）、仕分けの画面に記録が並び、判定し直しの出力が出る |
 | `desktop-fail-stop`（1.35A） | 画面から、仕込んだバグ（サンプルの `flash-dialog`、画面の起動に `SAMPLE_BUGS` を重ねる）入りの `register` を流すと、不合格が確定したところで止まり（`stopOnFailure`）、出力に止めた理由（`[stopped: reception: forbidden state …]`）と `not executed (stopped)`、一覧の行が `[FAIL]`。**不合格の流れを通る唯一のシナリオ**（ほかの 6 つは合格する実行だけを見る）。単体テストは記録からの判定だけを見るので、Runner が実際に待ちを打ち切り、理由を残すことはここで見る |
 
 画面の文言（`STATUS // IDLE` など）は英語で起動して比べる（`Strings/en.json`）。
@@ -88,6 +88,12 @@ powershell -ExecutionPolicy Bypass -File scripts/selftest.ps1 -Refresh   # 版�
 | R3 エージェントが押せるまで待たない（X-5） | **捕まえた**（バグ無しの `server-restart` が 3.4 秒で中断、`UNEXPECTED: server-restart`） |
 
 M8（借りた端末の案内）はまだどの関門にも無い。
+
+## 見つけたこと（1.61B）
+
+- `lang` の実行 → 設定の切り替えで、どの画面でもない時間が 0.42〜0.58 秒ある（窓の題名が変わらず、ページは要素で決めるため。前の要素が消えたあと、次の要素を探し当てるまで）。1.40A の記録から既定の 500ms をまたいで要確認が出たり出なかったりしていた。製品の不具合ではないので、`model/desktop.yaml` の `undefinedSettle` を 1s にした。**1 秒未満の未定義の状態は、自己試験では拾わない**。
+- `review` は、手元に残った過去の実行の記録に頼っていた（要確認の指摘がある実行が、一覧の 200 件から外れると、判定の無い中断の記録が開いて落ちる。記録の無い PC でも同じ）。先に判定のある実行を 1 本作る形にした。
+- テスター版が 1.49A から作り直されていなかった（版のコミット後の `-Refresh` の抜け）。
 
 ## テスター版の制約（今のテスター版に合わせた回避）
 

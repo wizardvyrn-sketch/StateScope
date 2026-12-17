@@ -54,7 +54,7 @@ Publish 'sample/Display/Sample.Display.csproj' (Join-Path $pkg 'sample/apps/Disp
 Publish 'sample/Cropper/Sample.Cropper.csproj' (Join-Path $pkg 'sample/apps/Cropper')
 $defsSrc = Join-Path $root 'sample/statescope'
 $defsDst = Join-Path $pkg 'sample/statescope'
-foreach ($item in @('system.yaml', 'screens', 'model', 'scenarios')) { Copy-Into (Join-Path $defsSrc $item) (Join-Path $defsDst $item) }
+foreach ($item in @('system.yaml', 'screens', 'model', 'scenarios', 'checks')) { Copy-Into (Join-Path $defsSrc $item) (Join-Path $defsDst $item) }
 # the package keeps the sample executables under sample/apps/ (the repository uses each project's bin/Debug)
 $sys = Join-Path $defsDst 'system.yaml'
 $text = [IO.File]::ReadAllText($sys)

@@ -32,6 +32,9 @@ public sealed partial class DefinitionSet
     [GeneratedRegex(@"\$\{(env:(?<env>[A-Za-z_][A-Za-z0-9_]*)|(?<defs>defs))\}")]
     private static partial Regex Placeholder();
 
+    [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*$")]
+    private static partial Regex EnvName();
+
     public static DefinitionSet Load(string root, Func<string, string?>? env = null)
     {
         env ??= Environment.GetEnvironmentVariable;
@@ -448,7 +451,7 @@ public sealed partial class DefinitionSet
                         var sub = st.Parallel[j];
                         string pw = $"{sw} parallel {j + 1}";
                         if (sub.On is not null && !terms.ContainsKey(sub.On)) errors.Add($"{pw}: unknown terminal '{sub.On}'");
-                        if (sub.Reach is not null || sub.Capture is not null || sub.Parallel is not null || sub.Quiet is not null || sub.Hold is not null)
+                        if (sub.Reach is not null || sub.Capture is not null || sub.Parallel is not null || sub.Quiet is not null || sub.Hold is not null || sub.Check is not null)
                             errors.Add($"{pw}: only on, do, wait, onlyIn and note are allowed inside parallel (write reach on the parallel step)");
                         if (sub.Do is not null) Do(sub, pw);
                         if (sub.OnlyIn is not null)
@@ -495,7 +498,8 @@ public sealed partial class DefinitionSet
                 }
                 if (st.Capture is not null && (st.Reach?.Terminal ?? st.On) is null) errors.Add($"{sw}: capture needs a terminal");
                 if (st.Wait is not null) Dur(st.Wait, sw + ": wait");
-                if (st.Do is null && st.Reach is null && st.Wait is null && st.Capture is null && st.Parallel is null && st.Quiet is null && st.Hold is null) errors.Add($"{sw}: empty step");
+                if (st.Check is not null) Check(st.Check, sw + ": check");
+                if (st.Do is null && st.Reach is null && st.Wait is null && st.Capture is null && st.Parallel is null && st.Quiet is null && st.Hold is null && st.Check is null) errors.Add($"{sw}: empty step");
             }
             if (s.Explore is { } ex)
             {
@@ -590,6 +594,23 @@ public sealed partial class DefinitionSet
             var (kind, term) = d.Restart is not null ? ("restart", d.Restart) : ("kill", d.Kill!);
             if (!System.Terminals.TryGetValue(term, out var td)) errors.Add($"{where}: {kind}: unknown terminal '{term}'");
             else if (!td.Faults.Contains(kind)) errors.Add($"{where}: {kind} is not allowed for terminal '{term}' (add it to faults in system.yaml)");
+        }
+
+        // 1.61A: ステップの確認。実行してよいのは commands に書いた run だけ(http は合否を返さない)
+        void Check(CheckDef c, string where)
+        {
+            if (!System.Commands.TryGetValue(c.Command, out var cmd)) errors.Add($"{where}: '{c.Command}' is not an allowed command in system.yaml");
+            else if (cmd.Run is null) errors.Add($"{where}: command '{c.Command}' needs run (an http command cannot decide a check)");
+            if (!Judging.CheckRule.IsValidPass(c.Pass)) errors.Add($"{where}: pass must be exit0 or true (was '{c.Pass}')");
+            Dur(c.Within, where + ".within");
+            if (c.Every is not null && (!Duration.TryParse(c.Every, out var every) || every <= TimeSpan.Zero)) errors.Add($"{where}.every: must be a positive duration");
+            foreach (var (name, value) in c.Env ?? new())
+            {
+                if (!EnvName().IsMatch(name)) errors.Add($"{where}.env: '{name}' is not an environment variable name (letters, digits, _)");
+                foreach (var secret in Secrets.Names(value).Distinct(StringComparer.Ordinal))
+                    if (!File.Exists(Path.Combine(Root, Secrets.RelativePath(secret))))
+                        errors.Add($"{where}.env: secret '{secret}' not found (secrets/{secret}; secrets/ is not in Git, create it on each machine)");
+            }
         }
 
         void Dur(string? text, string where)

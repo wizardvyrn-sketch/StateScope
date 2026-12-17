@@ -17,4 +17,7 @@ steps:
     capture: { num: lblNumber.value }
   - note: 表示端末に1件だけ出る
     reach: { terminal: display, state: Listing, within: 3s, expect: { lstWaiting.count: 1 } }
+  # 1.61A: 画面に出ない所(サーバーの記録)をスクリプトで確かめる。番号は環境変数で渡す
+  - note: サーバーに待ちの券が1件だけ
+    check: { command: ticket-stored, pass: "true", within: 3s, env: { TICKET: "${num}" } }
   - { wait: 2s, note: 端末間の制約の期限まで待つ }

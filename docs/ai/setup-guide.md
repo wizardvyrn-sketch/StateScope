@@ -336,7 +336,7 @@ steps:
   - { wait: 2s, continueOnFailure: false }
 explore: { steps: 30, seed: 1, terminals: [app], parallel: 0.2, faults: [{ restart: server }], faultRate: 0.05, quiet: 500ms, stopOnFailure: true }
 ```
-Order inside a step: `wait` → `onlyIn` → `do` (`expand` → `type` → `select` → `addSelect` → `click` → `collapse`; `expand` / `collapse` / `addSelect` on uia terminals only, 1.39A) → `parallel` → `quiet` → `reach` → `capture` → `hold`.
+Order inside a step: `wait` → `onlyIn` → `do` (`expand` → `type` → `select` → `addSelect` → `click` → `collapse`; `expand` / `collapse` / `addSelect` on uia terminals only, 1.39A) → `parallel` → `quiet` → `reach` → `capture` → `check` → `hold`. `check` (1.61A) runs a `commands` entry on the host and decides pass / fail from it: `check: { command: name, pass: exit0 | true, within: 5s, every: 1s, env: { TICKET: "${num}" } }` (`exit0`, the default: exit code 0 = pass, 1 = fail; `true`: the last line of standard output is True / False — use it for PowerShell, whose `-File` exits 0 even for `$false`). Pass screen values through `env` only. Use a check for what the screen does not show (a database row, a file).
 
 ---
 

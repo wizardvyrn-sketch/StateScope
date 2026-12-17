@@ -275,6 +275,7 @@ public static class Reporter
         "step.start" => $"step {e.Step} start",
         "step.end" => $"step {e.Step} end: {e.Data?["outcome"]}",
         "launch" or "close" or "command" => $"{e.Ev} {(e.Ok == true ? "ok" : "FAILED: " + e.Error)} {e.Data?.ToJsonString()}",
+        "check" => $"check {e.Data?["name"]} {e.Data?["result"]} ({e.Data?["tries"]} tries): {e.Data?["reason"]}{(e.Data?["last"] is { } last ? $" last line \"{last}\"" : "")}",
         _ => $"{e.Ev} {e.Error} {e.Data?.ToJsonString()}".Trim(),
     };
 }

@@ -36,7 +36,7 @@ public sealed record KnownResult
 public static class KnownIssues
 {
     /// <summary>指摘の種類(spec 05 の表)。known.yaml の kind の検証に使う。</summary>
-    public static readonly string[] Kinds = ["action-failed", "agent-lost", "unreached", "forbidden", "constraint", "constraint-open", "unknown-state", "dialog", "undefined", "at-start", "agreement"];
+    public static readonly string[] Kinds = ["action-failed", "agent-lost", "unreached", "forbidden", "constraint", "constraint-open", "unknown-state", "dialog", "undefined", "at-start", "agreement", "check-failed"];
 
     public static KnownResult Apply(RunJudgement j, KnownDef? known, DateOnly today)
     {

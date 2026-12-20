@@ -19,7 +19,7 @@ sealed record Observation(string? Screen, string? Dialog, Dictionary<string, Jso
 /// Window = その間に開いた窓の記述。Method = "win32"(標準のダイアログのボタンを WM_COMMAND で押した、X-10)。
 /// 1.41A(N-1): FindMs = 要素を探し押せると分かるまで(UIA、待ちを含む)、CallMs = 呼び出しの時間(03 の act)。
 /// </summary>
-sealed record ActResult(int WaitedMs, bool Pending = false, string? Window = null, string? Method = null, int? FindMs = null, int? CallMs = null, bool Reused = false);
+sealed record ActResult(int WaitedMs, bool Pending = false, string? Window = null, string? Method = null, int? FindMs = null, int? CallMs = null, bool Reused = false, int? ViaAncestor = null);
 
 /// <summary>
 /// 1.43A(N-3): 準備した操作。要素を探し押せると確かめたところまで(FindMs / WaitedMs / Reused)。Call で呼ぶ。
@@ -171,6 +171,7 @@ sealed class TerminalRuntime : IDisposable
             "uia" => throw new ArgumentException("adapter 'uia' needs a Windows agent (this agent runs on " + System.Runtime.InteropServices.RuntimeInformation.OSDescription + ")"),
 #endif
             "web" => new WebAdapter(config),
+            "android" => new AndroidAdapter(config),   // 1.62A(Windows・Linux の両方)
 #if WINDOWS
             "atspi" => throw new ArgumentException("adapter 'atspi' needs a Linux agent"),
 #else
@@ -295,7 +296,7 @@ sealed class TerminalRuntime : IDisposable
     /// </summary>
     public async Task<JsonNode?> PrepareAsync(string action, string key, string? text, TimeSpan wait, IReadOnlyDictionary<string, TimeSpan>? dialogWaits = null)
     {
-        if (action is "probe" or "goto" or "reload") throw new InvalidOperationException($"{action} cannot be prepared (sync works only for element actions)");
+        if (action is "probe" or "goto" or "reload" or "back") throw new InvalidOperationException($"{action} cannot be prepared (sync works only for element actions)");
         Interlocked.Exchange(ref _prepared, null);
         var p = await _adapter.PrepareAsync(action, key, text, wait, dialogWaits);
         Interlocked.Exchange(ref _prepared, p);
@@ -335,6 +336,7 @@ sealed class TerminalRuntime : IDisposable
         if (r.Pending) res["pending"] = true;
         if (r.Window is not null) res["window"] = r.Window;
         if (r.Method is not null) res["method"] = r.Method;
+        if (r.ViaAncestor is { } via) res["viaAncestor"] = via;   // 1.62A(android、検討 Q-8): 押せる祖先へ上って押した段数
         return res;
     }
 

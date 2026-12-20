@@ -1,4 +1,4 @@
-# 10. デスクトップ画面（StateScope Desktop、1.1A、アイコン 1.2A）
+# 10. デスクトップ画面（StateScope Desktop、1.1A、アイコン 1.2A・1.63C）
 
 ホストの機能を、コマンドを打たずに使うための Windows の画面。CLI（`statescope`）と MCP サーバーはそのまま残り、画面は同じ処理を呼ぶだけ（画面専用の実行経路や判定は作らない）。
 
@@ -35,7 +35,7 @@
 
 - 角は丸めない。奥行きは影ではなく線。16px のグリッドを背景に敷く。光る効果は1パネルに1つまで。
 - 書体: 見出し Oxanium Bold、ラベル（等幅・大文字・字間広め）と数値・ID・ログは Share Tech Mono（どちらも SIL OFL 1.1、exe に同梱、`THIRD-PARTY-NOTICES.md`）。本文は Windows 標準の **BIZ UDPゴシック**（英語表示では Segoe UI 系、[仮案-27]）。
-- アイコン（1.2A）: `assets/icon/`（原画 `master.png`、`icon-<N>.png`、`StateScope.ico`（16〜256 の 11 サイズ））。`scripts/make_icons.py <アイコンシート>` で原画を切り抜き（角の外を透明にし、正方形にそろえる）、各サイズは原画を縮めて作る（シートの小さい見本は表示どおりの画素数ではないため使わない。48 以下は軽く輪郭を立てる）。使う所: 3つの exe のアイコン、画面のウィンドウ（タスクバー）、ヘッダーの左（24px）、起動画面（96px）、エージェントのトレイ（埋め込みの .ico から小アイコンの大きさ）。
+- アイコン（1.2A、1.63C で簡素な絵に差し替え: ノート PC と回る矢印 1 つ）: `assets/icon/`（原画 `master.png` 1180px、`icon-<N>.png`、`StateScope.ico`（16〜256 の 11 サイズ））。`scripts/make_icons.py <原画の元の絵>`（1254px・白地の 1 枚）で原画を切り抜き（角の外を透明にし、正方形にそろえる。角は半径約 292px）、各サイズは原画を縮めて作る（48 以下は軽く輪郭を立てる）。使う所: 3つの exe のアイコン、画面のウィンドウ（タスクバー）、ヘッダーの左（24px）、起動画面（96px）、エージェントのトレイ（埋め込みの .ico から小アイコンの大きさ）。
 - ラベル・状態の札・コンソールなどの「端末の表示」は英語の大文字のまま（`RESULT // PASS`、`STATUS // RUNNING`）。説明の文は表示言語に従う。
 
 - 実装の決まり: 実行中のシナリオの一覧は `IsHitTestVisible=false` で触れないだけにする（`IsEnabled=false` だと文字が読めないほど薄くなる）。`CheckBox` の中身は `DockPanel` に置き、`TextBlock` に `TextWrapping` を付ける（横の `StackPanel` だと折り返さずに切れる）。UIA で読む一覧（`ListBox`）は仮想化しない（`VirtualizingPanel.IsVirtualizing="False"`。画面の外の項目が UIA から見えないため、1.12A）。要素には `x:Name` を付け、ページをまたいで重ねない（エージェントは ID で読む）。

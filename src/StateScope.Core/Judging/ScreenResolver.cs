@@ -13,12 +13,13 @@ public sealed record DialogWindow(string Title, string ClassName, Func<string> T
 public static class ScreenResolver
 {
     /// <summary>上から順に調べ、最初に当てはまった画面 ID。無ければ null。</summary>
-    public static string? Resolve(IReadOnlyList<ScreenRule> rules, string? title, string? url, Func<string, bool> exists)
+    public static string? Resolve(IReadOnlyList<ScreenRule> rules, string? title, string? url, Func<string, bool> exists, string? activity = null)
     {
         foreach (var r in rules)
         {
             if (r.Title is not null && (title is null || !Regex.IsMatch(title, r.Title))) continue;
             if (r.Url is not null && (url is null || !Regex.IsMatch(url, r.Url))) continue;
+            if (r.Activity is not null && (activity is null || !Regex.IsMatch(activity, r.Activity))) continue;   // 1.62A(android)
             if (!r.Exists.All(exists)) continue;
             return r.Id;
         }

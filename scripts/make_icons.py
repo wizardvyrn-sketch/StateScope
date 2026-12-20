@@ -1,10 +1,9 @@
-"""Make the app icons (PNG per size + Windows .ico) from the icon sheet.
+"""Make the app icons (PNG per size + Windows .ico) from the source icon image.
 
-The sheet has one large master icon on the left and smaller previews on the
-right. The previews are not at their labelled pixel sizes, so every size is
-made by downscaling the master (better quality than cropping the previews).
+The source (1.63C) is one 1254x1254 icon on a white background: a rounded
+square with large corners. Every size is made by downscaling the cropped master.
 
-    python -X utf8 scripts/make_icons.py <IconSheet.png>   # crop the master from the sheet, then make the sizes
+    python -X utf8 scripts/make_icons.py <icon-source.webp|png>   # crop the master from the source, then make the sizes
     python -X utf8 scripts/make_icons.py                   # remake the sizes from assets/icon/master.png
 
 Output: assets/icon/master.png, assets/icon/icon-<N>.png, assets/icon/StateScope.ico
@@ -19,9 +18,11 @@ from PIL import Image, ImageDraw, ImageFilter
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "assets" / "icon"
 
-# The master icon on the sheet (1536x646): the rounded square's outer border, measured from the pixels.
-MASTER_BOX = (14, 21, 616, 639)  # left, top, right (exclusive), bottom (exclusive) -> 602 x 618
-CORNER_RADIUS = 58
+# The icon in the source (1254x1254): the rounded square's outer border, measured from the pixels
+# (first / last non-white pixel; the corner fits a circle of radius ~294). Inset by 2 px so no white fringe stays.
+SOURCE_SIZE = (1254, 1254)
+MASTER_BOX = (38, 38, 1214, 1218)  # left, top, right (exclusive), bottom (exclusive) -> 1176 x 1180
+CORNER_RADIUS = 292
 SUPERSAMPLE = 4
 
 # Windows icon sizes (.ico holds up to 256) and other common sizes (PNG only).
@@ -31,11 +32,11 @@ PNG_SIZES = sorted(set(ICO_SIZES + [192, 512]))
 
 def crop_master(sheet_path: Path) -> Image.Image:
     sheet = Image.open(sheet_path).convert("RGBA")
-    if sheet.size != (1536, 646):
-        raise SystemExit(f"unexpected sheet size {sheet.size}; measure MASTER_BOX again")
+    if sheet.size != SOURCE_SIZE:
+        raise SystemExit(f"unexpected source size {sheet.size}; measure MASTER_BOX and CORNER_RADIUS again")
     icon = sheet.crop(MASTER_BOX)
     w, h = icon.size
-    # Outside the rounded corners is the sheet's background: make it transparent (anti-aliased mask).
+    # Outside the rounded corners is the source's background: make it transparent (anti-aliased mask).
     mask = Image.new("L", (w * SUPERSAMPLE, h * SUPERSAMPLE), 0)
     ImageDraw.Draw(mask).rounded_rectangle(
         (0, 0, w * SUPERSAMPLE - 1, h * SUPERSAMPLE - 1), radius=CORNER_RADIUS * SUPERSAMPLE, fill=255

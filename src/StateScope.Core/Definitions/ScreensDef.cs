@@ -42,6 +42,9 @@ public sealed class ScreenRule
     /// <summary>URL の正規表現(web)。</summary>
     public string? Url { get; set; }
 
+    /// <summary>1.62A(android): 前面の Activity のクラス名の正規表現(橋渡しの窓の一覧の activity)。</summary>
+    public string? Activity { get; set; }
+
     /// <summary>存在しなければならない要素。</summary>
     public List<string> Exists { get; set; } = new();
 }
@@ -114,6 +117,11 @@ public sealed class ElementDef
 
     /// <summary>1.40A(W-10、uia): id / name / path で指した表(Grid パターン)の中のセル 1 つ([仮案-73])。</summary>
     public CellDef? Cell { get; set; }
+
+    /// <summary>
+    /// 1.62A(android、検討の Q-8): click で、要素そのものが押せないときに押せる祖先へ上らない(既定は 3 段まで上り、結果に viaAncestor を書く)。
+    /// </summary>
+    public bool Exact { get; set; }
 }
 
 /// <summary>表のセルの指し方(1.40A、W-10)。行・列とも、0 からの番号か名前(行は項目の名前、列は見出しの文字)。</summary>

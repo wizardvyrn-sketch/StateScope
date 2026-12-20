@@ -79,6 +79,9 @@ public sealed record TerminalConfig
 
     /// <summary>データ源(adapter: http、1.6A)。</summary>
     public HttpSourceDef? Http { get; init; }
+
+    /// <summary>1.62A(adapter: android)。</summary>
+    public AndroidDef? Android { get; init; }
     public required ScreensDef Screens { get; init; }
 
     /// <summary>読む「要素.属性」のキー。</summary>

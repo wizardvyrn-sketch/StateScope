@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="id" name="status" />
+    <item type="id" name="btn_ok" />
+    <item type="id" name="edit_name" />
+    <item type="id" name="chk_agree" />
+    <item type="id" name="spin" />
+    <item type="id" name="btn_list" />
+    <item type="id" name="btn_dialog" />
+    <item type="id" name="btn_flash" />
+    <item type="id" name="btn_perm" />
+    <item type="id" name="btn_anr" />
+    <item type="id" name="btn_crash" />
+    <item type="id" name="bulk" />
+    <item type="id" name="list_header" />
+    <item type="id" name="list_view" />
+</resources>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application
+        android:label="A1 Measure"
+        android:allowBackup="false"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity android:name=".ComposeActivity" android:exported="true" />
+        <activity android:name=".RvActivity" android:exported="true" />
+        <activity android:name=".StaleActivity" android:exported="true" />
+        <activity android:name=".AnrActivity" android:exported="true" />
+        <activity android:name=".DynActivity" android:exported="true" />
+        <activity android:name=".ScenarioActivity" android:exported="true" />
+    </application>
+</manifest>

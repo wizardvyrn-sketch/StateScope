@@ -1,0 +1,12 @@
+# 見本アプリのあるべき状態: 名前を入れて挨拶、確認のダイアログ、2 つ目の画面
+schema: 1
+terminals:
+  phone:
+    states:
+      Start:     { screen: Form, expect: { txt_greeting.text: "Hello, nobody", txt_confirmed.text: not confirmed } }
+      Greeted:   { screen: Form, expect: { txt_greeting.text: { pattern: "^Hello, .+" }, txt_confirmed.text: not confirmed } }
+      Asking:    { dialog: ConfirmDialog }
+      Confirmed: { screen: Form, expect: { txt_confirmed.text: confirmed } }
+      ListShown: { screen: List }
+    forbidden:
+      - { process: crashed, name: crash }

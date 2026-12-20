@@ -91,6 +91,9 @@ public sealed class TerminalDef
     /// <summary>データ源(adapter: http、1.6A)の読み方。</summary>
     public HttpSourceDef? Http { get; set; }
 
+    /// <summary>1.62A(adapter: android): エミュレータと対象のパッケージ。</summary>
+    public AndroidDef? Android { get; set; }
+
     /// <summary>参照要素のポーリング周期。既定 100ms([仮案-04])。</summary>
     public string? Poll { get; set; }
 
@@ -267,4 +270,29 @@ public sealed class AttachedCommandDef
     public string? Run { get; set; }
 
     public string? Http { get; set; }
+}
+
+/// <summary>
+/// 1.62A(adapter: android、検討 docs/proposals/android-support-2026-12-19.md): エミュレータの上の対象アプリ。
+/// エージェントは adb でつなぎ、エミュレータの中の StateScope の橋渡し(テスト用 APK)で読み・操作する(対象のアプリには何も入れない)。
+/// </summary>
+public sealed class AndroidDef
+{
+    /// <summary>adb の端末の名前(<c>emulator-5554</c>)。動いているエミュレータを使う。</summary>
+    public string? Serial { get; set; }
+
+    /// <summary>AVD の名前。書くとエージェントがエミュレータを窓なしで起動する(serial と両方なら、起動したものをその名前で待つ)。</summary>
+    public string? Avd { get; set; }
+
+    /// <summary>対象のアプリのパッケージ名(必須)。</summary>
+    public string Package { get; set; } = "";
+
+    /// <summary>起動する Activity(<c>.MainActivity</c> か完全な名前)。書かなければパッケージの既定の起動 Activity。</summary>
+    public string? Activity { get; set; }
+
+    /// <summary>橋渡しの導入: auto(無い・版が違えば入れる、既定)/ off(入れない。無ければ構成の誤り)。</summary>
+    public string Bridge { get; set; } = "auto";
+
+    /// <summary>起動を待つ上限(既定 30s)。エミュレータの起動は別に 180s。</summary>
+    public string? Ready { get; set; }
 }

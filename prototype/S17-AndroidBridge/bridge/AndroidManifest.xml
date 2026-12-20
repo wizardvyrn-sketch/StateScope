@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.statescope.bridge">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application android:label="StateScope Bridge (S-17)" android:allowBackup="false" />
+    <instrumentation android:name=".Bridge" android:targetPackage="dev.statescope.bridge" android:label="StateScope Bridge" />
+</manifest>

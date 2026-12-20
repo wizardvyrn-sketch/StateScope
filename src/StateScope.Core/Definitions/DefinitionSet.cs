@@ -169,7 +169,21 @@ public sealed partial class DefinitionSet
                     if (lt.Adapter != t.Adapter) errors.Add($"system.yaml: terminal '{name}': like: '{like}' uses adapter {lt.Adapter}, this terminal {t.Adapter} (screens and model must be read the same way)");
                 }
             }
-            if (t.Adapter is not ("uia" or "atspi" or "web" or "log" or "http")) errors.Add($"system.yaml: terminal '{name}': adapter must be uia, atspi, web, log or http");
+            if (t.Adapter is not ("uia" or "atspi" or "web" or "log" or "http" or "android")) errors.Add($"system.yaml: terminal '{name}': adapter must be uia, atspi, web, log, http or android");
+            // 1.62A(android): エミュレータ(serial か avd)と対象のパッケージ。launch は使わない
+            if (t.Adapter == "android")
+            {
+                if (t.Android is not { } ad) errors.Add($"system.yaml: terminal '{name}': android terminal needs android (package, and serial or avd)");
+                else
+                {
+                    if (string.IsNullOrWhiteSpace(ad.Package)) errors.Add($"system.yaml: terminal '{name}': android.package is required");
+                    if (string.IsNullOrWhiteSpace(ad.Serial) && string.IsNullOrWhiteSpace(ad.Avd)) errors.Add($"system.yaml: terminal '{name}': android needs serial (a running emulator) or avd (the agent starts it)");
+                    if (ad.Bridge is not ("auto" or "off")) errors.Add($"system.yaml: terminal '{name}': android.bridge must be auto or off");
+                    Dur(ad.Ready, $"system.yaml: terminal '{name}': android.ready");
+                }
+                if (t.Launch is not null) errors.Add($"system.yaml: terminal '{name}': android terminals start the app from android.package (remove launch)");
+            }
+            else if (t.Android is not null) errors.Add($"system.yaml: terminal '{name}': android is for android terminals");
             if (t.Adapter == "http")
             {
                 if (t.Http is null) errors.Add($"system.yaml: terminal '{name}': http terminal needs http");
@@ -231,15 +245,25 @@ public sealed partial class DefinitionSet
                 var adapter = terms.TryGetValue(s.Terminal, out var st) ? st.Adapter : null;
                 if (adapter == "web" && ed.Css is null)
                     errors.Add($"screens/{s.Terminal}: element '{en}': all: true on a web terminal needs css");
-                else if (adapter is not null and not "web" and not "uia" and not "atspi")
-                    errors.Add($"screens/{s.Terminal}: element '{en}': all: true works with web, uia and atspi elements");
+                else if (adapter is not null and not "web" and not "uia" and not "atspi" and not "android")
+                    errors.Add($"screens/{s.Terminal}: element '{en}': all: true works with web, uia, atspi and android elements");
             }
             foreach (var r in s.Screens)
             {
                 Regex(r.Title, $"screens/{s.Terminal}: screen '{r.Id}': title");
                 Regex(r.Url, $"screens/{s.Terminal}: screen '{r.Id}': url");
+                Regex(r.Activity, $"screens/{s.Terminal}: screen '{r.Id}': activity");
             }
             var sAdapter = terms.TryGetValue(s.Terminal, out var sTerm) ? sTerm.Adapter : null;
+            // 1.62A(android): activity の規則と exact は android だけ。system. で始まるダイアログの ID は組み込みの名前に取っておく
+            if (sAdapter is not null and not "android")
+            {
+                foreach (var r in s.Screens.Where(r => r.Activity is not null)) errors.Add($"screens/{s.Terminal}: screen '{r.Id}': activity works with android terminals");
+                foreach (var (en, _) in s.Elements.Where(p => p.Value.Exact)) errors.Add($"screens/{s.Terminal}: element '{en}': exact works with android terminals");
+            }
+            if (sAdapter == "android")
+                foreach (var dr in s.Dialogs.Where(x => x.Id.StartsWith("system.", StringComparison.Ordinal)))
+                    errors.Add($"screens/{s.Terminal}: dialog '{dr.Id}': ids starting with 'system.' are built in on android terminals ({string.Join(", ", Android.AndroidWindows.BuiltInDialogs)})");
             foreach (var d in s.Dialogs)
             {
                 Regex(d.Title, $"screens/{s.Terminal}: dialog '{d.Id}': title");
@@ -248,8 +272,8 @@ public sealed partial class DefinitionSet
                 if (d.Title is null && d.Class is null && d.Text is null) errors.Add($"screens/{s.Terminal}: dialog '{d.Id}' needs title, class or text");
                 if (d.Class is not null && sAdapter is not null and not "uia")
                     errors.Add($"screens/{s.Terminal}: dialog '{d.Id}': class works with uia terminals");
-                if (d.Text is not null && sAdapter is not null and not ("uia" or "atspi"))
-                    errors.Add($"screens/{s.Terminal}: dialog '{d.Id}': text works with uia and atspi terminals");
+                if (d.Text is not null && sAdapter is not null and not ("uia" or "atspi" or "android"))
+                    errors.Add($"screens/{s.Terminal}: dialog '{d.Id}': text works with uia, atspi and android terminals");
             }
             // 1.37A(X-4 / X-10): in(ダイアログの窓の下を探す)と button(標準のダイアログのボタン、Win32)
             foreach (var (en, ed) in s.Elements)
@@ -258,8 +282,9 @@ public sealed partial class DefinitionSet
                 if (en is "window" or "ui" or "process") errors.Add($"screens/{s.Terminal}: element name '{en}' is reserved ({en}.* is read by the agent)");
                 if (ed.In is { } inId)
                 {
-                    if (!s.Dialogs.Any(d => d.Id == inId)) errors.Add($"screens/{s.Terminal}: element '{en}': in '{inId}' is not a dialog of this terminal");
-                    if (sAdapter is not null and not ("uia" or "atspi")) errors.Add($"screens/{s.Terminal}: element '{en}': in works with uia and atspi terminals");
+                    if (!s.Dialogs.Any(d => d.Id == inId) && !(sAdapter == "android" && Android.AndroidWindows.BuiltInDialogs.Contains(inId)))
+                        errors.Add($"screens/{s.Terminal}: element '{en}': in '{inId}' is not a dialog of this terminal");
+                    if (sAdapter is not null and not ("uia" or "atspi" or "android")) errors.Add($"screens/{s.Terminal}: element '{en}': in works with uia, atspi and android terminals");
                 }
                 if (ed.Button is { } bid)
                 {
@@ -536,7 +561,7 @@ public sealed partial class DefinitionSet
             if (d.Probe is not null)
             {
                 // 1.31A(T-2): プローブへの命令は uia / log の端末だけ、単独で
-                if (d.HasElementAction || d.IsNavigation) errors.Add($"{sw}: write probe alone in 'do' (without click, type, select, goto or reload)");
+                if (d.HasElementAction || d.IsNavigation) errors.Add($"{sw}: write probe alone in 'do' (without click, type, select, goto, reload or back)");
                 if (string.IsNullOrWhiteSpace(d.Probe)) errors.Add($"{sw}: probe needs a command line");
                 if (st.On is not null && System.Terminals.TryGetValue(st.On, out var pt) && pt.Adapter is not ("uia" or "atspi" or "log"))
                     errors.Add($"{sw}: probe commands work only on uia / atspi / log terminals ('{st.On}' is {pt.Adapter})");   // 1.53A: atspi(Linux のプローブ)も
@@ -544,10 +569,10 @@ public sealed partial class DefinitionSet
             }
             if (d.IsNavigation)
             {
-                Navigation(d.Goto, d.Reload, d.HasElementAction, st.On, sw);
+                Navigation(d.Goto, d.Reload, d.HasElementAction, st.On, sw, d.Back);
                 return;
             }
-            if (!d.HasElementAction) errors.Add($"{sw}: 'do' needs click, type, select, goto, reload or probe");
+            if (!d.HasElementAction) errors.Add($"{sw}: 'do' needs click, type, select, goto, reload, back or probe");
             // 1.39A(W-6 / W-7): addSelect / expand / collapse は UIA の端末だけ
             if (d.HasUiaOnlyAction && st.On is not null && System.Terminals.TryGetValue(st.On, out var ut) && ut.Adapter != "uia")
                 errors.Add($"{sw}: addSelect, expand and collapse work only on uia terminals ('{st.On}' is {ut.Adapter})");
@@ -558,8 +583,9 @@ public sealed partial class DefinitionSet
         {
             if (handles.Count == 0) return;
             if (!terms.TryGetValue(term, out var td)) { errors.Add($"{where}: unknown terminal '{term}'"); return; }
-            if (td.Adapter is not ("uia" or "atspi")) errors.Add($"{where}: dialog handling works only on uia and atspi terminals ('{term}' is {td.Adapter})");   // 1.54A: atspi も
+            if (td.Adapter is not ("uia" or "atspi" or "android")) errors.Add($"{where}: dialog handling works only on uia, atspi and android terminals ('{term}' is {td.Adapter})");   // 1.54A: atspi も、1.62A: android も
             var known = Screens.TryGetValue(term, out var dsd) ? dsd.Dialogs.Select(d => d.Id).ToHashSet(StringComparer.Ordinal) : new HashSet<string>();
+            if (td.Adapter == "android") known.UnionWith(Android.AndroidWindows.BuiltInDialogs);   // 1.62A: system.anr / system.crash / system.permission
             foreach (var (id, h) in handles)
             {
                 string hw = $"{where}.{id}";
@@ -572,7 +598,7 @@ public sealed partial class DefinitionSet
                 if (h.Wait is not null && (!Duration.TryParse(h.Wait, out var wt) || wt <= TimeSpan.Zero)) errors.Add($"{hw}: wait must be a positive duration");
                 if (h.Do is { } d)
                 {
-                    if (d.IsFault || d.IsNavigation) errors.Add($"{hw}: do can click, type, select or send a probe command (not restart, kill, goto or reload)");
+                    if (d.IsFault || d.IsNavigation) errors.Add($"{hw}: do can click, type, select or send a probe command (not restart, kill, goto, reload or back)");
                     else if (d.Probe is not null && d.HasElementAction) errors.Add($"{hw}: write probe alone in do");
                     else if (d.Probe is null && !d.HasElementAction) errors.Add($"{hw}: do needs click, type, select or probe");
                 }
@@ -580,8 +606,16 @@ public sealed partial class DefinitionSet
         }
 
         // 1.23A / 1.24A(P-6): goto / reload は Web の端末だけ、単独で、秘密なし(シナリオの do と探索の操作で同じ決まり)
-        void Navigation(string? go, bool reload, bool others, string? term, string where)
+        void Navigation(string? go, bool reload, bool others, string? term, string where, bool back = false)
         {
+            if (back)
+            {
+                // 1.63B(android): back は android の端末だけ、単独で
+                if (others || go is not null || reload) errors.Add($"{where}: write back alone (without click, type, select, goto or reload)");
+                if (term is not null && System.Terminals.TryGetValue(term, out var bt) && bt.Adapter != "android")
+                    errors.Add($"{where}: back works only on android terminals ('{term}' is {bt.Adapter})");
+                return;
+            }
             if (others || (go is not null && reload)) errors.Add($"{where}: write goto or reload alone (without click, type, select or each other)");
             if (term is not null && System.Terminals.TryGetValue(term, out var nt) && nt.Adapter != "web")
                 errors.Add($"{where}: goto and reload work only on web terminals ('{term}' is {nt.Adapter})");

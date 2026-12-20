@@ -56,3 +56,6 @@ deploy/out/
 
 # 2 台構成の定義(sample/lan/make-defs.ps1 が作る。アドレスを含む)
 sample/statescope-lan/
+
+# Android bridge build output and its local signing key (android/bridge/build.py)
+android/bridge/out/

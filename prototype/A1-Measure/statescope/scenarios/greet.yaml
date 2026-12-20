@@ -1,0 +1,11 @@
+schema: 1
+scenario: greet
+title: 名前を入れて挨拶 → 確認のダイアログで OK → 2 つ目の画面へ(エミュレータの android 端末、1.63A の確かめ)
+setup:
+  launch: [phone]
+steps:
+  - { on: phone, reach: { state: Start, within: 15s } }
+  - { on: phone, do: { type: { fld_name: Alice }, click: btn_greet }, reach: { state: Greeted, within: 3s, expect: { txt_greeting.text: "Hello, Alice" } } }
+  - { on: phone, do: { click: btn_confirm }, reach: { state: Asking, within: 3s } }
+  - { on: phone, do: { click: btnOk }, reach: { state: Confirmed, within: 3s } }
+  - { on: phone, do: { click: btn_next }, reach: { state: ListShown, within: 3s } }

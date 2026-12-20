@@ -1,0 +1,15 @@
+# A-1 / 1.63A の確かめ用の小さな定義: エミュレータの上の見本アプリ(A1-Measure/sample)を、android の端末 1 つで流す。
+# 端末の serial は環境に合わせて変える。secrets/agent.token は `statescope token new secrets/agent.token` で作る(Git の対象外)。
+schema: 1
+name: a1-android-sample
+tokenFile: secrets/agent.token
+
+agents:
+  local: { address: "127.0.0.1:7700" }
+
+terminals:
+  phone:
+    agent: local
+    adapter: android
+    role: エミュレータの見本アプリ(画面 2 つ・ダイアログ 1 つ)
+    android: { serial: emulator-5554, package: dev.statescope.a1, activity: .ScenarioActivity, bridge: auto, ready: 30s }

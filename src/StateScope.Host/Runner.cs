@@ -409,6 +409,7 @@ public static class TerminalConfigs
             Launch = launch,
             Log = log,
             Http = t.Http,
+            Android = t.Android,   // 1.62A
             Screens = _defs.ScreensFor(name),
             Watch = _defs.WatchKeys(name).ToList(),
             Targets = _defs.ActionKeys(name).ToList(),
@@ -887,7 +888,7 @@ public sealed partial class Runner
                         data["pending"] = true;
                         if (r["window"] is { } win) data["window"] = win.GetValue<string>();
                     }
-                    if (r?["method"] is { } method) data["method"] = method.GetValue<string>();
+                    if (r?["method"] is { } method) data["method"] = method.GetValue<string>(); if (r?["viaAncestor"] is { } via) data["viaAncestor"] = via.GetValue<int>();
                     Write("action", term: step.On, op: action, ok: true, data: data);
                 }
                 catch (AgentException e)
@@ -1084,7 +1085,7 @@ public sealed partial class Runner
                 data["pending"] = true;
                 if (r["window"] is { } win) data["window"] = win.GetValue<string>();
             }
-            if (r?["method"] is { } method) data["method"] = method.GetValue<string>();
+            if (r?["method"] is { } method) data["method"] = method.GetValue<string>(); if (r?["viaAncestor"] is { } via) data["viaAncestor"] = via.GetValue<int>();
             Write("action", term: it.Term, op: it.Action, ok: true, data: data);
         }
         return result;
@@ -1195,7 +1196,7 @@ public sealed partial class Runner
                     TimeSpan.FromSeconds(15) + actWait, CancellationToken.None);
                 data["ms"] = (int)sw.ElapsedMilliseconds;
                 if (r?["pending"]?.GetValue<bool>() == true) data["pending"] = true;
-                if (r?["method"] is { } method) data["method"] = method.GetValue<string>();
+                if (r?["method"] is { } method) data["method"] = method.GetValue<string>(); if (r?["viaAncestor"] is { } via) data["viaAncestor"] = via.GetValue<int>();
                 Write("action", term: term, op: action, ok: true, data: data);
             }
             catch (Exception e) when (e is AgentException or DefinitionException)
@@ -1334,7 +1335,7 @@ public sealed partial class Runner
     {
         if (_scenario is null) return;
         var adapter = _defs.System.Terminals.GetValueOrDefault(term)?.Adapter;
-        if (adapter is not ("uia" or "web" or "atspi")) return;   // 1.56A: atspi(Linux、X11)も画像と要素ツリー
+        if (adapter is not ("uia" or "web" or "atspi" or "android")) return;   // 1.56A: atspi(Linux、X11)も画像と要素ツリー、1.62A: android も
         string scenario = _scenario;
         int? step = _step;
         lock (_lock)

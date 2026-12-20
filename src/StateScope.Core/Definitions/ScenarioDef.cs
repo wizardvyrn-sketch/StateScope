@@ -213,6 +213,9 @@ public sealed class ActionDef
     /// <summary>1.23A(P-6): Web の端末で、ページを読み直す。単独で書く。</summary>
     public bool Reload { get; set; }
 
+    /// <summary>1.63B(android): 戻る(GLOBAL_ACTION_BACK、合成の入力でない)。android の端末だけ、単独で書く。</summary>
+    public bool Back { get; set; }
+
     /// <summary>
     /// 1.31A(運用試行の改善案 T-2): 対象のプローブの命令の受け口へ送る1行。uia / log の端末だけ、単独で書く。
     /// ${変数} と ${secret:} は type と同じく置き換える。届いたかは続く reach で確かめる。
@@ -234,6 +237,7 @@ public sealed class ActionDef
         if (Collapse is { } co) list.Add(("collapse", co, null));
         if (Goto is { } g) list.Add(("goto", "", g));
         if (Reload) list.Add(("reload", "", null));
+        if (Back) list.Add(("back", "", null));
         if (Probe is { } pr) list.Add(("probe", "", pr));
         return list;
     }
@@ -252,7 +256,7 @@ public sealed class ActionDef
 
     /// <summary>ページの移動(goto / reload)か。</summary>
     [YamlDotNet.Serialization.YamlIgnore, System.Text.Json.Serialization.JsonIgnore] // 1.45A: 計算した値は書かない(like の写しで読み直すため)
-    public bool IsNavigation => Goto is not null || Reload;
+    public bool IsNavigation => Goto is not null || Reload || Back;
 }
 
 public sealed class ReachDef

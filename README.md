@@ -14,7 +14,7 @@ StateScope makes debugging and regression-testing **multi-client systems** (seve
   - "needs review" items expose gaps between the specification and the implementation;
   - checks that needed several people watching several screens run unattended, with evidence attached.
 
-> **Status: 1.61B — pre-release.** Works end to end on the bundled sample system (WPF + WinForms + web + server), was evaluated on two open-source web applications, and was tried on an open-source native (Qt) multi-client system. Tested on the development PC, plus a sample run from the package on one more PC; many design choices are still tentative and the tool has not yet been used on a real project. Interfaces and file formats may change without notice. Version history: [docs/Version.md](docs/Version.md).
+> **Status: 1.63C — pre-release.** Works end to end on the bundled sample system (WPF + WinForms + web + server), was evaluated on two open-source web applications, and was tried on an open-source native (Qt) multi-client system. Tested on the development PC, plus a sample run from the package on one more PC; many design choices are still tentative and the tool has not yet been used on a real project. Interfaces and file formats may change without notice. Version history: [docs/Version.md](docs/Version.md).
 
 ## What it does
 
@@ -93,6 +93,7 @@ powershell -ExecutionPolicy Bypass -File deploy/build.ps1
 ## Known limitations
 
 - Linux (1.51A–1.52A): the agent runs on Linux for web (Playwright Chromium / Firefox), log and data-source terminals, and Qt desktop apps through AT-SPI (`adapter: atspi`, 1.52A; checked with PySide6 / Qt 6.12 Widgets only). Since 1.53A–1.54A probes (C#, Python, Node; Unix socket) and dialog handling (`dialogs:`) work on Linux too. Since 1.56A evidence screenshots are taken on X11 (libxcb; checked under Xvfb without a window manager only — Wayland-only windows are not captured). Since 1.57A Qt Quick (PySide6) and C++ Qt 6.4 Widgets were checked too (Qt 6.4 exposes no accessible ids: match by `name:`); reading a screen with about 2,000 visible elements takes about 0.7 s per poll. Not yet on Linux: GTK apps, a desktop app or tray. Checked only in a cloud container (Ubuntu 24.04, Xvfb) with `sample/statescope-linux` and `extensions/qt/sample`; not yet on a real Linux desktop (Wayland). The Qt sample terminals use PySide6 (LGPL-3.0), which lives outside the core in `extensions/qt/` and is not bundled.
+- Android (1.62A–1.63B, in progress): `adapter: android` terminals (emulator only) are defined, the host / agent side is unit-tested with a fake adb and bridge, and the bridge APK in `android/bridge/` was built and tried on API 35 / API 33 emulators once (1.63A: one scenario passed 13/14 and 15/25; the causes were fixed in 1.63B and are being re-checked). Do not use them yet.
 - Tested on the development PC (host, agent and sample on the same machine), on one more PC with the package, and with the sample split across two machines (a PC and a VirtualBox VM on it, `sample/lan/`). On the two machines, a planted race between two registrations 0.3 s apart is caught in 8 of 10 runs with `sync: true`; the misses come from the VM's UI Automation calls taking up to 0.3 s. Web terminals were checked with installed Edge and Chrome and with Playwright's Firefox. Multiple PCs over a LAN, the tray mode and starting at logon are untested.
 - Communication between host and agent is LAN-only and **not encrypted** (shared-token auth + host-IP allow list). Do not expose the agent to untrusted networks. See [SECURITY.md](SECURITY.md).
 - WPF evidence screenshots show a blank client area while the display is off, and UI Automation operations take about 2 s each while a screen saver runs (timing-sensitive checks can miss bugs). Start the agent with `--keep-awake` on test PCs: it keeps the display on and closes a running screen saver, without synthetic input. It does not get around an inactivity lock or a screen saver set by policy, nor one that asks for sign-in on resume. Screen saver closing was checked with one screen saver on one Windows 11 PC.
@@ -147,7 +148,7 @@ MIT — see [LICENSE](LICENSE). Third-party packages keep their own licenses: [T
   - 「要確認」が、仕様と実装のすき間を見せる。
   - 何人もで何台もの画面を見張っていた確認を、証拠付きで無人で流せる。
 
-> **状態: 1.61B — 公開前の試行版。** 同梱のサンプルシステム（WPF・WinForms・Web・サーバー）で端から端まで動き、OSS の Web アプリ 2 つで評価し、OSS のネイティブ（Qt）のクライアント複数のシステムで試した。確かめたのは開発に使う PC と、配布物でサンプルを流したもう 1 台の PC だけで、多くの決定は仮案のまま、実案件での運用はまだ。形式や使い方は予告なく変わる。版の履歴は [docs/Version.md](docs/Version.md)。
+> **状態: 1.63C — 公開前の試行版。** 同梱のサンプルシステム（WPF・WinForms・Web・サーバー）で端から端まで動き、OSS の Web アプリ 2 つで評価し、OSS のネイティブ（Qt）のクライアント複数のシステムで試した。確かめたのは開発に使う PC と、配布物でサンプルを流したもう 1 台の PC だけで、多くの決定は仮案のまま、実案件での運用はまだ。形式や使い方は予告なく変わる。版の履歴は [docs/Version.md](docs/Version.md)。
 
 ### できること
 
@@ -207,6 +208,7 @@ UI の操作を台本にした試験（Selenium・Playwright のスクリプト�
 ### 既知の制限
 
 - Linux（1.51A〜1.52A）: Linux で動くエージェントは、Web（Playwright の Chromium / Firefox）・ログ・データ源の端末と、AT-SPI での Qt のデスクトップアプリ（`adapter: atspi`、1.52A。確かめたのは PySide6 / Qt 6.12 の Widgets だけ）。1.53A〜1.54A からプローブ（C#・Python・Node、Unix ソケット）とダイアログの扱い（`dialogs:`）も Linux で動く。1.56A から証拠のスクリーンショットを X11 で撮る（libxcb。確かめたのはウィンドウマネージャーの無い Xvfb だけ。Wayland だけの窓は写らない）。1.57A で Qt Quick（PySide6）と C++ の Qt 6.4 の Widgets も確かめた（Qt 6.4 は accessible id を出さないので `name:` で当てる）。表示中の要素が 2,000 ほどの画面は 1 回の読み取りに約 0.7 秒かかる。Linux でまだ無いもの: GTK のアプリ、デスクトップ画面・トレイ。確かめたのはクラウドのコンテナ（Ubuntu 24.04、Xvfb）での `sample/statescope-linux` と `extensions/qt/sample` だけで、実際の Linux のデスクトップ（Wayland）ではまだ。Qt のサンプルの端末は PySide6（LGPL-3.0）を使い、本体の外の `extensions/qt/` にあって同梱しない。
+- Android（1.62A〜1.63B、作業中）: `adapter: android` の端末（エミュレータだけ）は定義でき、ホストとエージェントの側は偽の adb と橋渡しで単体テストし、`android/bridge/` の橋渡しの APK は API 35・API 33 のエミュレータで 1 回試した（1.63A: シナリオ 1 本が 14 回中 13 回・25 回中 15 回合格。原因は 1.63B で直し、再確認中）。まだ使わないこと。
 - 確かめたのは、開発に使う PC（ホスト・エージェント・サンプルを同じ PC）、配布物で流したもう 1 台の PC、サンプルを 2 台（PC とその上の VirtualBox の VM、`sample/lan/`）に分けた構成だけ。2 台の構成では、0.3 秒差の 2 つの登録の競合（仕込みバグ）を `sync: true` で 10 回中 8 回見つけた。見逃しは VM の UI Automation の呼び出しが最大 0.3 秒かかるため。Web の端末は、インストール済みの Edge・Chrome と Playwright の Firefox で確かめた。LAN の複数の PC、トレイ常駐、ログオン時の起動は未確認。
 - ホストとエージェントの通信は LAN 内専用で、**暗号化しない**（共有トークンの認証と、ホストの IP の許可）。信頼できないネットワークにエージェントを出さない（[SECURITY.md](SECURITY.md)）。
 - ディスプレイの電源が切れている間は WPF の証拠のスクリーンショットの中身が白くなり、スクリーンセーバーの間は UIA の操作が 1 回 2 秒ほどかかる（時間に敏感な検出が弱くなる）。試験 PC ではエージェントを `--keep-awake` で起動する: 疑似の入力を使わずに、ディスプレイを点けたままにし、動いているスクリーンセーバーを閉じる。ポリシーで決まった無操作のロック・スクリーンセーバーと、再開時にサインインを求めるスクリーンセーバーは回避しない。スクリーンセーバーを閉じるのは、1 台の Windows 11 の 1 種類でだけ確かめた。

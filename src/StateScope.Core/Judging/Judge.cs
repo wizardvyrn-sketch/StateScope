@@ -791,6 +791,7 @@ public static partial class Judge
             "addSelect" => $"addSelect {key}={Cut(text)}",
             "goto" => $"goto {Cut(text)}",
             "reload" => "reload",
+            "back" => "back",
             _ => $"{op} {key}".TrimEnd(),
         };
     }
@@ -1063,6 +1064,7 @@ public static partial class Judge
         if (s.Do?.Kill is not null) parts.Add($"kill {s.Do.Kill}");
         if (s.Do?.Goto is not null) parts.Add($"{s.On}: goto {s.Do.Goto}");
         if (s.Do?.Reload == true) parts.Add($"{s.On}: reload");
+        if (s.Do?.Back == true) parts.Add($"{s.On}: back");
         if (s.Do?.Probe is not null) parts.Add($"{s.On}: probe \"{s.Do.Probe}\"");
         if (s.Do?.Click is not null) parts.Add($"{s.On}: click {s.Do.Click}");
         if (s.Do?.Type is not null) parts.Add($"{s.On}: type " + string.Join(", ", s.Do.Type.Select(p => $"{p.Key}=\"{p.Value}\"")));

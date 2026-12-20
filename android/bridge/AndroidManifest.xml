@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.statescope.bridge">
+    <!-- INTERNET: the bridge listens on the device loopback only (reached through adb forward) -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application android:label="StateScope Bridge" android:allowBackup="false" />
+    <instrumentation android:name=".Bridge" android:targetPackage="dev.statescope.bridge" android:label="StateScope Bridge" />
+</manifest>

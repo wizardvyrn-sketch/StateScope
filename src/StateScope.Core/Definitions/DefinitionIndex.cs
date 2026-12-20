@@ -129,7 +129,7 @@ public static class DefinitionIndex
                 elements.Add(new IndexElement(key, el.Id, el.Name, el.Css, el.Path, el.All ? true : null, el.In, el.Button,
                     el.Cell is null ? null : true, null, used.Contains(key) ? null : false));
             else
-                elements.Add(new IndexElement(key, adapter is "uia" or "atspi" ? key : null, null, null, null, null, null, null, null, true, null));
+                elements.Add(new IndexElement(key, adapter is "uia" or "atspi" or "android" ? key : null, null, null, null, null, null, null, null, true, null));
         }
         var rules = screens?.Screens.Select(r => new IndexScreen(r.Id, r.Title, r.Url, r.Exists.Count > 0 ? r.Exists : null)).ToList();
         var dialogRules = screens?.Dialogs.Select(r => new IndexDialogRule(r.Id, r.Title, r.Class, r.Text)).ToList();

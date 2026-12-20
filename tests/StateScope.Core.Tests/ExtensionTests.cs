@@ -233,7 +233,7 @@ public class ExtensionTests
     {
         var d = Sample();
         d.Screens["server"] = new ScreensDef { Schema = 1, Terminal = "server", Elements = { ["lines"] = new ElementDef { Id = "x", All = true } } };
-        Assert.Contains(d.Validate(), e => e.Contains("screens/server: element 'lines': all: true works with web, uia and atspi elements"));
+        Assert.Contains(d.Validate(), e => e.Contains("screens/server: element 'lines': all: true works with web, uia, atspi and android elements"));
     }
 
     [Fact]

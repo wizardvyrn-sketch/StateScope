@@ -77,6 +77,8 @@ notify:                                    # 1.47A: 実行の終わりに知ら�
 - `observe`（1.4A）: 観測の始め方の既定（06 §6.1）。`reset` は `commands` の名前、`launch` は端末の名前。
 - `notify`（1.47A、06 §6.7）: 実行の終わりに、ホストで `commands` の 1 つを実行して知らせる。`command` は `commands` の名前（`run` か `http`。ホストで実行するのは今までと同じ `commands` だけ）。`when`: `always`（既定）/ `notPassed`（合格でないとき）/ `changed`（前の実行から新しい・直った・再発した指摘があるか、シナリオの結果が変わったとき）。送り先・送り方はコマンドが決める（StateScope は外へ送らない）。
 
+**Android の端末**（1.62A、03 §3.1.6）: `adapter: android` と `android: { serial: emulator-5554 | avd: <AVD の名前>, package: <パッケージ名>, activity: .MainActivity, bridge: auto | off, ready: 30s }`。`package` と、`serial` か `avd` のどちらかが要る。`launch` は書かない（誤り）。`android:` はほかの種類の端末には書けない。`faults: [kill]` は強制停止。
+
 ### 4.1.1 known.yaml（`KnownDef`、1.47A）
 
 定義フォルダの直下に置く既知の不具合の一覧（任意）。当てはまった指摘は判定を変えずに「既知」と印を付け、朝の要約・終了コード・JUnit で別に扱う（06 §6.7）。直すまで毎晩同じ不合格が並ぶのを避けるため。モデルのハッシュには含めない（判定を変えないため）。
@@ -135,6 +137,8 @@ masks: [datetime, guid]                    # 既定。[] で無効
 要素の `cell`（1.40A、W-10、`uia`）: `{ row, column }`。`id` / `name` / `path` で表（Grid パターンを持つ要素: DataGrid、GridView の ListView）を指し、その中のセルを 1 つ読む・操作する。`row` は行の番号（0 から）か行の名前（行の項目の Name。表の要素の `itemName: text` があれば中の最初の文字）、`column` は列の番号（0 から）か見出しの文字。行の増減で位置が変わるので、表だけを保持し、**読むたびにセルを探し直す**。読める属性: `exists`（セルがある）、`value`（セルの ValuePattern、無ければ Name）、`text`（Name）、`checked`（セルか中の最初のチェックボックスの Toggle）、`enabled`。操作: `type`（セルの ValuePattern に設定。DataGrid ではそのまま値が確定した、S-9）、`click`（中にチェックボックスがあれば切り替え、無ければセルの Invoke）。`all` / `button` / `css` と一緒に書けない。見出しの文字と行の名前にはマスクをかけずに比べる [仮案-73]。
 
 主ウィンドウの見分け方 `main`（1.36A、X-2、`uia` の端末だけ）: `title`（窓の題名の正規表現。題名の無い窓は空文字で比べる）と `class`（窓のクラス名の正規表現）の、書いたものをすべて満たす持ち主の無い窓だけを主ウィンドウにする。書かなければ、持ち主の無い窓のうち題名のあるもの、無ければ題名の無いもの（03 §3.1.1）。起動し直した後の確認窓のように、主ウィンドウの代わりに出る窓をダイアログとして記録させたいときに書く（当てはまらない窓しか無い間は、記号の `dialog` にその窓の ID が入る）。題名の無い主ウィンドウは、書かなくても選ばれる（1.35A までは起動できなかった）。画面の規則は `exists` で書く（`title` は空の題名に当たる `^$` でもよい）。
+
+**Android の画面**（1.62A、03 §3.1.6）: 画面の規則に `activity:`（前面の Activity のクラス名の正規表現。android の端末だけ）。要素の `exact: true`（click で押せる祖先へ上らない。android の端末だけ）。`dialogs:` の ID の `system.` で始まるものは組み込みの名前（`system.anr` / `system.crash` / `system.permission`）に取ってあり書けない。組み込みの名前は `in:` とダイアログの扱い（モデル・シナリオの `dialogs:`）にそのまま書ける。要素の `name:` は android では大文字・小文字を区別しない [仮案-95]（1.63B、Material のボタンの大文字化）。**戻る** `do: { back: true }`（1.63B）: 端末の「戻る」（`GLOBAL_ACTION_BACK`）。android の端末だけ・`do` に単独で書く（`goto` / `reload` と同じ扱い。`sync` の準備・ダイアログの扱いの `do` には書けない）。記録の `action` は `op: back`、ラベルは `<端末>: back`。`all` / `in` / ダイアログの規則の `text` も android で使える。
 
 ## 4.3 model/*.yaml（`ModelDef`）
 

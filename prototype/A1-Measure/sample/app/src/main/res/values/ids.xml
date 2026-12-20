@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="rv_status" type="id" />
+    <item name="rv_list" type="id" />
+    <item name="rv_row" type="id" />
+    <item name="row_label" type="id" />
+    <item name="val_view" type="id" />
+    <item name="btn_set" type="id" />
+    <item name="btn_later" type="id" />
+    <item name="btn_block" type="id" />
+    <item name="btn_other" type="id" />
+    <item name="anr_status" type="id" />
+    <item name="dyn_static" type="id" />
+    <!-- only ever reached by name (getIdentifier): does the resource shrinker drop it? -->
+    <item name="dyn_by_name" type="id" />
+    <item name="fld_name" type="id" />
+    <item name="btn_greet" type="id" />
+    <item name="txt_greeting" type="id" />
+    <item name="btn_confirm" type="id" />
+    <item name="txt_confirmed" type="id" />
+    <item name="btn_next" type="id" />
+</resources>

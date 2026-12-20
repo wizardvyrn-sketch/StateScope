@@ -49,7 +49,7 @@ public class ProbeCommandTests
         string Step(int fromEnd) => $"scenarios/{s.Scenario}: step {n - fromEnd}";
         Assert.DoesNotContain(errors, e => e.StartsWith(Step(5) + ":") || e.StartsWith(Step(4) + ":"));
         Assert.Contains($"{Step(3)}: probe commands work only on uia / atspi / log terminals ('admin' is web)", errors);
-        Assert.Contains($"{Step(2)}: write probe alone in 'do' (without click, type, select, goto or reload)", errors);
+        Assert.Contains($"{Step(2)}: write probe alone in 'do' (without click, type, select, goto, reload or back)", errors);
         Assert.Contains($"{Step(1)}: probe needs a command line", errors);
         Assert.Contains(errors, e => e.Contains("secret 'no-such-secret' not found"));
     }

@@ -27,6 +27,7 @@
 
 ## 2.3 エージェント（`src/StateScope.Agent`）
 
+- **Android（1.62A）**: `AndroidAdapter`（両方の TFM）が adb とエミュレータの中の橋渡しで読み・操作する（03 §3.1.6）。
 - **OS（1.51A、Linux 対応 L-1）**: `net10.0-windows`（Windows: トレイ・UIA・Win32 のダイアログ・電源・スクリーンセーバー・操作の記録）と `net10.0`（Linux など: Web・ログ・データ源）の 2 つを作る。Windows だけの部品は csproj の条件（`Compile Remove`）と `#if WINDOWS` で分ける。Linux では: トレイなし（`--no-tray` の形で動く）、プローブの受け口は 1.53A から Unix ソケット（`CoreFxPipe_<名前>`、相手の PID は `SO_PEERCRED`、03 §3.3）、`--keep-awake` は警告して無視、`uia` の端末は構成のときに断る、閉じる要求は SIGTERM（3 秒で終わらなければ強制終了）、プロセスの祖先は `/proc/<pid>/stat`、`status` の `interactive` は `DISPLAY` / `WAYLAND_DISPLAY` があるか、`os` を返す。配布物（Windows）は `-f net10.0-windows` で作る。Linux の GUI（初回は Qt）は 1.52A の `AtspiAdapter`（03 §3.1.5。Linux の TFM だけに入れる）。1.52A: Linux のエージェントは SIGTERM を自分で受けて端末を片付けてから終わる（Kestrel が既定の終了を取り消すため）
 
 - 起動: `StateScope.Agent.exe --token-file <path> [--port 7700] [--listen 127.0.0.1] [--allow 127.0.0.1,...] [--name pc1] [--log path] [--no-tray] [--keep-awake]`

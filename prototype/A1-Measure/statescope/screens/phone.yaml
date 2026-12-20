@@ -1,0 +1,17 @@
+schema: 1
+terminal: phone
+screens:                                   # 前面の Activity のクラス名で決める
+  - { id: Form, activity: "ScenarioActivity$" }
+  - { id: List, activity: "RvActivity$" }
+dialogs:
+  - { id: ConfirmDialog, title: "^Confirm$" }
+elements:                                  # 書かない要素は、キーをそのまま資源の短い id として探す
+  fld_name: { id: fld_name }
+  btn_greet: { id: btn_greet }
+  txt_greeting: { id: txt_greeting }
+  btn_confirm: { id: btn_confirm }
+  txt_confirmed: { id: txt_confirmed }
+  btn_next: { id: btn_next }
+  rv_status: { id: rv_status }
+  btnOk: { id: button1, in: ConfirmDialog }
+  btnCancel: { id: button2, in: ConfirmDialog }

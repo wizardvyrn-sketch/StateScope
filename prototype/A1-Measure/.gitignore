@@ -1,0 +1,6 @@
+sample/.gradle/
+sample/build/
+sample/app/build/
+out/
+sample/.kotlin/
+*.idsig

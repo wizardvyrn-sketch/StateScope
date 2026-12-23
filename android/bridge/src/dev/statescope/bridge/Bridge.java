@@ -149,8 +149,8 @@ public class Bridge extends Instrumentation {
                     reply = "{\"ok\":true,\"protocol\":" + PROTOCOL + "}";
                 } else {
                     switch (op) {
-                        case "windows": reply = windows(req.optString("pkg", null), false).toString(); break;
-                        case "tree": { boolean fresh = clearCache(); JSONObject t = windows(req.optString("pkg", null), true); t.put("fresh", fresh); reply = t.toString(); break; }
+                        case "windows": reply = windows(str(req, "pkg"), false).toString(); break;
+                        case "tree": { boolean fresh = clearCache(); JSONObject t = windows(str(req, "pkg"), true); t.put("fresh", fresh); reply = t.toString(); break; }
                         case "find": reply = find(req).toString(); break;
                         case "act": reply = act(req).toString(); break;
                         case "back": reply = "{\"ok\":true,\"performed\":" + ui.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) + "}"; break;
@@ -170,6 +170,11 @@ public class Bridge extends Instrumentation {
     }
 
     private boolean cacheWarned;
+
+    /** A string member, or null when it is missing or JSON null (optString would give the text "null"). */
+    private static String str(JSONObject o, String key) {
+        return o.isNull(key) ? null : o.optString(key, null);
+    }
 
     /** Re-reads a node (and its children when deep) from the app: the fallback where clearCache() is missing. */
     private void refreshTree(AccessibilityNodeInfo n, boolean deep, int depth) {
@@ -374,7 +379,8 @@ public class Bridge extends Instrumentation {
         String text = n.getText() == null ? null : n.getText().toString();
         String desc = n.getContentDescription() == null ? null : n.getContentDescription().toString();
         for (JSONObject sp : specs) {
-            String id = sp.optString("id", null), name = sp.optString("name", null);
+            // org.json returns the text "null" for a JSON null: read with str() (1.63B recheck: "id": null hid every name: element)
+            String id = str(sp, "id"), name = str(sp, "name");
             // name: ignores case (Material buttons report "GREET" for "Greet"; [仮案-95]); the agent decides the final hit
             boolean hit = id != null ? id.equals(sid) : name != null && (name.equalsIgnoreCase(text) || name.equalsIgnoreCase(desc));
             if (!hit) continue;

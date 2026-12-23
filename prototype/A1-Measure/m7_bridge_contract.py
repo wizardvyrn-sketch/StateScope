@@ -119,7 +119,11 @@ ok("windows: every window has a bounds string 'l,t,r,b'", all(len(w.get("b", "")
 r, ms = find(c, ("name", {"id": "fld_name"}), ("greet", {"id": "btn_greet"}), ("greeting", {"id": "txt_greeting"}), ("confirm", {"id": "btn_confirm"}))
 hits = r["hits"]
 ok("find: all 4 by id", all(len(hits[k]) == 1 for k in hits), {k: len(v) for k, v in hits.items()})
-ok("find: fresh flag is true on API 35", r.get("fresh") is True, r.get("fresh"))
+SDK_INT = int(L.sh("shell", "getprop", "ro.build.version.sdk")[0].strip())
+ok("find: fresh flag is true", r.get("fresh") is True, r.get("fresh"))    # 1.63B: true on API 33 too (refresh), 1.63A returned false there
+ok("find: how is 'clear' on API 34+ and 'refresh' below (1.63B)", r.get("how") == ("clear" if SDK_INT >= 34 else "refresh"), {"sdk": SDK_INT, "how": r.get("how")})
+r2, _ = find(c, ("greet", {"id": "btn_greet"}), cache=True)
+ok("find: cache=true says how 'cache' and does not refresh", r2.get("how") == "cache" and r2.get("fresh") is False, {"how": r2.get("how"), "fresh": r2.get("fresh")})
 ok("find: node has ref / id / cls / st / win / anc", all(x in hits["greet"][0] for x in ("ref", "id", "cls", "st", "win", "anc")), sorted(hits["greet"][0].keys()))
 ok("find: id is the full resource id, anc is a list of short ids", hits["greet"][0]["id"].endswith(":id/btn_greet") and isinstance(hits["greet"][0]["anc"], list), hits["greet"][0].get("anc"))
 ms_list = [find(c, ("greet", {"id": "btn_greet"}), ("greeting", {"id": "txt_greeting"}), ("name", {"id": "fld_name"}))[1] for _ in range(30)]
@@ -128,6 +132,8 @@ ms_list = [find(c, ("greet", {"id": "btn_greet"}), cache=True)[1] for _ in range
 timing("find_1_spec_cached", ms_list)
 r, _ = find(c, ("byname", {"name": "GREET"}))   # Material buttons report their text in capitals
 ok("find: by name (text)", len(r["hits"]["byname"]) == 1, {k: len(v) for k, v in r["hits"].items()})
+r, _ = find(c, ("orig", {"name": "Greet"}))      # 1.63B: name ignores case, so the text as written in the layout finds the button too
+ok("find: by name in the original case ('Greet' finds the 'GREET' button, 1.63B)", len(r["hits"]["orig"]) == 1, {k: len(v) for k, v in r["hits"].items()})
 
 act_ms = []
 a, ms = c.call(op="act", ref=ref_of(hits["name"][0]), action="set_text", value="Alice"); act_ms.append(ms)

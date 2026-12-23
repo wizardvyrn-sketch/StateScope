@@ -8,6 +8,7 @@ dialogs:
 elements:                                  # 書かない要素は、キーをそのまま資源の短い id として探す
   fld_name: { id: fld_name }
   btn_greet: { id: btn_greet }
+  btn_greet_text: { name: Greet }          # 1.63B: Material のボタンは "GREET" と返すが、レイアウトに書いた大小のまま探せる [仮案-95]
   txt_greeting: { id: txt_greeting }
   btn_confirm: { id: btn_confirm }
   txt_confirmed: { id: txt_confirmed }

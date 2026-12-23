@@ -1,0 +1,12 @@
+schema: 1
+scenario: greet_id
+title: "greet と同じ流れで、挨拶のボタンを id(btn_greet)で押す版 — name: の要素が橋渡しに届かない問題を除いて、back・Activity・入れ直しを確かめる(1.63B の再確認)"
+setup:
+  launch: [phone]
+steps:
+  - { on: phone, reach: { state: Start, within: 15s } }
+  - { on: phone, do: { type: { fld_name: Alice }, click: btn_greet }, reach: { state: Greeted, within: 3s, expect: { txt_greeting.text: "Hello, Alice" } } }
+  - { on: phone, do: { click: btn_confirm }, reach: { state: Asking, within: 3s } }
+  - { on: phone, do: { click: btnOk }, reach: { state: Confirmed, within: 3s } }
+  - { on: phone, do: { click: btn_next }, reach: { state: ListShown, within: 3s } }
+  - { on: phone, do: { back: true }, reach: { state: Confirmed, within: 3s } }

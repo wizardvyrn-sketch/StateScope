@@ -17,6 +17,8 @@
 | `m7_bridge_contract.py` | 1.63A の確かめ: StateScope の橋渡し（`android/bridge/`）の約束を Python で直に（hello / windows / find / act / back / ANR 中の blocked）。35 件 |
 | `m8_refresh_floor.py` | `clearCache()` が無い API（33）で `refresh()` が代わりになるか |
 | `m9_activity_race.py`, `m9b_activity_race.py` | 橋渡しとアプリの起動の順と `activity`（1.63A の確かめ。`m9b` は再現しなかった） |
+| `m10_refresh_activity.py`, `m11_null_id_spec.py`, `run_loop.py` | 1.63B の再確認（[結果](../review/spike-1.63B-recheck-2026-12-20.md)）: Compose の値と起動直後の `activity` / エージェントの形の探し方（`"id": null`）を橋渡しに直接 / `statescope run` を N 回流して数える |
+| `wc_analyze.py` | 1.63D の再確認（[結果](../review/spike-1.63D-recheck-2026-12-20.md)）: エージェントのログの `after a window change` の行を、実行ごとのイベントの時刻と突き合わせて操作ごとに数える（作業用フォルダで流す） |
 | `statescope/` | 小さな定義（`adapter: android`、画面 2・ダイアログ 1・シナリオ `greet`）。`statescope run prototype/A1-Measure/statescope --scenario greet`（`secrets/agent.token` は `statescope token new` で作る） |
 | `ScenarioActivity`（`sample/`） | 上の定義が流す画面（名前 → 挨拶 → 確認ダイアログ → 次の画面） |
 | `env.sh` | Git Bash 用の環境（`A1_WORK` に作業用フォルダ: `sdk/`、`jdk/`、`gradle-dist/gradle-9.9.4/`、`avd/` を置く） |

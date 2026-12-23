@@ -104,6 +104,7 @@ public sealed class AndroidSession
         string component = await ComponentAsync();
         await Shell("am", "force-stop", _def.Package);   // 前の起動を止めてから(uia と同じ)
         _closedByUs = false; Pid = null; State = "starting"; _plan.Reset(); _elementValues.Clear(); _lastScreen = null; _launchedActivity = null; _activityFallbackLogged = false;
+        _pairActivity = null; _pairWindow = null; _transitionSince = null;
         // 橋渡しを先につなぐ(1.63B): 起動の窓の出来事を橋渡しが聞き逃すと、前面の Activity が空のまま残る(1.63A の手元確認)
         try { await _bridge().WindowsAsync(ReadTimeout); }
         catch (TimeoutException) { _log($"android: {_def.Package}: the bridge did not answer before launch (the wait below retries)"); }
@@ -199,6 +200,13 @@ public sealed class AndroidSession
         // 主スレッドが止まったアプリ(ANR の前の約 5 秒、A-1 の測定): 要素は読まず、最後の値のまま ui.blocked
         if (view.Main is { Blocked: true }) return Blocked(values, "the app does not answer", dialog);
         var now = _now();
+        // 画面の移り変わりの途中(主ウィンドウは替わったが、前面の Activity はまだ前のまま): 最後の画面と値を保つ(1.63E)
+        if (InTransition(view, ActivityOf(snap), now))
+        {
+            foreach (var (k, v) in _elementValues) values[k] = v?.DeepClone();
+            values["ui.blocked"] = null;
+            return new AndroidObservation(_lastScreen, dialog, values);
+        }
         if (_attrsByElement.Count > 0 && _plan.ShouldRead(snap, now))
         {
             try
@@ -207,6 +215,7 @@ public sealed class AndroidSession
                 var hits = _bridge().FindAsync(specs, ReadTimeout).GetAwaiter().GetResult();
                 ReadElements(view, hits);
                 _plan.Read(snap, now, ok: true);
+                LogFollowUp(hits, specs.Count, now);
             }
             catch (Exception e) when (e is TimeoutException or IOException or InvalidOperationException)
             {
@@ -222,6 +231,52 @@ public sealed class AndroidSession
         _lastScreen = screen;
         values["ui.blocked"] = null;
         return new AndroidObservation(screen, dialog, values);
+    }
+
+    private string? _pairActivity;
+    private int? _pairWindow;
+    private TimeSpan? _transitionSince;
+
+    /// <summary>
+    /// 主ウィンドウが替わったのに、前面の Activity がまだ前のままか [仮案-96](1.63E)。
+    /// 1.63D の再確認: 2 つ目の画面へ移るとき、前の画面の窓が一覧から消えてから(押して約 140〜257 ms)、新しい Activity の窓の
+    /// 出来事が届くまで(約 550〜900 ms)、画面は前の Activity のまま要素が無い = 未定義が 0.5〜0.6 秒出た(80 回中 4 回)。
+    /// その間は最後の画面と値を保つ。Activity が替われば終わり、<see cref="AndroidReadPlan.FollowUp"/>(1 秒)を過ぎたら
+    /// 今の窓を受け入れる(同じ Activity が窓を作り直した場合)。始めと受け入れはエージェントのログに 1 行ずつ。
+    /// </summary>
+    private bool InTransition(AndroidView view, string? activity, TimeSpan now)
+    {
+        if (view.Main is not { } main || activity is null) { _transitionSince = null; return false; }
+        if (_pairActivity != activity || _pairWindow is null)
+        {
+            _pairActivity = activity; _pairWindow = main.Id; _transitionSince = null;
+            return false;
+        }
+        if (_pairWindow == main.Id) { _transitionSince = null; return false; }
+        if (_transitionSince is null)
+        {
+            _transitionSince = now;
+            _log($"android: {_def.Package}: the main window changed before the activity ({activity}); holding the last screen up to {(int)AndroidReadPlan.FollowUp.TotalMilliseconds}ms");
+        }
+        if (now - _transitionSince < AndroidReadPlan.FollowUp) return true;
+        _log($"android: {_def.Package}: the activity kept its new main window for {(int)AndroidReadPlan.FollowUp.TotalMilliseconds}ms; reading it as the same screen");
+        _pairWindow = main.Id; _transitionSince = null;
+        return false;
+    }
+
+    private int _lastFollowUpFound = -1;
+
+    /// <summary>
+    /// 画面が移った直後の読み(<see cref="AndroidReadPlan.FollowUp"/> の間)で、見つかった要素の数が変わったら 1 行(数だけ。1.63C:
+    /// 移り変わりの途中で要素が読めない時間を、手元の再確認で測るため)。
+    /// </summary>
+    private void LogFollowUp(Dictionary<string, List<BridgeNode>> hits, int total, TimeSpan now)
+    {
+        if (!_plan.InFollowUp(now) || _plan.ChangedAt is not { } at) { _lastFollowUpFound = -1; return; }
+        int found = hits.Count(p => p.Value.Count > 0);
+        if (found == _lastFollowUpFound) return;
+        _lastFollowUpFound = found;
+        _log($"android: {_def.Package}: after a window change +{(long)(now - at).TotalMilliseconds}ms: {found}/{total} elements found");
     }
 
     private string? _launchedActivity;

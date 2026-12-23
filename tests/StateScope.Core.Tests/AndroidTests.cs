@@ -250,11 +250,25 @@ public class AndroidTests
         public int FindCalls, WindowsCalls;
         public bool Timeout;
         public Task<BridgeSnapshot> WindowsAsync(TimeSpan t) { WindowsCalls++; return Timeout ? throw new TimeoutException() : Task.FromResult(Windows); }
+        public Func<IReadOnlyList<BridgeFindSpec>, JsonObject> Request = BridgeJson.FindRequest;
         public Task<Dictionary<string, List<BridgeNode>>> FindAsync(IReadOnlyList<BridgeFindSpec> specs, TimeSpan t)
         {
             if (Timeout) throw new TimeoutException();
             FindCalls++;
-            return Task.FromResult(Hits(specs));
+            // 1.63C: 本物と同じく、要求の JSON を作り、橋渡し(Java の org.json)の読み方で読み、橋渡しの当て方で候補を絞る
+            // (1.63B までは型のままの探し方を受け取り、"id": null の不具合をすり抜けた)
+            var wire = JsonNode.Parse(Request(specs).ToJsonString())!["specs"]!.AsArray().Select(n => n!.AsObject()).ToList();
+            var candidates = Hits(specs);
+            var result = new Dictionary<string, List<BridgeNode>>();
+            foreach (var w in wire)
+            {
+                string key = OrgJson.OptString(w, "key", "")!;
+                string? id = OrgJson.OptString(w, "id", null), name = OrgJson.OptString(w, "name", null);
+                result[key] = candidates.GetValueOrDefault(key, []).Where(n => id is not null
+                    ? AndroidAx.ShortId(n.ResId ?? "") == id
+                    : name is not null && (string.Equals(name, n.Text, StringComparison.OrdinalIgnoreCase) || string.Equals(name, n.Desc, StringComparison.OrdinalIgnoreCase))).ToList();
+            }
+            return Task.FromResult(result);
         }
         public Task<BridgeSnapshot> TreeAsync(TimeSpan t) => Task.FromResult(Windows);
         public Task<BridgeActResult> ActAsync(string r, string a, string? text, int maxUp, TimeSpan t) { Acts.Add((r, a, text, maxUp)); return Task.FromResult(NextAct); }
@@ -485,5 +499,141 @@ public class AndroidTests
         var errors = d.Validate();
         Assert.Contains(errors, e => e.Contains("write back alone"));
         Assert.Contains(errors, e => e.Contains($"back works only on android terminals ('{web}' is web)"));
+    }
+
+    // ------------------------------------------------------------ 1.63C(再確認の直し)
+
+    /// <summary>Android の org.json の optString: キーが無ければ既定、JSON の null は文字 "null"(橋渡しが受け取るとおり)。</summary>
+    private static class OrgJson
+    {
+        public static string? OptString(JsonObject o, string key, string? fallback) =>
+            !o.TryGetPropertyValue(key, out var v) ? fallback : v is null ? "null" : v.ToString();
+    }
+
+    [Fact]
+    public void Find_request_omits_missing_values()
+    {
+        var req = BridgeJson.FindRequest([new BridgeFindSpec("greet", null, "Greet", false), new BridgeFindSpec("btn", "btn_greet", null, true)]);
+        var specs = req["specs"]!.AsArray();
+        Assert.False(specs[0]!.AsObject().ContainsKey("id"));      // "id": null は橋渡しで id "null" になる
+        Assert.False(specs[0]!.AsObject().ContainsKey("deep"));
+        Assert.Equal("Greet", specs[0]!["name"]!.GetValue<string>());
+        Assert.False(specs[1]!.AsObject().ContainsKey("name"));
+        Assert.True(specs[1]!["deep"]!.GetValue<bool>());
+        Assert.False(BridgeJson.ActRequest("w1/0", "click", null, 3).ContainsKey("value"));
+        Assert.Equal("x", BridgeJson.ActRequest("w1/0", "set_text", "x", 0)["value"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Name_elements_are_found_through_the_wire_format()
+    {
+        // 1.63B の再確認の不具合: 要求に "id": null を書くと、name: の要素は橋渡しで見つからない(40/40)
+        var (s, _, bridge, _) = Session(watch: ["row.exists", "number.text"]);
+        await s.LaunchAsync();
+        var o = s.Observe();
+        Assert.True(o.Values["row.exists"]!.GetValue<bool>());
+        Assert.Equal("A0001", o.Values["number.text"]!.GetValue<string>());
+
+        // 古い書き方(null のキーを書く)では、偽の橋渡しも本物と同じく見つけない = この試験は不具合を捕まえる
+        var (s2, _, bridge2, _) = Session(watch: ["row.exists"]);
+        bridge2.Request = specs => new JsonObject { ["op"] = "find", ["specs"] = new JsonArray(specs.Select(x => (JsonNode?)new JsonObject { ["key"] = x.Key, ["id"] = x.Id, ["name"] = x.Name, ["deep"] = x.Deep }).ToArray()) };
+        await s2.LaunchAsync();
+        Assert.False(s2.Observe().Values["row.exists"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void Read_plan_rereads_every_poll_for_a_second_after_a_window_change()
+    {
+        // API 33 の back の直後: 新しい画面の要素がまだ読めない読みのあと、次のイベントか 1 秒後まで読み直さず 0.7 秒の未定義になった
+        var plan = new AndroidReadPlan();
+        var list = Snap(activity: ".RvActivity", seq: 5, wins: [SystemUi, AppMain]);
+        var form = Snap(activity: ".ScenarioActivity", seq: 5, wins: [SystemUi, AppMain]);
+        var t = TimeSpan.Zero;
+        plan.Read(list, t, ok: true);
+        Assert.False(plan.ShouldRead(list, t + TimeSpan.FromMilliseconds(100)));   // 変わらなければ読まない
+        t += TimeSpan.FromMilliseconds(200);
+        Assert.True(plan.ShouldRead(form, t));
+        plan.Read(form, t, ok: true);                                                 // 移った直後の読み(要素はまだ無いかもしれない)
+        Assert.True(plan.ShouldRead(form, t + TimeSpan.FromMilliseconds(100)));      // 同じ印・同じ seq でも読み直す
+        plan.Read(form, t + TimeSpan.FromMilliseconds(100), ok: true);
+        Assert.True(plan.ShouldRead(form, t + TimeSpan.FromMilliseconds(900)));
+        plan.Read(form, t + TimeSpan.FromMilliseconds(900), ok: true);
+        Assert.False(plan.ShouldRead(form, t + TimeSpan.FromMilliseconds(1100)));    // 1 秒を過ぎたら元の決まり
+        plan.Reset();
+        plan.Read(form, t, ok: true);
+        Assert.False(plan.InFollowUp(t));                                             // 最初の読みは「変わった」に数えない
+    }
+
+    // ------------------------------------------------------------ 1.63E(画面の移り変わり)
+
+    private static (AndroidSession S, FakeBridge Bridge, List<string> Log, Action<int> Advance) TransitionSession()
+    {
+        var adb = new FakeAdb();
+        var bridge = new FakeBridge();
+        var now = TimeSpan.Zero;
+        var log = new List<string>();
+        var screens = new ScreensDef
+        {
+            Terminal = "phone",
+            Screens = [new ScreenRule { Id = "Form", Activity = @"ScenarioActivity$" }, new ScreenRule { Id = "List", Activity = @"RvActivity$" }],
+        };
+        var s = new AndroidSession(new AndroidDef { Serial = "emulator-5554", Package = Pkg }, screens, ["txt_confirmed.text"], adb, () => bridge, () => now, log.Add);
+        bridge.Windows = Snap(activity: $"{Pkg}.ScenarioActivity", wins: [SystemUi, AppMain]);
+        bridge.Hits = specs => specs.ToDictionary(x => x.Key, x => new List<BridgeNode> { N("txt_confirmed", "android.widget.TextView", "confirmed") });
+        return (s, bridge, log, ms => now += TimeSpan.FromMilliseconds(ms));
+    }
+
+    private static BridgeWindow ListMain => W(3, BridgeWindow.TypeApplication, Pkg, "Reception", 1080, 2274, N("rv", "androidx.recyclerview.widget.RecyclerView", win: 3));
+
+    [Fact]
+    public async Task Screen_and_values_are_held_while_the_new_window_waits_for_its_activity()
+    {
+        var (s, bridge, log, advance) = TransitionSession();
+        await s.LaunchAsync();
+        var o = s.Observe();
+        Assert.Equal("Form", o.Screen);
+        Assert.Equal("confirmed", o.Values["txt_confirmed.text"]!.GetValue<string>());
+
+        // btn_next の後: Form の窓が消え、新しい窓(id 3)が出たが、Activity の出来事はまだ = 1.63D の再確認の 0.5〜0.6 秒の未定義
+        bridge.Windows = Snap(activity: $"{Pkg}.ScenarioActivity", seq: 1, wins: [SystemUi, ListMain]);
+        bridge.Hits = _ => [];
+        advance(150);
+        o = s.Observe();
+        Assert.Equal("Form", o.Screen);
+        Assert.Equal("confirmed", o.Values["txt_confirmed.text"]!.GetValue<string>());   // 保つ(消えたのでなく、移っている途中)
+        Assert.Contains(log, l => l.Contains("the main window changed before the activity"));
+        advance(400);
+        Assert.Equal("confirmed", s.Observe().Values["txt_confirmed.text"]!.GetValue<string>());
+
+        // 新しい Activity が届けば、すぐに新しい画面を読む
+        bridge.Windows = Snap(activity: $"{Pkg}.RvActivity", seq: 2, wins: [SystemUi, ListMain]);
+        advance(100);
+        o = s.Observe();
+        Assert.Equal("List", o.Screen);
+        Assert.False(o.Values.TryGetValue("txt_confirmed.text", out var v) && v is not null);   // 読み直して、無い
+    }
+
+    [Fact]
+    public async Task A_recreated_window_of_the_same_activity_is_accepted_after_a_second()
+    {
+        var (s, bridge, log, advance) = TransitionSession();
+        await s.LaunchAsync();
+        s.Observe();
+        // 同じ Activity が窓を作り直した(回転など)まま Activity は替わらない: 1 秒は保ち、その後は今の窓を読む(黙って保ち続けない)
+        bridge.Windows = Snap(activity: $"{Pkg}.ScenarioActivity", seq: 1, wins: [SystemUi, ListMain]);
+        bridge.Hits = _ => [];
+        advance(100);
+        Assert.Equal("confirmed", s.Observe().Values["txt_confirmed.text"]!.GetValue<string>());
+        advance(1000);
+        var o = s.Observe();
+        Assert.Equal("Form", o.Screen);
+        Assert.False(o.Values.TryGetValue("txt_confirmed.text", out var v) && v is not null);
+        Assert.Contains(log, l => l.Contains("reading it as the same screen"));
+
+        // ダイアログで主ウィンドウが隠れる間は、移り変わりに数えない(主ウィンドウが無い)
+        bridge.Windows = Snap(activity: $"{Pkg}.ScenarioActivity", seq: 2, wins: [SystemUi, Dialog()]);
+        advance(100);
+        Assert.Equal("Form", s.Observe().Screen);
+        Assert.Single(log, l => l.Contains("the main window changed before the activity"));
     }
 }

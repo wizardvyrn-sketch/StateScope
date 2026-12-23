@@ -45,6 +45,32 @@ public sealed record BridgeActResult(bool Performed, int? ViaAncestor, string? E
 
 public static class BridgeJson
 {
+    /// <summary>
+    /// find の要求。値の無いキーは書かない(1.63B の再確認: 橋渡しの org.json は JSON の null を文字 "null" と読み、
+    /// <c>"id": null</c> の name: の要素がすべて見つからなかった)。
+    /// </summary>
+    public static JsonObject FindRequest(IReadOnlyList<BridgeFindSpec> specs)
+    {
+        var arr = new JsonArray();
+        foreach (var s in specs)
+        {
+            var o = new JsonObject { ["key"] = s.Key };
+            if (s.Id is not null) o["id"] = s.Id;
+            if (s.Name is not null) o["name"] = s.Name;
+            if (s.Deep) o["deep"] = true;
+            arr.Add(o);
+        }
+        return new JsonObject { ["op"] = "find", ["specs"] = arr };
+    }
+
+    /// <summary>act の要求(値の無いキーは書かない)。</summary>
+    public static JsonObject ActRequest(string nodeRef, string action, string? text, int maxUp)
+    {
+        var o = new JsonObject { ["op"] = "act", ["ref"] = nodeRef, ["action"] = action, ["max_up"] = maxUp };
+        if (text is not null) o["value"] = text;
+        return o;
+    }
+
     public static BridgeSnapshot Snapshot(JsonNode reply)
     {
         var wins = new List<BridgeWindow>();
@@ -343,21 +369,36 @@ public static class AndroidDeath
 public sealed class AndroidReadPlan
 {
     public static readonly TimeSpan SafetyInterval = TimeSpan.FromSeconds(1);
+    /// <summary>
+    /// 窓の一覧の印が変わってからこの間は、毎周期読み直す(1.63C)。画面の移り変わり(戻る・開く)の途中は、
+    /// 新しい画面の要素がまだ読めないことがあり、次のイベントか 1 秒後まで古い値のまま残った(API 33 の back の直後に 0.7 秒の未定義)。
+    /// </summary>
+    public static readonly TimeSpan FollowUp = TimeSpan.FromSeconds(1);
     private string? _signature;
     private long _seq = -1;
     private TimeSpan? _lastRead;
+    private TimeSpan? _changedAt;
     private bool _failed;
 
     public bool ShouldRead(BridgeSnapshot s, TimeSpan now) =>
-        _failed || _lastRead is not { } last || now - last >= SafetyInterval || AndroidWindows.Signature(s) != _signature || s.EventSeq != _seq;
+        _failed || _lastRead is not { } last || now - last >= SafetyInterval || AndroidWindows.Signature(s) != _signature || s.EventSeq != _seq
+        || InFollowUp(now);
+
+    /// <summary>窓の一覧の印が変わってから <see cref="FollowUp"/> の間か。</summary>
+    public bool InFollowUp(TimeSpan now) => _changedAt is { } c && now - c < FollowUp;
+
+    /// <summary>最後に窓の一覧の印が変わった時刻(記録用)。</summary>
+    public TimeSpan? ChangedAt => _changedAt;
 
     public void Read(BridgeSnapshot s, TimeSpan now, bool ok)
     {
-        _signature = AndroidWindows.Signature(s);
+        var sig = AndroidWindows.Signature(s);
+        if (_signature is not null && sig != _signature) _changedAt = now;
+        _signature = sig;
         _seq = s.EventSeq;
         _lastRead = now;
         _failed = !ok;
     }
 
-    public void Reset() { _signature = null; _seq = -1; _lastRead = null; _failed = false; }
+    public void Reset() { _signature = null; _seq = -1; _lastRead = null; _changedAt = null; _failed = false; }
 }

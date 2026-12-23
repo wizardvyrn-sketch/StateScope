@@ -20,7 +20,7 @@ The APK is written to `android/bridge/out/statescope-bridge.apk`, signed with a 
 
 ## Status
 
-Built and run on API 35 and API 33 emulators once (1.63A local check: the protocol checks passed 35/35 and 33/35). 1.63B: the bridge works out the foreground activity from `dumpsys` until the app sends a window event, and `find` falls back to `refresh()` on the hit nodes where `clearCache()` is missing (API 33 and older; the reply says `how`). Name matching ignores case. 1.63B is not yet re-checked on an emulator.
+Built and run on API 35 and API 33 emulators once (1.63A local check: the protocol checks passed 35/35 and 33/35). 1.63B: the bridge works out the foreground activity from `dumpsys` until the app sends a window event, and `find` falls back to `refresh()` on the hit nodes where `clearCache()` is missing (API 33 and older; the reply says `how`). Name matching ignores case. 1.63B was re-checked (38/38 on both); 1.63D reads a JSON null as missing (`"id": null` hid every `name:` element) — not yet re-checked.
 
 ## License
 

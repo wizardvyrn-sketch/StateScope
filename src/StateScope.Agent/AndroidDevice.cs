@@ -235,12 +235,11 @@ sealed class BridgeClient : IBridge, IDisposable
 
     public async Task<Dictionary<string, List<BridgeNode>>> FindAsync(IReadOnlyList<BridgeFindSpec> specs, TimeSpan timeout)
     {
-        var arr = new JsonArray(specs.Select(s => (JsonNode?)new JsonObject { ["key"] = s.Key, ["id"] = s.Id, ["name"] = s.Name, ["deep"] = s.Deep }).ToArray());
-        return BridgeJson.Hits(await CallAsync(new JsonObject { ["op"] = "find", ["specs"] = arr }, timeout));
+        return BridgeJson.Hits(await CallAsync(BridgeJson.FindRequest(specs), timeout));
     }
 
     public async Task<BridgeActResult> ActAsync(string nodeRef, string action, string? text, int maxUp, TimeSpan timeout) =>
-        BridgeJson.Act(await CallAsync(new JsonObject { ["op"] = "act", ["ref"] = nodeRef, ["action"] = action, ["value"] = text, ["max_up"] = maxUp }, timeout));
+        BridgeJson.Act(await CallAsync(BridgeJson.ActRequest(nodeRef, action, text, maxUp), timeout));
 
     public async Task<bool> BackAsync(TimeSpan timeout) =>
         (await CallAsync(new JsonObject { ["op"] = "back" }, timeout))["performed"]?.GetValue<bool>() ?? false;

@@ -21,12 +21,14 @@ public static class NightlyRun
 {
     public const string KnownFile = "known.json", HistoryFile = "history.json", NotifyFile = "notify.md";
 
-    public static NightlyOutcome Compute(string runDir, DefinitionSet d, RunJudgement j, int historyCount)
+    public static NightlyOutcome Compute(string runDir, DefinitionSet d, RunJudgement j, int historyCount, IReadOnlyDictionary<string, string>? environment = null)
     {
         var known = KnownIssues.Apply(j, d.Known, DateOnly.FromDateTime(DateTime.Now));
         // 今の実行の記録はまだ書き込み中なので、比べる鍵は定義から作る(run.start に書いたものと同じ値)
-        var earlier = historyCount > 0 ? ReadEarlier(runDir, historyCount, Key(d.System.Name, d.System.Labels.Select(p => new KeyValuePair<string, string?>(p.Key, p.Value)))) : [];
+        var earlier = historyCount > 0 ? ReadEarlier(runDir, historyCount, Key(d.System.Name, d.System.Labels.Select(p => new KeyValuePair<string, string?>(p.Key, p.Value)), d.SystemFile)) : [];
         var history = History.Compare(j, earlier, known);
+        // 1.69A: 直前の実行の記録と、環境の版を比べる
+        if (earlier.Count > 0) history.EnvironmentChanges.AddRange(RunEnvironment.Compare(EnvironmentOf(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(runDir))!, earlier[0].RunId)), environment ?? EnvironmentOf(runDir)));
         if (d.Known is not null) File.WriteAllText(Path.Combine(runDir, KnownFile), JsonSerializer.Serialize(known, NightlySummary.Json), new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(runDir, HistoryFile), JsonSerializer.Serialize(history, NightlySummary.Json), new UTF8Encoding(false));
         return new NightlyOutcome(known, history, KnownIssues.AllNotPassedAreKnown(j, known));
@@ -52,6 +54,20 @@ public static class NightlyRun
         return result;
     }
 
+    /// <summary>記録の実行の環境。読めない行があれば、そこまで(比べる相手の記録が途中で切れていても、今の実行は止めない)。</summary>
+    private static IReadOnlyDictionary<string, string> EnvironmentOf(string dir)
+    {
+        var events = new List<RunEvent>();
+        try
+        {
+            foreach (var line in File.ReadLines(Path.Combine(dir, "events.jsonl")))
+                if (line.StartsWith("{\"ev\":\"run.start\"", StringComparison.Ordinal) || line.StartsWith("{\"ev\":\"preflight\"", StringComparison.Ordinal) || line.StartsWith("{\"ev\":\"launch\"", StringComparison.Ordinal))
+                    events.Add(RecordJson.Deserialize(line));
+        }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { }
+        return RunEnvironment.Of(events);
+    }
+
     /// <summary>記録の先頭の run.start の、システム名と labels。読めなければ null。</summary>
     private static string? RunKey(string dir)
     {
@@ -63,18 +79,19 @@ public static class NightlyRun
             if (r.ReadLine() is not { } first || JsonNode.Parse(first) is not JsonObject o || (string?)o["ev"] != "run.start") return null;
             var data = o["data"];
             var labels = data?["labels"] is JsonObject l ? l.Select(p => new KeyValuePair<string, string?>(p.Key, p.Value?.ToString())) : [];
-            return Key(data?["system"]?.ToString() ?? "", labels);
+            return Key(data?["system"]?.ToString() ?? "", labels, data?["systemFile"]?.ToString());
         }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return null; }
     }
 
-    /// <summary>比べる相手を決める鍵: システム名と labels(名前の順)。</summary>
-    public static string Key(string system, IEnumerable<KeyValuePair<string, string?>> labels) =>
-        system + "\n" + string.Join("\n", labels.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{p.Key}={p.Value}"));
+    /// <summary>比べる相手を決める鍵: システム名と labels(名前の順)。1.69A: --system で別のファイルを使った実行は、別の環境として分ける。</summary>
+    public static string Key(string system, IEnumerable<KeyValuePair<string, string?>> labels, string? systemFile = null) =>
+        system + "\n" + (systemFile is null ? "" : $"system file: {systemFile}\n") + string.Join("\n", labels.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{p.Key}={p.Value}"));
 
     public static void Print(NightlyOutcome o, TextWriter output)
     {
         output.WriteLine(o.History.Summary());
+        if (o.History.EnvironmentLine() is { } env) output.WriteLine("  " + env);
         foreach (var i in o.History.Items.Where(i => i.Class is "new" or "again" or "fixed"))
             output.WriteLine($"  {i.Class}: {i.Scenario}: [{i.Kind}] {i.Message}{(i.Class != "new" ? $" (seen {i.Seen}/{i.Of} before)" : "")}");
         foreach (var v in o.History.VerdictChanges) output.WriteLine($"  changed: {v.Scenario}: {v.From} → {v.To}");

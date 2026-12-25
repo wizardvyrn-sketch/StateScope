@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace StateScope.Core.Definitions;
@@ -22,6 +23,12 @@ public sealed partial class DefinitionSet
     /// <summary>既知の不具合の一覧(known.yaml、1.47A)。無ければ null。</summary>
     public KnownDef? Known { get; init; }
 
+    /// <summary>1.69A: launchWith を使わない端末か(--system で別のファイルにしたときの web。ふだんの system.yaml では検証の誤り)。</summary>
+    public bool IgnoresLaunchWith(TerminalDef t) => SystemFile is not null && t.Adapter == "web";
+
+    /// <summary>1.69A: system.yaml の代わりに読んだファイル(定義フォルダからの相対、/ 区切り)。system.yaml なら null。</summary>
+    public string? SystemFile { get; init; }
+
     /// <summary>${env:NAME} の値の引き方(読み込みと同じもの。1.30A: シナリオの起動の上書きを起動するときに置き換える)。</summary>
     public Func<string, string?> Env { get; init; } = Environment.GetEnvironmentVariable;
 
@@ -35,17 +42,19 @@ public sealed partial class DefinitionSet
     [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*$")]
     private static partial Regex EnvName();
 
-    public static DefinitionSet Load(string root, Func<string, string?>? env = null)
+    /// <param name="system">1.69A([仮案-102]): system.yaml の代わりに使うファイル(定義フォルダからの相対)。同じ画面・モデル・シナリオを、別の環境(窓とブラウザーなど)で流すため。</param>
+    public static DefinitionSet Load(string root, Func<string, string?>? env = null, string? system = null)
     {
         env ??= Environment.GetEnvironmentVariable;
         root = Path.GetFullPath(root);
-        string systemPath = Path.Combine(root, "system.yaml");
+        string? systemFile = system is null or "system.yaml" ? null : system.Replace('\\', '/');
+        string systemPath = Path.Combine(root, systemFile ?? "system.yaml");
         if (!File.Exists(systemPath)) throw new DefinitionException($"{systemPath}: not found");
 
         // 1.8C: 置き換えは YAML を読んだ後の文字列に行う。以前は読む前の文に行い、二重引用符の中に入った Windows のパス
         // (${env:SystemRoot} = C:\WINDOWS)の \ がエスケープと読まれて読み込めなかった(Uptime Kuma のサンプル、案 G-6)
-        var system = Yaml.Parse<SystemDef>(File.ReadAllText(systemPath), "system.yaml");
-        ExpandPlaceholders(system, text => Placeholder().Replace(text, m =>
+        var sys = Yaml.Parse<SystemDef>(File.ReadAllText(systemPath), systemFile ?? "system.yaml");
+        ExpandPlaceholders(sys, text => Placeholder().Replace(text, m =>
             m.Groups["defs"].Success ? root.Replace('\\', '/') : env(m.Groups["env"].Value) ?? ""));
 
         var screens = new Dictionary<string, ScreensDef>(StringComparer.Ordinal);
@@ -68,14 +77,15 @@ public sealed partial class DefinitionSet
                 if (!model.Terminals.TryAdd(name, t)) throw new DefinitionException($"{Rel(root, file)}: terminal '{name}' is modeled in two files");
             model.Constraints.AddRange(part.Constraints);
             model.Agreements.AddRange(part.Agreements);
+            model.Never.AddRange(part.Never);
             if (part.Settings is not null) model.Settings = part.Settings;
         }
 
         // 1.14A(G-2): like の端末に、元の端末の画面の見分け方とモデルを写す(自分のファイルがあればそちら)。
         // 写した結果はモデルのハッシュに含める(like を変えると判定が変わるため)
-        foreach (var (name, t) in system.Terminals.OrderBy(p => p.Key, StringComparer.Ordinal))
+        foreach (var (name, t) in sys.Terminals.OrderBy(p => p.Key, StringComparer.Ordinal))
         {
-            if (t.Like is not { } like || like == name || !system.Terminals.ContainsKey(like)) continue;
+            if (t.Like is not { } like || like == name || !sys.Terminals.ContainsKey(like)) continue;
             if (!screens.ContainsKey(name) && screens.TryGetValue(like, out var src))
             {
                 var copy = Yaml.Parse<ScreensDef>(Yaml.Serialize(src), $"screens/{like} (like)");
@@ -106,14 +116,15 @@ public sealed partial class DefinitionSet
             CheckSchema(known.Schema, "known.yaml");
         }
 
-        CheckSchema(system.Schema, "system.yaml");
+        CheckSchema(sys.Schema, systemFile ?? "system.yaml");
         foreach (var s in screens.Values) CheckSchema(s.Schema, $"screens/{s.Terminal}");
         foreach (var s in scenarios) CheckSchema(s.Schema, $"scenarios/{s.Scenario}");
 
         return new DefinitionSet
         {
             Root = root,
-            System = system,
+            System = sys,
+            SystemFile = systemFile,
             Screens = screens,
             Model = model,
             Scenarios = scenarios,
@@ -211,6 +222,17 @@ public sealed partial class DefinitionSet
                 if (lg.Stdout && string.IsNullOrEmpty(t.Launch?.Path)) errors.Add($"system.yaml: terminal '{name}': log: stdout: true needs launch.path (the agent reads the output of the process it starts)");
                 if (lg.Format is not ("json" or "text")) errors.Add($"system.yaml: terminal '{name}': log.format must be json or text");
                 Regex(lg.Pattern, $"system.yaml: terminal '{name}': log.pattern");
+                // 1.67A
+                if (Logs.LogEncodings.Find(lg.Encoding) is null) errors.Add($"system.yaml: terminal '{name}': log.encoding: unknown encoding '{lg.Encoding}' (utf-8, shift_jis, euc-jp, iso-2022-jp, utf-16, utf-16be, …)");
+                if (Path.GetDirectoryName(lg.Path)?.IndexOfAny(['*', '?']) >= 0) errors.Add($"system.yaml: terminal '{name}': log.path: * and ? are for the file name only (was '{lg.Path}')");
+                if (lg.TimeFormat is { } tf)
+                {
+                    // 書いて読み戻せない書式は、どの行も読めない
+                    var sample = new DateTimeOffset(2026, 2, 3, 4, 5, 6, TimeSpan.Zero).ToLocalTime();
+                    string? text = null;
+                    try { text = sample.ToString(tf, CultureInfo.InvariantCulture); } catch (FormatException) { }
+                    if (string.IsNullOrWhiteSpace(tf) || tf.Contains('%') || text is null || !text.Any(char.IsAsciiDigit) || Logs.LogLineParser.Time(text, tf, sample) is null) errors.Add($"system.yaml: terminal '{name}': log.timeFormat: '{tf}' is not a usable time format (e.g. yyyy/MM/dd HH:mm:ss.fff, or HH:mm:ss without a date)");
+                }
             }
             Dur(t.Poll, $"system.yaml: terminal '{name}': poll");
             foreach (var f in t.Faults)
@@ -303,9 +325,11 @@ public sealed partial class DefinitionSet
                 }
                 if (ed.Cell is { } cell)
                 {
-                    if (string.IsNullOrWhiteSpace(cell.Row) || string.IsNullOrWhiteSpace(cell.Column)) errors.Add($"screens/{s.Terminal}: element '{en}': cell needs row and column");
-                    if (ed.All || ed.Button is not null || ed.Css is not null) errors.Add($"screens/{s.Terminal}: element '{en}': cell cannot be combined with all, button or css");
-                    if (sAdapter is not null and not "uia") errors.Add($"screens/{s.Terminal}: element '{en}': cell works with uia terminals");
+                    if (string.IsNullOrWhiteSpace(cell.Column)) errors.Add($"screens/{s.Terminal}: element '{en}': cell needs column");
+                    if (ItemPick.Parse(cell.Row)?.Problem() is { } rowProblem) errors.Add($"screens/{s.Terminal}: element '{en}': cell row: {rowProblem}");
+                    if (ed.All || ed.Button is not null) errors.Add($"screens/{s.Terminal}: element '{en}': cell cannot be combined with all or button");
+                    if (sAdapter == "uia" && ed.Css is not null) errors.Add($"screens/{s.Terminal}: element '{en}': css is for web terminals");
+                    if (sAdapter is not null and not ("uia" or "web")) errors.Add($"screens/{s.Terminal}: element '{en}': cell works with uia and web terminals"); // 1.68A: web も
                 }
             }
             if (s.Main is { } mr)
@@ -432,6 +456,58 @@ public sealed partial class DefinitionSet
             Dur(ag.Settle, where + ": settle");
         }
 
+        var neverNames = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var nv in Model.Never)
+        {
+            string where = $"model: never '{nv.Name}'";
+            if (string.IsNullOrEmpty(nv.Name)) errors.Add("model: never needs a name");
+            else if (!neverNames.Add(nv.Name)) errors.Add($"{where}: two rules have this name (setup.never could not tell them apart)");
+            if (nv.When is not { Count: > 0 } && nv.States is not { Count: > 0 } && nv.Event is null) errors.Add($"{where}: write when, states or event");
+            foreach (var (r, ev) in nv.When ?? new())
+            {
+                var parts = r.Split('.', 2);
+                if (parts.Length != 2 || !parts[1].Contains('.')) errors.Add($"{where}: '{r}' must be terminal.element.attribute");
+                else if (!terms.ContainsKey(parts[0])) errors.Add($"{where}: unknown terminal '{parts[0]}'");
+                else Expect(parts[1], ev, where + " when", parts[0]);
+            }
+            foreach (var (t, st) in nv.States ?? new()) State(t, st, where + " states");
+            if (nv.Event is { } nev)
+            {
+                var parts = nev.Split('.', 2);
+                if (parts.Length != 2) errors.Add($"{where}: event '{nev}' must be terminal.event");
+                else Event(parts[0], parts[1], where);
+                if (nv.For is not null) errors.Add($"{where}: for cannot be used with event (an event has no length)");
+            }
+            Dur(nv.For, where + ": for");
+        }
+        void NeverSwitch(Dictionary<string, string>? map, string where)
+        {
+            foreach (var (name, v) in map ?? new())
+            {
+                if (!neverNames.Contains(name)) errors.Add($"{where}: the model has no never rule '{name}'");
+                if (Judging.NeverRules.Switch(v) is null) errors.Add($"{where}.{name}: write on or off (was '{v}')");
+            }
+        }
+        void Tolerate(List<TolerateDef>? list, string where, StepDef? step)
+        {
+            for (int i = 0; i < (list?.Count ?? 0); i++)
+            {
+                var t = list![i];
+                string tw = $"{where}[{i + 1}]";
+                if (string.IsNullOrWhiteSpace(t.Reason)) errors.Add($"{tw}: write a reason");
+                if (string.IsNullOrEmpty(t.Contains) && string.IsNullOrEmpty(t.Pattern)) errors.Add($"{tw}: write contains or pattern (which finding is expected)");
+                Regex(t.Pattern, tw + ".pattern");
+                if (t.Terminal is not null && !terms.ContainsKey(t.Terminal)) errors.Add($"{tw}: unknown terminal '{t.Terminal}'");
+                if (t.Max is <= 0) errors.Add($"{tw}: max must be positive");
+                if (Judging.Tolerance.StepKinds.Contains(t.Kind))
+                {
+                    if (step is not { ContinueOnFailure: true }) errors.Add($"{tw}: {t.Kind} can be tolerated only on a step with continueOnFailure: true (otherwise the later steps do not run and nothing would be checked)");
+                }
+                else if (!Judging.Tolerance.Kinds.Contains(t.Kind))
+                    errors.Add($"{tw}: kind '{t.Kind}' cannot be tolerated (use {string.Join(", ", Judging.Tolerance.Kinds)}{(step is null ? "" : ", " + string.Join(", ", Judging.Tolerance.StepKinds))})");
+            }
+        }
+
         var ids = new HashSet<string>();
         foreach (var s in Scenarios)
         {
@@ -445,6 +521,8 @@ public sealed partial class DefinitionSet
                 string lw = $"{where}: setup.launchWith.{term}";
                 if (!terms.TryGetValue(term, out var td)) { errors.Add($"{lw}: unknown terminal '{term}'"); continue; }
                 if (!s.Setup.Launch.Contains(term)) errors.Add($"{lw}: the terminal is not in setup.launch");
+                // 1.69A: --system で替えた環境のブラウザーには args / env が無い。使わないと実行のときに知らせる(Runner)
+                if (IgnoresLaunchWith(td)) continue;
                 if (td.Adapter is not ("uia" or "atspi" or "log") || td.Launch?.Path is null) errors.Add($"{lw}: only uia / atspi / log terminals with launch.path can be overridden (adapter {td.Adapter})");
                 if (ov is null || (ov.Args is null && ov.Env is null)) errors.Add($"{lw}: write args or env");
             }
@@ -456,6 +534,8 @@ public sealed partial class DefinitionSet
                     errors.Add($"{where}: secret '{name}' not found (secrets/{name}; secrets/ is not in Git, create it on each machine)");
             foreach (var (term, handles) in s.Setup.Dialogs ?? new())
                 DialogHandling(term, handles, $"{where}: setup.dialogs.{term}", allowOff: true);
+            NeverSwitch(s.Setup.Never, $"{where}: setup.never");
+            Tolerate(s.Tolerate, $"{where}: tolerate", null);
             for (int i = 0; i < s.Steps.Count; i++)
             {
                 var st = s.Steps[i];
@@ -466,6 +546,8 @@ public sealed partial class DefinitionSet
                     if (st.On is null) errors.Add($"{sw}: dialogs needs on (the terminal whose dialogs it handles)");
                     else DialogHandling(st.On, st.Dialogs, $"{sw}: dialogs", allowOff: true);
                 }
+                NeverSwitch(st.Never, $"{sw}: never");
+                Tolerate(st.Tolerate, $"{sw}: tolerate", st);
                 if (st.Do is not null) Do(st, sw);
                 if (st.Parallel is not null)
                 {
@@ -476,7 +558,7 @@ public sealed partial class DefinitionSet
                         var sub = st.Parallel[j];
                         string pw = $"{sw} parallel {j + 1}";
                         if (sub.On is not null && !terms.ContainsKey(sub.On)) errors.Add($"{pw}: unknown terminal '{sub.On}'");
-                        if (sub.Reach is not null || sub.Capture is not null || sub.Parallel is not null || sub.Quiet is not null || sub.Hold is not null || sub.Check is not null)
+                        if (sub.Reach is not null || sub.Capture is not null || sub.Parallel is not null || sub.Quiet is not null || sub.Hold is not null || sub.Check is not null || sub.Never is not null || sub.Tolerate is not null)
                             errors.Add($"{pw}: only on, do, wait, onlyIn and note are allowed inside parallel (write reach on the parallel step)");
                         if (sub.Do is not null) Do(sub, pw);
                         if (sub.OnlyIn is not null)
@@ -558,6 +640,27 @@ public sealed partial class DefinitionSet
                 return;
             }
             if (st.On is null) errors.Add($"{sw}: 'do' needs 'on'");
+            // 1.68A([仮案-101]): 項目・行の条件
+            var adapter = st.On is not null && terms.TryGetValue(st.On, out var ont) ? ont.Adapter : null;
+            foreach (var (el, text) in (d.Select ?? new()).Concat(d.AddSelect ?? new()))
+                if (ItemPick.Parse(text) is { } pick)
+                {
+                    if (pick.Problem() is { } pp) errors.Add($"{sw}: select {el}: {pp}");
+                    if (adapter == "android") errors.Add($"{sw}: select {el}: write the item's name (contains and pattern do not work on android terminals)");
+                    if (adapter == "atspi" && pick.Column is not null) errors.Add($"{sw}: select {el}: column works on uia and web terminals");
+                    if (pick.Kind == "selected") errors.Add($"{sw}: select {el}: selected cannot be used to select");
+                }
+            CellDef? CellOf(string key) => st.On is not null && Screens.TryGetValue(st.On, out var sc) && sc.Elements.TryGetValue(key, out var ce) ? ce.Cell : null;
+            var targets = new[] { d.Click, d.Expand, d.Collapse }.OfType<string>().Concat((d.Type ?? new()).Keys).Concat((d.Select ?? new()).Keys).Concat((d.AddSelect ?? new()).Keys).ToList();
+            if (d.Row is { } rd)
+            {
+                if (rd.ToPick() is not { } rp) errors.Add($"{sw}: row: write exactly one of equal, contains, pattern or selected: true");
+                else if (rp.Problem() is { } rpp) errors.Add($"{sw}: row: {rpp}");
+                if (targets.Count == 0) errors.Add($"{sw}: row needs an element action in the same do");
+                foreach (var k in targets.Where(k => CellOf(k) is null)) errors.Add($"{sw}: row: element '{k}' has no cell in screens (row chooses the row of a table cell)");
+            }
+            else
+                foreach (var k in targets.Where(k => CellOf(k) is { Row.Length: 0 })) errors.Add($"{sw}: element '{k}' has a cell without a row (write row in this do)");
             if (d.Probe is not null)
             {
                 // 1.31A(T-2): プローブへの命令は uia / log の端末だけ、単独で
@@ -573,9 +676,14 @@ public sealed partial class DefinitionSet
                 return;
             }
             if (!d.HasElementAction) errors.Add($"{sw}: 'do' needs click, type, select, goto, reload, back or probe");
-            // 1.39A(W-6 / W-7): addSelect / expand / collapse は UIA の端末だけ
-            if (d.HasUiaOnlyAction && st.On is not null && System.Terminals.TryGetValue(st.On, out var ut) && ut.Adapter != "uia")
-                errors.Add($"{sw}: addSelect, expand and collapse work only on uia terminals ('{st.On}' is {ut.Adapter})");
+            // 1.39A(W-6 / W-7): addSelect は UIA の端末だけ。expand / collapse は 1.69A から web も(表のセルを除く)
+            if (st.On is not null && System.Terminals.TryGetValue(st.On, out var ut) && ut.Adapter != "uia")
+            {
+                if (d.AddSelect is not null) errors.Add($"{sw}: addSelect works only on uia terminals ('{st.On}' is {ut.Adapter})");
+                foreach (var key in new[] { d.Expand, d.Collapse }.OfType<string>())
+                    if (ut.Adapter != "web") errors.Add($"{sw}: expand and collapse work only on uia and web terminals ('{st.On}' is {ut.Adapter})");
+                    else if (Screens.GetValueOrDefault(st.On)?.Elements.GetValueOrDefault(key)?.Cell is not null) errors.Add($"{sw}: expand and collapse do not work on a table cell ('{key}') on web terminals");
+            }
         }
 
         // 1.45A(D-1): ダイアログの扱い。uia の端末だけ、ID は screens の dialogs にあるもの、wait / do / allow / off のどれか 1 つ
@@ -633,9 +741,22 @@ public sealed partial class DefinitionSet
         // 1.61A: ステップの確認。実行してよいのは commands に書いた run だけ(http は合否を返さない)
         void Check(CheckDef c, string where)
         {
-            if (!System.Commands.TryGetValue(c.Command, out var cmd)) errors.Add($"{where}: '{c.Command}' is not an allowed command in system.yaml");
-            else if (cmd.Run is null) errors.Add($"{where}: command '{c.Command}' needs run (an http command cannot decide a check)");
+            if (c.Http is { } h)
+            {
+                if (c.Command is not null || c.Pass is not null || c.Env is not null) errors.Add($"{where}: write http alone (command, pass and env are for commands)");
+                HttpCheck(h, c, where + ".http");
+            }
+            else if (string.IsNullOrEmpty(c.Command)) errors.Add($"{where}: write command or http");
+            else if (!System.Commands.TryGetValue(c.Command, out var cmd)) errors.Add($"{where}: '{c.Command}' is not an allowed command in system.yaml");
+            else if (cmd.Run is null) errors.Add($"{where}: command '{c.Command}' needs run (an http command cannot decide a check; write check: {{ http: {{ url: … }} }})");
             if (!Judging.CheckRule.IsValidPass(c.Pass)) errors.Add($"{where}: pass must be exit0 or true (was '{c.Pass}')");
+            foreach (var (name, from) in c.Capture ?? new())
+            {
+                if (!EnvName().IsMatch(name)) errors.Add($"{where}.capture: '{name}' is not a variable name (letters, digits, _)");
+                if (c.Http is null && from != Judging.CheckRule.Last) errors.Add($"{where}.capture.{name}: write last (the last line the command prints; was '{from}')");
+            }
+            if (c.Capture is { Count: > 0 } && c.Http is null && c.Pass == Judging.CheckRule.True) errors.Add($"{where}.capture: with pass: true the last line is always True (use pass: exit0)");
+            if (c.Capture is { Count: > 0 } && c.Http is { } hh && Judging.HttpCheckRule.MethodOf(hh) == "HEAD") errors.Add($"{where}.capture: HEAD returns no body");
             Dur(c.Within, where + ".within");
             if (c.Every is not null && (!Duration.TryParse(c.Every, out var every) || every <= TimeSpan.Zero)) errors.Add($"{where}.every: must be a positive duration");
             foreach (var (name, value) in c.Env ?? new())
@@ -645,6 +766,27 @@ public sealed partial class DefinitionSet
                     if (!File.Exists(Path.Combine(Root, Secrets.RelativePath(secret))))
                         errors.Add($"{where}.env: secret '{secret}' not found (secrets/{secret}; secrets/ is not in Git, create it on each machine)");
             }
+        }
+
+        // 1.64A: ネットワーク応答の確認([仮案-97])
+        void HttpCheck(HttpCheckDef h, CheckDef c, string where)
+        {
+            var allowed = Judging.HttpCheckRule.AllowedOrigins(System);
+            if (Judging.HttpCheckRule.OriginOf(h.Url) is not { } origin) errors.Add($"{where}.url: '{h.Url}' must be an http(s) URL whose host is written out (variables only in the path and query)");
+            else if (!allowed.Contains(origin)) errors.Add($"{where}.url: {origin} is not in system.yaml (add it to checkOrigins; allowed: {(allowed.Count == 0 ? "none" : string.Join(", ", allowed))})");
+            if (Secrets.Names(h.Url).Count > 0) errors.Add($"{where}.url: a secret in the URL would be recorded (write it in headers or body)");
+            var method = Judging.HttpCheckRule.MethodOf(h);
+            if (!Judging.HttpCheckRule.Methods.Contains(method)) errors.Add($"{where}.method: '{h.Method}' must be one of {string.Join(", ", Judging.HttpCheckRule.Methods)}");
+            else if (c.Within is not null && !Judging.HttpCheckRule.IsRepeatable(h)) errors.Add($"{where}: within sends the request again and again, so it is only for GET and HEAD (was {method})");
+            if (method is "GET" or "HEAD" && h.Body is not null) errors.Add($"{where}: {method} has no body");
+            if (method == "HEAD" && (h.Expect is not null || h.Text is not null)) errors.Add($"{where}: HEAD returns no body (only status can be checked)");
+            if (h.Status is { List: not null }) errors.Add($"{where}.status: write one code or a range ({{ min: 400, max: 499 }})");
+            foreach (var (path, ev) in h.Expect ?? new()) if (ev.Pattern is not null) Regex(ev.Pattern, $"{where}.expect.{path}");
+            Regex(h.Text?.Pattern, where + ".text");
+            if (h.Timeout is not null && (!Duration.TryParse(h.Timeout, out var to) || to <= TimeSpan.Zero)) errors.Add($"{where}.timeout: must be a positive duration");
+            foreach (var secret in (h.Headers?.Values ?? Enumerable.Empty<string>()).Append(h.Body ?? "").SelectMany(Secrets.Names).Distinct(StringComparer.Ordinal))
+                if (!File.Exists(Path.Combine(Root, Secrets.RelativePath(secret))))
+                    errors.Add($"{where}: secret '{secret}' not found (secrets/{secret}; secrets/ is not in Git, create it on each machine)");
         }
 
         void Dur(string? text, string where)
@@ -786,6 +928,8 @@ public sealed partial class DefinitionSet
         foreach (var ag in Model.Agreements)
             foreach (var r in new[] { ag.A, ag.B })
                 if (r.StartsWith(terminal + ".", StringComparison.Ordinal)) keys.Add(r[(terminal.Length + 1)..]);
+        foreach (var r in Model.Never.SelectMany(n => n.When?.Keys ?? Enumerable.Empty<string>())) // 1.65A
+            if (r.StartsWith(terminal + ".", StringComparison.Ordinal)) keys.Add(r[(terminal.Length + 1)..]);
         foreach (var c in Model.Constraints)
             if (c.Then.Expect is not null && c.Then.Terminal == terminal) keys.UnionWith(c.Then.Expect.Keys);
         foreach (var c in Model.Constraints)
@@ -835,12 +979,13 @@ public static class LogLevels
 {
     public static int Rank(string? level) => level?.ToLowerInvariant() switch
     {
-        "trace" or "trc" or "verbose" => 0,
-        "debug" or "dbg" => 1,
-        "information" or "info" or "inf" => 2,
-        "warning" or "warn" or "wrn" => 3,
-        "error" or "err" or "fail" => 4,
-        "critical" or "crit" or "fatal" => 5,
+        "trace" or "trc" or "verbose" or "トレース" => 0,
+        "debug" or "dbg" or "デバッグ" => 1,
+        "information" or "info" or "inf" or "情報" or "通知" => 2,
+        // 1.67A: 日本語のログの重さの語
+        "warning" or "warn" or "wrn" or "警告" or "注意" => 3,
+        "error" or "err" or "fail" or "エラー" or "異常" or "障害" => 4,
+        "critical" or "crit" or "fatal" or "致命的" or "致命的エラー" or "重大" => 5,
         _ => -1,
     };
 }

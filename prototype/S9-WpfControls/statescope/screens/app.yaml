@@ -16,3 +16,12 @@ elements:
   doneApple: { id: grid, cell: { row: "0", column: Done } }
   lvQty:     { id: lv, itemName: text, cell: { row: Cherry, column: "1" } }
   nameRow9:  { id: grid, cell: { row: "9", column: Name } }
+  # 1.68A: rows chosen by their text
+  qtyCherry: { id: grid, cell: { row: { column: Name, equal: Cherry }, column: Qty } }
+  qtySel:    { id: grid, cell: { row: { selected: true }, column: Qty } }
+  doneCol:   { id: grid, cell: { column: Done } }
+  actCol:    { id: grid, cell: { column: Act } }
+  # 1.69B
+  twoCol:    { id: grid, cell: { column: Two } }
+  offCol:    { id: grid, cell: { column: Off } }
+  nameCol:   { id: grid, cell: { column: Name } }

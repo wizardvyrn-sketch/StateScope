@@ -1,0 +1,8 @@
+schema: 1
+terminal: web
+screens: [ { id: Main, url: index, exists: [cbo] } ]
+elements:
+  statusA2: { css: "#tbl", cell: { row: { column: 番号, equal: A0002 }, column: 状態 } }
+  statusSel: { css: "#tbl", cell: { row: { selected: true }, column: 状態 } }
+  nameRow0: { css: "#tbl", cell: { row: 0, column: 1 } }
+  btnCancel: { css: "#tbl", cell: { column: 操作 } }

@@ -23,6 +23,11 @@ public sealed class SystemDef
     /// <summary>許可する初期化コマンド。シナリオの <c>setup.reset</c> はここに書いた名前だけを使える(2.7-4, 2.7-5)。</summary>
     public Dictionary<string, CommandDef> Commands { get; set; } = new();
 
+    /// <summary>
+    /// 1.64A: ステップの確認の http を送ってよい先(<c>http://ホスト:ポート</c>)。端末の launch.url・http.url と commands の http に出てくる先は書かなくてよい。
+    /// </summary>
+    public List<string> CheckOrigins { get; set; } = new();
+
     /// <summary>記録に残すだけのラベル(例: 仕込んだバグの一覧)。判定には使わない。</summary>
     public Dictionary<string, string> Labels { get; set; } = new();
 
@@ -129,10 +134,12 @@ public sealed class TerminalDef
         }
         // 標準出力のログ(画面ではファイルの場所だけを編集する): 場所を書いていなければ、標準出力のまま残す
         if (edited.Adapter == "log" && edited.Log is null && original.Log is { Stdout: true } os)
-            edited.Log = new LogSourceDef
-            {
-                Stdout = true, Format = os.Format, TimeField = os.TimeField, LevelField = os.LevelField, MessageField = os.MessageField, Pattern = os.Pattern,
-            };
+            edited.Log = os.WithPath("");
+        else if (edited.Log is { } el && original.Log is { } ol2) // 1.67A: 画面で編集しない項目
+        {
+            el.Encoding ??= ol2.Encoding;
+            el.TimeFormat ??= ol2.TimeFormat;
+        }
         return edited;
     }
 }
@@ -181,8 +188,28 @@ public sealed class LaunchDef
 
 public sealed class LogSourceDef
 {
-    /// <summary>追いかけるログファイル。相対パスは定義フォルダから。stdout: true なら書かない。</summary>
+    /// <summary>
+    /// 追いかけるログファイル。相対パスは定義フォルダから。stdout: true なら書かない。
+    /// 1.67A: ファイル名に <c>*</c>・<c>?</c> を書ける(<c>logs/app-*.log</c>)。日付ごとに替わるログを、替わっても追い続ける。
+    /// </summary>
     public string Path { get; set; } = "";
+
+    /// <summary>1.67A: 文字コード(<c>shift_jis</c> / <c>euc-jp</c> / <c>iso-2022-jp</c> / <c>utf-16</c> など)。既定は UTF-8。stdout: true にも効く。</summary>
+    public string? Encoding { get; set; }
+
+    /// <summary>
+    /// 1.67A([仮案-100]): 時刻の書式(.NET の書き方、例 <c>yyyy/MM/dd HH:mm:ss,fff</c>)。日付の無い書式(<c>HH:mm:ss.fff</c>)なら、読んだ時刻に一番近い日とみなす。
+    /// 省略時は .NET が読める形・時刻だけ・1970 年からの秒かミリ秒。
+    /// </summary>
+    public string? TimeFormat { get; set; }
+
+    /// <summary>場所だけを変えた写し(項目を写し忘れないよう、まるごと写す)。</summary>
+    public LogSourceDef WithPath(string path)
+    {
+        var c = (LogSourceDef)MemberwiseClone();
+        c.Path = path;
+        return c;
+    }
 
     /// <summary>
     /// 起動したプロセスの標準出力と標準エラーをログとして読む(1.13A、G-7)。ログをファイルに書かず標準出力に出すアプリ

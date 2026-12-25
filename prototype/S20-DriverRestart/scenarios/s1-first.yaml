@@ -1,0 +1,5 @@
+schema: 1
+setup: { launch: [app] }
+steps:
+  - { on: app, reach: { state: Main, within: 5s, expect: { hello.text: hello } } }
+  - { on: app, wait: 6s, reach: { state: Main, within: 3s } }   # check.py ends the driver while this waits

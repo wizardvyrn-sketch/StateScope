@@ -74,6 +74,7 @@
 | `preflight`, `clock`, `agent.lost`, `agent.reconnected`, `gap` | 接続、事前診断、時計のずれ、切断、連番の飛び |
 | `scenario.start` / `scenario.end` | シナリオの定義（そのまま）、中断したか、所要時間 |
 | `check` | 1.61A: ステップの確認（04 §4.4）。`data`: `name`・`pass`・`result`（pass / fail / error）・`reason`・`tries`・`exitCode`・`last`（標準出力の最後の空でない行、200 字まで）・`ms`・`attempts[]`（回ごとの `result`・`exitCode`・`ms`）・`env`（置き換える前の値。`${secret:}` はそのまま）。**標準出力の全文・標準エラーは書かない**（対象のデータが入りうる）。`ok` は合格のときだけ true |
+| `check`（http、1.64A） | `data`: `name`（方法と URL）・`result`・`reason`・`tries`・`status`・`last`（状態コードと、条件に書いた値。200 字まで）・`headers`（名前だけ）・`ms`・`attempts[]`。応答の全体・ヘッダーの値・送った本文は残さない |
 | `command`, `launch`, `close` | 初期化コマンド、起動（pid、ブラウザの版）、終了。1.30A（T-3）: `command` に `exitCode`（HTTP なら `status`）、`stdout`、`stderr`（それぞれ最後の 2,000 文字。空なら書かない）。`launch` に、シナリオの `launchWith` を使ったときは `launchWith`（`args` = 書いたままの形、`env` = 名前の一覧。値は書かない） |
 | `step.start` / `step.end` | ステップの定義、実行中の結果（reached / timeout / done / action-failed / agent-lost。1.35A: gave-up = giveUpAfter であきらめた、stopped = 不合格の確定で止めた） |
 | `reach.giveup`（1.35A） | 到達を早めにあきらめた時点（`term`、`data` = `state` / `after` / `quietMs` / `mismatches`）。判定はこの時点までで到達を判定する |
@@ -115,6 +116,8 @@
 ## 6.7 夜間の運用: 履歴・既知の不具合・通知（1.47A、[次のステップの検討](../proposals/next-steps-2026-12-12.md) F-1・F-2・F-4）
 
 毎朝「前から何が変わったか」だけを見れば済むようにする。どれも判定（`verdicts.json`）を変えず、判定の結果の上に足す。履歴と既知の印は実行の終わり（判定の後、レポートの前。`Runner`）に行うので、CLI とデスクトップ画面で同じ。観測（`observe`）では行わない。通知は CLI の `run` だけ（夜間の実行。デスクトップ画面・MCP の実行では行わない）。
+
+**実行の環境**（1.69A、[仮案-104]）: レポートと要約に `environment:`（StateScope の版、エージェントの PC の OS、端末ごとのブラウザーか Android の版。`preflight` の `osVersion` と `launch` の `browser` / `device` から）を出す。直前の実行から版が変わっていれば、比較の結果に `environment changed since the last run: web: chromium 157 → chromium 158` を添える（`history.json` の `environmentChanges`、通知の文にも）。どちらかの実行にしか無いものは数えない。環境だけの変化は通知しない。結果を環境ごとに分けたいときは `labels` か `--system`（04 §4.2）で分ける。
 
 **履歴と比べる**（F-1、[仮案-82]）: 同じ記録のフォルダ（`runs/`）の、この実行より前の実行のうち、**システム名と `labels`（`run.start` の値。展開した後）が同じ**ものを新しい順に最大 `--history n`（既定 10、0 で比べない）読み、シナリオごとに指摘を `FindingSignature`（05 §5.4）で突き合わせる。比べる相手はそのシナリオを流した実行だけ（直前 = そのシナリオを流した一番新しい実行）。
 
@@ -186,6 +189,7 @@
 - [仮案-83] 操作のイベントから手順への規則（1.48A、§6.8 の表）: S-12 で確かめた WPF・WinForms の形（ボタンは WPF の Invoked と WinForms の名前の変化、チェックは CHECKED の変わり目、コンボは閉じたときの最後の値、ダイアログのボタンは PRESSED か最後のフォーカス）。代案: 低レベルのマウスのフック + `ElementFromPoint` でクリックを取る（デスクトップ全体のクリックが見えるので取らない）/ 規則を定義ファイルで足せるようにする。確かめる条件: 利用者の実際のアプリ（WPF・WinForms 以外も）の手での操作で、取りこぼしと余分な手順が少ないか
 - [仮案-84] 下書きの形（1.48A、§6.8）: 実行のフォルダの `draft.yaml` に書き、`reach` は次の操作までの間に変わったモデルの状態、`within` は測った時間の 2 倍（最低 3 秒）、状態がモデルに無ければ注記だけ。代案: `scenarios/` に `*.draft.yaml` で書く（読み込みから外す仕組みが要る）/ `reach` に `expect` も足す（変わった参照要素の値）/ `within` を固定（5 秒）。確かめる条件: 下書きを見直して `scenarios/` に写したとき、直す所が少なく、そのまま流して合格するか
 
+- [仮案-104] 環境の版（OS・ブラウザー・Android）が変わっても履歴は切らず、直前の実行から変わったことだけを添える（1.69A）。代案: 版も比べる鍵に入れる（版が上がるたびに履歴が最初からになる）。確かめる条件: 夜間の実行でブラウザーの版が上がった日の指摘を、この 1 行で見分けられるか。
 - [仮案-82] 履歴は同じ `runs/` のシステム名と `labels` が同じ実行と、新しい順に最大 10 件で比べる（1.47A）。代案: 比べる相手を明示する（`--baseline <runId>`）/ 件数でなく日数（直近 7 日）。確かめる条件: 夜間の実行を続けたときに、比べる相手が期待どおりか（手で流した実行が混じって分類が乱れないか）
 - [仮案-80] JUnit の XML で、要確認のシナリオを `<skipped>` にする（1.46A）。代案: 合格（`<system-out>` にだけ書く。CI では見えなくなる）/ `<failure>`（未定義の状態も CI を赤くする。モデルの書き足しが済むまで毎回赤い）。確かめる条件: 実際の CI（GitHub Actions のテスト結果の表示など）で、要確認が見落とされず、うるさすぎないか
 - [仮案-21] 証拠の数の上限（シナリオごとに 6 件）。

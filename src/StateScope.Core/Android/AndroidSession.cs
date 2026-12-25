@@ -135,7 +135,19 @@ public sealed class AndroidSession
             throw new TimeoutException($"no window of {_def.Package} within {limit.TotalSeconds}s" + (Pid is null ? " (the process did not start)" : ""));
         }
         State = "running";
-        return new JsonObject { ["pid"] = Pid, ["startupMs"] = (long)(_now() - t0).TotalMilliseconds, ["title"] = title, ["component"] = component };
+        return new JsonObject { ["pid"] = Pid, ["startupMs"] = (long)(_now() - t0).TotalMilliseconds, ["title"] = title, ["component"] = component, ["device"] = await DeviceAsync() };
+    }
+
+    /// <summary>1.69A: 端末の OS の版(実行の環境としてレポートに出し、前の実行と比べる)。読めなくても起動は失敗にしない(null)。</summary>
+    private async Task<string?> DeviceAsync()
+    {
+        try
+        {
+            var r = await Shell("getprop", "ro.build.version.release");
+            var sdk = await Shell("getprop", "ro.build.version.sdk");
+            return r.ExitCode == 0 && r.Stdout.Trim() is { Length: > 0 } v ? $"Android {v} (API {sdk.Stdout.Trim()})" : null;
+        }
+        catch (Exception e) when (e is TimeoutException or InvalidOperationException) { return null; }
     }
 
     private async Task<bool> HasMainAsync()

@@ -15,7 +15,7 @@ public static class Explore
 
     public static int Run(Args a, TextWriter stdout, TextWriter stderr)
     {
-        var d = DefinitionSet.Load(a.Positional(0, "defs"));
+        var d = Cli.LoadDefs(a);
         var term = a.Option("--terminal") ?? throw new UsageException("--terminal is required");
         if (!d.System.Terminals.TryGetValue(term, out var tdef)) throw new UsageException($"unknown terminal '{term}'");
         var outDir = Path.GetFullPath(a.Option("--out") ?? Path.Combine(d.Root, "runs", "explore"));

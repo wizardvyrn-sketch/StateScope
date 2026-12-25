@@ -1,0 +1,4 @@
+schema: 1
+setup: { launch: [app] }
+steps:
+  - { on: app, reach: { state: Main, within: 5s, expect: { hello.text: hello } } }

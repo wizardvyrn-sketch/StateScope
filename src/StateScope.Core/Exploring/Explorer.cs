@@ -193,7 +193,8 @@ public sealed class Explorer
             }
             return d;
         }
-        var act = new ActionDef { Type = Resolve(c.Action.Type), Select = Resolve(c.Action.Select), Click = c.Action.Click, Goto = c.Action.Goto, Reload = c.Action.Reload };
+        var act = new ActionDef { Type = Resolve(c.Action.Type), Select = Resolve(c.Action.Select) is { } sel ? Copy(sel) : null, Click = c.Action.Click, Goto = c.Action.Goto, Reload = c.Action.Reload };
+        static PickMap Copy(Dictionary<string, string> d) { var m = new PickMap(); foreach (var (k, v) in d) m[k] = v; return m; }
         var values = (act.Type ?? new()).Concat(act.Select ?? new()).Select(p => $"{p.Key}=\"{p.Value}\"").ToList();
         return new StepDef
         {

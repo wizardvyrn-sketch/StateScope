@@ -1,0 +1,7 @@
+schema: 1
+scenario: b24-pick-ambiguous
+stopOnFailure: false
+setup: { launch: [app] }
+steps:
+  - { on: app, reach: { state: Ready, within: 10s } }
+  - { on: app, do: { select: { cmb: { pattern: "^(Apple|Banana)$" } } }, reach: { state: ReadAll, within: 3s, expect: { log.text: { ignore: true } } }, continueOnFailure: true }

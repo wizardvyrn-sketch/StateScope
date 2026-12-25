@@ -197,6 +197,40 @@ public class NightlyTests : IDisposable
         Assert.Single(NightlyRun.ReadEarlier(Path.Combine(runs, "20261212-020000"), 1));
     }
 
+    /// <summary>1.69A: 環境の版が変わったことを、前の実行との比較に添える。鍵は変わらないので履歴は続く。</summary>
+    [Fact]
+    public void Changed_versions_of_the_environment_are_shown_with_the_history()
+    {
+        var runs = Path.Combine(_dir, "runs");
+        void Env(string id, string browser, string? os, string term = "web")
+        {
+            var status = new JsonObject(); if (os is not null) status["osVersion"] = os; else status["os"] = "linux";   // 1.68B までの記録
+            File.AppendAllLines(Path.Combine(runs, id, "events.jsonl"), [
+                RecordJson.Serialize(new RunEvent { Ev = "preflight", Rt = T0, Data = new JsonObject { ["agent"] = "local", ["status"] = status } }),
+                RecordJson.Serialize(new RunEvent { Ev = "launch", Rt = T0, Terminal = term, Data = new JsonObject { ["browser"] = browser } })]);
+        }
+        var d = DefinitionSet.Load(CopySample());
+        d.System.Labels = new() { ["bugs"] = "" };
+        foreach (var id in new[] { "20261210-020000", "20261211-020000", "20261212-020000" }) WriteRun(runs, id, "", J("x", S("call", Verdict.Pass)), d.System.Name);
+        Env("20261210-020000", "chromium 1", "Windows 11"); Env("20261211-020000", "chromium 1", null); Env("20261212-020000", "chromium 2", "Windows 12"); Env("20261212-020000", "chromium 9", "Windows 12", "only-now");
+        var runDir = Path.Combine(runs, "20261212-020000");
+        var j = Artifacts.ReadJudgement(runDir)!;
+
+        var o = NightlyRun.Compute(runDir, d, j, 10);
+
+        Assert.Equal(2, o.History.Compared.Count);
+        Assert.Equal([new EnvironmentChange("web", "chromium 1", "chromium 2")], o.History.EnvironmentChanges);   // 直前の実行と。片方にだけあるものは数えない
+        Assert.False(o.History.Changed);   // 環境だけの変化では通知しない
+        var output = new StringWriter(); NightlyRun.Print(o, output);
+        Assert.Contains("environment changed since the last run: web: chromium 1 → chromium 2", output.ToString());
+        Reporter.Write(runDir, RecordJson.ReadFile(Path.Combine(runDir, "events.jsonl")), j, "fake");
+        var md = File.ReadAllText(Path.Combine(runDir, "summary.md"));
+        Assert.Contains("- environment: agent local: Windows 12, only-now: chromium 9, web: chromium 2", md);
+        Assert.Contains("- environment changed since the last run: web", md);
+        Assert.Contains("environment changed since the last run", File.ReadAllText(Path.Combine(runDir, "report.html")));
+        Assert.Contains("environment changed since the last run", NightlySummary.Markdown("x", j, o.Known, o.History, false, null));
+    }
+
     [Fact]
     public void Compute_writes_history_and_known_and_notify_runs_the_command()
     {

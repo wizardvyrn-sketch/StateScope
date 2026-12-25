@@ -1,0 +1,4 @@
+schema: 1
+terminals:
+  web:
+    states: { Main: { screen: Main } }

@@ -1,0 +1,12 @@
+<!doctype html><meta charset=utf-8><title>pick</title>
+<select id=cbo><option>選んでください<option>東京都<option>大阪府<option>京都府</select>
+<div id=combo role=combobox aria-controls=lb style="border:1px solid;width:200px">（未選択）</div><ul id=lb role=listbox hidden></ul>
+<table id=tbl><thead><tr><th>番号<th>名前<th>状態<th>操作</thead><tbody id=tb></tbody></table><p id=msg></p><p id=map>地図</p><p id=constructor>作り手</p>
+<script>
+const rows=[['A0001','山田 太郎','待ち'],['A0002','山田 次郎','待ち'],['A0003','鈴木 花子','呼出中']];
+const draw=()=>{tb.innerHTML='';rows.forEach((r,i)=>{const t=tb.insertRow();r.forEach(x=>t.insertCell().textContent=x);const b=document.createElement('button');b.textContent='取消';b.onclick=()=>{r[2]='取消済み';msg.textContent=r[0]+' を取り消しました';draw()};t.insertCell().append(b);
+ t.onclick=e=>{if(e.target.tagName==='BUTTON')return;[...tb.rows].forEach(x=>x.removeAttribute('aria-selected'));t.setAttribute('aria-selected','true');msg.textContent=r[0]+' を選びました'}})};
+setTimeout(draw,700);                       // 後から描かれる表
+setInterval(()=>{if(!tb.querySelector('[aria-selected]'))draw()},300);  // 選ぶまでは 0.3 秒ごとに描き直す(要素が入れ替わる)
+combo.onclick=()=>{setTimeout(()=>{lb.innerHTML='';['渋谷店','新宿店','新宿西店'].forEach(n=>{const o=document.createElement('li');o.role='option';o.textContent=n;o.onclick=()=>{combo.textContent=n;lb.hidden=true};lb.append(o)});lb.hidden=false},200)};
+</script>

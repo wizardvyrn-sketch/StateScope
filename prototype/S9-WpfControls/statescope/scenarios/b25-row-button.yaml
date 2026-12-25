@@ -1,0 +1,10 @@
+# 1.69B: one button in the cell is pressed; a cell without a button is still selected. Must pass
+schema: 1
+scenario: b25-row-button
+stopOnFailure: false
+setup: { launch: [app] }
+steps:
+  - { on: app, reach: { state: Ready, within: 10s } }
+  - { on: app, do: { click: actCol, row: { column: Name, equal: Cherry } }, reach: { state: ReadAll, within: 3s, expect: { log.text: "act Cherry" } }, continueOnFailure: true }
+  - { on: app, do: { click: actCol, row: { column: Name, equal: Apple } }, reach: { state: ReadAll, within: 3s, expect: { log.text: "act Apple" } }, continueOnFailure: true }
+  - { on: app, do: { click: nameCol, row: { column: Name, equal: Banana } }, reach: { state: ReadAll, within: 3s, expect: { log.text: "grid=Banana" } }, continueOnFailure: true }

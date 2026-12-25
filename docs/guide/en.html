@@ -483,6 +483,7 @@ terminals:
       ready: 30s
     log: { path: runs/server.jsonl, format: json, timeField: time, levelField: level, messageField: msg }
     <span class="c"># apps that log to stdout: log: { stdout: true, format: json, … }</span>
+    <span class="c"># Japanese logs: { path: "logs/app-*.log", encoding: shift_jis, format: text, pattern: …, timeFormat: "HH:mm:ss.fff" } (1.67A)</span>
     faults: [restart]                 <span class="c"># allow fault injection (restart from exploration / scenarios)</span>
   db:
     agent: local
@@ -521,6 +522,8 @@ elements:                                  <span class="c"># unlisted elements: 
   rowStatus: { id: RowStatus, path: [ProgressList], all: true }   <span class="c"># text of each list row (UIA)</span>
   orders:    { id: OrderGrid, itemName: text }                    <span class="c"># item names from the text inside each item, not ToString() (UIA, 1.40A)</span>
   qtyOfA1:   { id: OrderGrid, itemName: text, cell: { row: A-001, column: Qty } }   <span class="c"># one grid cell (UIA, 1.40A)</span>
+  stOfA1:    { css: "#tbl", cell: { row: { column: No, equal: A-001 }, column: Status } }   <span class="c"># find the row by a column value (UIA and web, 1.68A)</span>
+  btnCancel: { css: "#tbl", cell: { column: Action } }   <span class="c"># the step chooses the row</span>
   downNames: { css: ".list a.item:has(.badge.bg-danger) .name", all: true }   <span class="c"># filtered list (web)</span></code></pre>
 <p>Screen IDs come from the window title (web: URL and the presence of elements, <code>exists:</code>). A screen ID reported by a probe wins. Elements are found by AutomationId (WPF: <code>AutomationProperties.AutomationId</code> or <code>x:Name</code>; WinForms: <code>Name</code>), on the web by <code>data-testid</code> or <code>id</code>, otherwise by CSS. <code>statescope lint-ids</code> lists elements without a stable ID.</p>
 <p>UIA only (1.40A): <code>itemName: text</code> takes item names (<code>items</code>, <code>selected</code>, <code>select</code>) from the first text inside each item, because WPF names items bound to objects by their <code>ToString()</code> (a closed combo box still shows <code>ToString()</code> for its selected item). <code>cell: { row, column }</code> points at one cell of a grid (DataGrid, ListView with GridView) found by <code>id</code>: row and column are 0-based numbers or a row name / column header. A cell reads <code>exists</code>, <code>value</code>, <code>text</code>, <code>checked</code>, <code>enabled</code>; <code>type</code> commits a value and <code>click</code> toggles a check box column.</p>
@@ -577,6 +580,7 @@ agreements:
     settle: 2s                            <span class="c"># tolerated propagation delay</span></code></pre>
 <p>Triggers: exactly one of <code>enters</code> (entered a state), <code>changes</code> (a value changed), <code>event</code>, <code>adds</code> / <code>removes</code> (list items added / removed). Conditions on the other side: <code>reaches</code> (a state), <code>event</code>, <code>expect</code> (value conditions regardless of screen), <code>data</code> (<code>in</code> / <code>notIn</code> / <code>equalTo</code> / <code>contains</code>). Constraints whose deadline falls after the end of a scenario are waited for at the end for up to 30 s (<code>settings.deadlineWait</code>); if still open they become “needs review”.</p>
 
+<p>1.65A: write combinations that must never happen at the same time across terminals under <code>never</code>: <code>never: [ { name: done but not stored, when: { reception.lblState.text: Done, db.tickets.count: 0 }, for: 1s } ]</code> — a failure when all conditions hold for at least <code>for</code> (0.5 s by default when two or more terminals are involved). You can also use <code>states: { reception: Done }</code> and <code>event: server.rollback</code> (the conditions hold at the moment of the event). Switch a rule off in one scenario with <code>setup.never: { rule name: off }</code>. Use constraints for “within n seconds after …” and agreements for “always equal”.</p>
 <h3>6.5 scenarios — steps</h3>
 <pre><code>schema: 1
 scenario: register
@@ -597,6 +601,9 @@ steps:
   - note: exactly one item on the display
     reach: { terminal: display, state: Listing, within: 3s, expect: { lstWaiting.count: 1 } }
   - { note: stored once on the server, check: { command: ticket-stored, pass: "true", within: 3s, env: { TICKET: "${num}" } } }   <span class="c"># a script decides (1.61A)</span>
+  - { check: { http: { url: "http://localhost:5080/api/tickets/${num}", expect: { status: waiting } }, within: 3s } }   <span class="c"># the server's answer decides (1.64A)</span>
+  - { on: reception, do: { select: { cboKind: { contains: First } } } }   <span class="c"># choose by a part of the text; pattern = regex (1.68A)</span>
+  - { on: admin, do: { click: btnCancel, row: { column: No, equal: "${num}" } } }   <span class="c"># press the button in that table row (1.68A)</span>
   - { on: admin, do: { goto: /admin } }      <span class="c"># web: go to a fixed URL (same site only); reload: true reloads</span>
   - { on: ops1, do: { type: { password: "${secret:admin-pass}" } } }   <span class="c"># contents of secrets/admin-pass; never recorded</span>
   - { on: admin, do: { click: btnPause }, hold: 3s }   <span class="c"># do not move on for 3 s</span>
@@ -612,6 +619,9 @@ steps:
 <p>1.45A: dialogs that may open at any time (notices, a self-closing "Working…" window) get their handling under the model terminal's <code>dialogs:</code>: <code>Busy: { wait: 30s }</code> (wait until it closes; actions and reach wait longer), <code>Notice: { do: { click: noticeLater }, max: 3 }</code> (StateScope answers it and goes on; at most 3 times per scenario), <code>Toast: allow</code> (may open). Dialog ids are the ones named under <code>dialogs</code> in the screen definition. A scenario overrides them with <code>setup.dialogs: { app: { Notice: off } }</code>, a step with <code>dialogs:</code>. A wait limit or answer count exceeded, or an answer that does not close the dialog, is a <code>dialog</code> finding (fail). Answers are listed under "Answered dialogs" in the report. A dialog written as a forbidden state still fails even with handling.</p>
 <p>1.35A: a scenario stops about 1 s after a failure becomes certain and prints <code>[stopped: reason]</code> and the steps it did not run (<code>not executed (stopped)</code>) — scenario <code>stopOnFailure</code>, default true; write <code>stopOnFailure: false</code> or use <code>run --no-stop-on-failure</code> to run to the end. Give a long <code>reach</code> (waiting for the end of a song, say) <code>giveUpAfter: 3s</code>: it stops waiting once the target screen shows wrong values that do not change for 3 s (model <code>settings.reachGiveUpAfter</code> sets a default). A reach timeout names the last action and whether anything changed after it (<code>after probe "key escape" (step 7), no change seen on game</code>, 1.33A).</p>
 
+<p>1.64A: <code>check: { http: { url, method, headers, body, status, expect } }</code> makes the host send one HTTP request; the status code (200–299 by default) and the values in the JSON body decide pass or fail. Requests go only to servers that appear in system.yaml (terminal URLs, http <code>commands</code>) or in <code>checkOrigins</code>. No answer or a body that is not JSON aborts the scenario. <code>within</code> (retry) is for GET / HEAD only. Write secrets as <code>${secret:name}</code> in <code>headers</code> or <code>body</code>.</p>
+<p>1.66A: list anomalies you know can happen under the scenario or a step: <code>tolerate: [ { reason: retry line (BUG-7), kind: forbidden, terminal: server, contains: retrying, max: 2 } ]</code>. Matching findings stay in the report as “tolerated” with the reason and do not fail the scenario. <code>reason</code>, <code>kind</code> and one of <code>contains</code> / <code>pattern</code> are required. <code>unreached</code> and <code>check-failed</code> are accepted only on a step with <code>continueOnFailure: true</code>. Add <code>hold: 1s</code> to cover log lines that arrive a little later. To only mark a finding as known until it is fixed, use known.yaml (13.1), which does not change verdicts.</p>
+<p>1.68A: items and table rows can be chosen by the text they contain. If two or more match, nothing is operated and the scenario aborts with the candidates. A wrong log <code>encoding</code> is reported in the agent log. Times without a date get the day nearest to when the line was read, so runs across midnight keep their order (1.67A).</p>
 <h3>6.6 Validating</h3>
 <pre><code><span class="p">PS&gt;</span> statescope validate sample\statescope
 <span class="ok">ok: 6 terminals, 5 modeled, 9 constraints, 8 scenarios (model …)</span></code></pre>

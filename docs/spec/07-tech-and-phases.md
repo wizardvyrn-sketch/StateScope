@@ -10,7 +10,7 @@
 | MCP サーバー | ModelContextProtocol（公式 C# SDK） | 2.4.1 | 標準入出力。Microsoft.Extensions.Hosting 11.0.0 |
 | エージェントの通信 | Kestrel（ASP.NET Core の WebSocket） | .NET 10 標準（FrameworkReference） | 別の Web サーバーを入れない |
 | UIA | 生の UIA3 COM（`Interop.UIAutomationClient`、`CUIAutomation8`） | 10.19041.0 | ★[仮案-06]。FlaUI は S-1 で約 2 倍遅かった。自前の薄い包み（`UiaAdapter`）で差し替えやすさは同じ |
-| Web | Microsoft.Playwright（.NET） | 1.65.2 | インストール済みの Edge（`channel: msedge`）で確認。Chrome は `chrome`、Firefox は Playwright のビルド（R-6）。1.51A: `chromium`（Playwright の Chromium、Linux。クラウドのコンテナの Chromium 1243 を `STATESCOPE_CHROMIUM` で指して確認） |
+| Web | Microsoft.Playwright（.NET） | 1.65.2 | 1.69B: 起動に失敗し、ドライバー（node のプロセス）が応えなければ、作り直して 1 回だけやり直す（記録の `launch` に `driverRestarted`）。応えるなら別の原因なのでやり直さない。インストール済みの Edge（`channel: msedge`）で確認。Chrome は `chrome`、Firefox は Playwright のビルド（R-6）。1.51A: `chromium`（Playwright の Chromium、Linux。クラウドのコンテナの Chromium 1243 を `STATESCOPE_CHROMIUM` で指して確認） |
 | トレイ | WinForms の `NotifyIcon` | .NET 10 標準 | `--no-tray` でコンソールだけでも動く |
 | テスト | xUnit | — | Windows の画面なしで動く Core のテストと CLI のテスト |
 | サンプル | ASP.NET Core ＋ SQLite ＋ SignalR、WPF、WinForms、素の HTML/JS | .NET 10 | 02 §2.5 |

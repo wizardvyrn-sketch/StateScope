@@ -1,0 +1,8 @@
+# 1.69B: two buttons in the cell. Must abort with 'Up', 'Down', and press neither
+schema: 1
+scenario: b26-row-two-buttons
+stopOnFailure: false
+setup: { launch: [app] }
+steps:
+  - { on: app, reach: { state: Ready, within: 10s } }
+  - { on: app, do: { click: twoCol, row: { column: Name, equal: Cherry } }, reach: { state: ReadAll, within: 3s, expect: { log.text: { ignore: true } } }, continueOnFailure: true }

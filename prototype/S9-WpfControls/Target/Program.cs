@@ -153,6 +153,21 @@ sealed class MainWin : Window
         grid.Columns.Add(new DataGridCheckBoxColumn { Header = "Done", Binding = new Binding("Done") { UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged } });
         grid.SelectionChanged += (_, _) => Log($"grid={(grid.SelectedItem as Fruit)?.Name}");
         grid.CellEditEnding += (_, e) => Log($"grid edit {e.Column.Header}");
+        // 1.68A: a button per row (cell: { column: Act } + row: in the step)
+        var act = new FrameworkElementFactory(typeof(Button)); act.SetValue(FrameworkElement.NameProperty, "rowAct"); act.SetValue(ContentControl.ContentProperty, "Act");
+        act.AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((s, _) => Log($"act {((Fruit)((FrameworkElement)s).DataContext).Name}")));
+        grid.Columns.Add(new DataGridTemplateColumn { Header = "Act", CellTemplate = new DataTemplate { VisualTree = act } });
+        // 1.69B: two buttons in a cell (refused with the candidates), a disabled one (not pressed)
+        var two = new FrameworkElementFactory(typeof(StackPanel)); two.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
+        foreach (var n in new[] { "Up", "Down" })
+        {
+            var b = new FrameworkElementFactory(typeof(Button)); b.SetValue(ContentControl.ContentProperty, n);
+            b.AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((s, _) => Log($"{n} {((Fruit)((FrameworkElement)s).DataContext).Name}")));
+            two.AppendChild(b);
+        }
+        grid.Columns.Add(new DataGridTemplateColumn { Header = "Two", CellTemplate = new DataTemplate { VisualTree = two } });
+        var off = new FrameworkElementFactory(typeof(Button)); off.SetValue(ContentControl.ContentProperty, "Off"); off.SetValue(UIElement.IsEnabledProperty, false);
+        grid.Columns.Add(new DataGridTemplateColumn { Header = "Off", CellTemplate = new DataTemplate { VisualTree = off } });
         p.Children.Add(grid);
         var showRows = new Button { Name = "showRows", Content = "Show rows" }; showRows.Click += (_, _) => Log("rows: " + string.Join(";", _rows.Select(r => $"{r.Name}/{r.Qty}/{r.Done}"))); p.Children.Add(showRows);
         var tree = new TreeView { Name = "tree", Height = 110, Width = 160 };

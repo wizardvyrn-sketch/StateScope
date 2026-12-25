@@ -15,7 +15,35 @@ public sealed class ModelDef
     /// <summary>一致の規則(1.6A): 2つの値が、変わってから settle の間に一致しなければ違反。</summary>
     public List<AgreementDef> Agreements { get; set; } = new();
 
+    /// <summary>起きてはいけない組み合わせ(1.65A): 端末をまたいだ値・状態・出来事の条件。当てはまったら不合格(forbidden)。</summary>
+    public List<NeverDef> Never { get; set; } = new();
+
     public ModelSettings? Settings { get; set; }
+}
+
+/// <summary>
+/// 起きてはいけない組み合わせ(1.65A、[仮案-98])。端末ごとの forbidden と違い、複数の端末の値を同じ時点で見る。
+/// 書いた条件(<see cref="When"/>・<see cref="States"/>・<see cref="Event"/>)がすべて同時に成り立ち、<see cref="For"/> 以上続いたら違反。
+/// 「〜の後 n 秒以内に」は制約(constraints)、「いつも同じ」は一致の規則(agreements)に書く。
+/// </summary>
+public sealed class NeverDef
+{
+    public string Name { get; set; } = "";
+
+    /// <summary>「端末.要素.属性」→ 条件(すべて)。止まっている端末を条件にするときは <c>端末.process.state</c>。</summary>
+    public Dictionary<string, ExpectValue>? When { get; set; }
+
+    /// <summary>端末 → その端末がいる状態(すべて)。</summary>
+    public Dictionary<string, string>? States { get; set; }
+
+    /// <summary>「端末.出来事」(モデルの events)。この出来事が起きた時点で、ほかの条件が成り立っていたら違反(for は書かない)。</summary>
+    public string? Event { get; set; }
+
+    /// <summary>これより短いものは数えない。既定は、端末が 2 つ以上なら 500ms、1 つなら 0。</summary>
+    public string? For { get; set; }
+
+    /// <summary>ふだんは効かせず、シナリオの setup.never かステップの never で on にしたときだけ見る。</summary>
+    public bool Off { get; set; }
 }
 
 public sealed class ModelSettings

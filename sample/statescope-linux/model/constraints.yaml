@@ -11,3 +11,12 @@ agreements:
     a: admin.lstWaiting.items
     b: db.waiting.items
     settle: 2s
+
+# 起きてはいけない組み合わせ(1.65A): 端末をまたいで同じ時点の値を見る
+never:
+  - name: サーバーに待ちが無いのに、管理画面に残っている
+    when: { db.waiting.items: { empty: true }, admin.lstWaiting.items: { empty: false } }
+    for: 1s
+  - name: 呼び出す受付が無いと出ている間に呼び出しが起きた
+    states: { admin: NothingToCall }
+    event: server.called

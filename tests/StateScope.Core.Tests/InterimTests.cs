@@ -163,6 +163,16 @@ public class InterimTests
     }
 
     [Fact]
+    public void An_undefined_state_that_goes_on_is_one_finding()
+    {
+        // 1.68B: 文の秒数が伸びても同じ指摘(実行中の表示に 1 秒ごとに新しい行として出ていた)
+        var r = new Rec().Sym(0.1, "reception", "Home").Sym(1.0, "reception", "Nowhere");
+        var seen = new[] { 3.0, 5.0, 8.0 }.Select(t => Assert.Single(InterimAt(r, t), f => f.Kind == "undefined")).ToList();
+        Assert.Equal(3, seen.Select(f => f.Message).Distinct().Count());
+        Assert.Single(seen.Select(Judge.FindingKey).Distinct());
+    }
+
+    [Fact]
     public void Interim_findings_are_always_in_the_final_judgement()
     {
         // 禁止状態(一瞬のダイアログ)、制約の違反、続く食い違い、の混ざった記録。0.25 秒ごとに途中の判定をして、

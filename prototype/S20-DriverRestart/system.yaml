@@ -1,0 +1,7 @@
+# S-20: the browser driver ends in the middle of a run; the next launch must recover (1.69B). Run through check.py
+schema: 1
+name: s20-driver-restart
+tokenFile: secrets/agent.token
+agents: { local: { address: "127.0.0.1:7741" } }
+terminals:
+  app: { agent: local, adapter: web, launch: { url: "http://127.0.0.1:5120/", browser: msedge, headless: true } }

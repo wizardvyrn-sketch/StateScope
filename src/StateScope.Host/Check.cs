@@ -14,7 +14,7 @@ public static class Check
 {
     public static int Run(Args a, TextWriter stdout, TextWriter stderr)
     {
-        var d = DefinitionSet.Load(a.Positional(0, "defs"));
+        var d = Cli.LoadDefs(a);
         var errors = d.Validate();
         foreach (var e in errors) stderr.WriteLine(e);
         if (errors.Count > 0) return Cli.ExitUsage;

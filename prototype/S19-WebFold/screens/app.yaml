@@ -1,0 +1,14 @@
+schema: 1
+terminal: app
+screens: [ { id: Main, exists: [main] } ]
+elements:                       # 窓(uia)と同じ書き方の id だけ(1.69A)
+  main: { id: main }
+  box: { id: box }
+  boxHead: { id: box-head }
+  boxCount: { id: box-count }
+  inside: { id: inside }
+  deep: { id: deep }
+  menu: { id: menu }
+  menuList: { id: menu-list }
+  plain: { id: plain }
+  clicks: { id: clicks }

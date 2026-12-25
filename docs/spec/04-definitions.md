@@ -71,9 +71,16 @@ notify:                                    # 1.47A: 実行の終わりに知ら�
 - `commands` の `run` はホストで `cmd /c` として、定義フォルダを作業フォルダにして実行する。シナリオはここに書いた名前しか使えない（2.7-5）。
 - `adapter: atspi`（1.52A、Linux 対応 L-2、03 §3.1.5）: Linux のデスクトップアプリ（初回は Qt）を AT-SPI で読む。`launch.path` が要る（実行ファイルかシェルのスクリプト。PID を保つため `exec` で起動する）。エージェントは Qt に `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1` を渡す。screens の書き方は uia と同じ: 要素の `id`（accessible id。Qt は `objectName` の経路の最後の区切りで当たる）・`path`（経路の一部の並び）・`name`・`all`・`in`（ダイアログの下）。ダイアログの規則は `title` と `text`（本文）、`class` は使えない。uia だけのもの（`button`・`itemName`・`cell`・`main.class`・`win32Dialogs`・`expand` / `collapse` / `addSelect`・`window.state`）は使えない（検証で断るもの・読まないもの）。1.53A からプローブへの命令（`do: { probe: … }`）、1.54A からダイアログの扱い（`dialogs:`）も atspi の端末に書ける。
 - `adapter: log` のログはファイルから読む（起動した時点の末尾から追う。ファイルが作り直されたら先頭から）。標準出力にログを出すアプリは、`launch` を `cmd /c <起動> >> <ファイル> 2>&1` で包む（強制終了はプロセスの木ごとなので、包んでも閉じられる。Uptime Kuma のサンプル、案 G-7）。
+- ログの読み方（1.67A、[仮案-100]）:
+  - `encoding`: 文字コード。`shift_jis`（`sjis`・`cp932`・`windows-31j` も同じ。機種依存文字を含む）・`euc-jp`・`iso-2022-jp`・`utf-16`・`utf-16be` など .NET が読める名前。既定は UTF-8。`stdout: true` にも効く。読めない文字があると、エージェントのログに 1 回注意を出す（自動の判別はしない）。
+  - `path` のファイル名に `*`・`?` を書くと、当てはまるファイルをすべて追う（日付ごとに替わる `app-20261223.log`）。始めた時点にあるものは末尾から、後からできたものは先頭から。名前を変えて替わるログ（`app.log` → `app.log.1`）は `app.log*` と書くと、替わる直前の行も読み、二重に読まない。1 つの名前だけなら、替わる直前の行は読めない。
+  - `timeFormat`: 時刻の書式（.NET の書き方、例 `yyyy/MM/dd HH:mm:ss,fff`・`yyyy年MM月dd日 HH時mm分ss秒`）。省略時は .NET が読める形・時刻だけ・1970 年からの秒かミリ秒。
+  - 日付の無い時刻（`23:59:58`）は、**読んだ時刻に一番近い日**とみなす。日をまたいでも、翌日の 0 時に読んだ `23:59:58` は前の日になる。年の無いもの（`12-31 23:59:58`）は一番近い年。読めない時刻の行には読んだ時刻を付け、エージェントのログに 1 回注意を出す。
+  - 重さ（`level`）は日本語の語も分かる: `エラー`・`異常`・`障害` = Error、`警告`・`注意` = Warning、`情報`・`通知` = Information、`致命的`・`重大` = Critical。
 - `win32Dialogs`（1.37A、X-10、利用者の決定 2.7-6、`uia` の端末だけ）: 既定 false。true のときだけ、screens の要素の `button`（標準のダイアログのボタン）を Win32 のメッセージ `WM_COMMAND` で押せる（03 §3.1.3）。UIA の呼び出しの中で開いたモーダルは UIA では閉じられない（ボタンが Invoke のパターンを失う、S-8）ので、そうしたダイアログに答えて続けるシナリオに要る。エージェントもこの設定を確かめる（09）。
 - `faults`（1.8A）: シナリオ・探索から注入してよい故障。`restart`（閉じてから起動し直す）、`kill`（強制終了してから起動し直す）。`launch` のある端末だけ。エージェントも `kill` をこの設定で確かめる（09）。
 - `commands.*.attached`（1.4A）: `terminal` の端末を借りている（`run --attach`、06 §6.1.1）ときに代わりに行う初期化（`run` か `http` のどちらか1つ）。アプリが動いたままでもできる方法を書く。
+- `checkOrigins`（1.64A）: ステップの確認の `http`（§4.4）を送ってよい先（`http://ホスト:ポート`）の一覧。端末の `launch.url`・`http.url` と `commands` の `http` に出てくる先は書かなくてよい。
 - `observe`（1.4A）: 観測の始め方の既定（06 §6.1）。`reset` は `commands` の名前、`launch` は端末の名前。
 - `notify`（1.47A、06 §6.7）: 実行の終わりに、ホストで `commands` の 1 つを実行して知らせる。`command` は `commands` の名前（`run` か `http`。ホストで実行するのは今までと同じ `commands` だけ）。`when`: `always`（既定）/ `notPassed`（合格でないとき）/ `changed`（前の実行から新しい・直った・再発した指摘があるか、シナリオの結果が変わったとき）。送り先・送り方はコマンドが決める（StateScope は外へ送らない）。
 
@@ -134,7 +141,25 @@ masks: [datetime, guid]                    # 既定。[] で無効
 
 要素の `itemName`（1.40A、S-9 の W-9、`uia`）: `text` を書くと、この要素（一覧・コンボ・表・ツリー）の項目の名前を、項目の Name でなく**項目の中の最初の文字の要素（Text）の Name** にする。オブジェクトにバインドした項目の Name は `ToString()` になり（`DisplayMemberPath`・DataTemplate・GridView の列を使っていても同じ、S-9）、表示の名前で書けないための書き方。効くのは `items` / `selected` / `selectedItems` / 選択から読む `value` と、`select` / `addSelect` の項目の探し方。中に文字の要素が無い項目は Name のまま。**閉じているコンボの選ばれた項目**（`selected` / `value`）は中身が木に無く、コンボ自身も選択の欄の文字を出さないので Name（`ToString()`）のまま（S-9。`select` は開いてから探すので表示の名前で選べる）。仮想化で木に無い項目は、この名前では探せない（ItemContainer の検索は Name でしか探せない）[仮案-72]。
 
-要素の `cell`（1.40A、W-10、`uia`）: `{ row, column }`。`id` / `name` / `path` で表（Grid パターンを持つ要素: DataGrid、GridView の ListView）を指し、その中のセルを 1 つ読む・操作する。`row` は行の番号（0 から）か行の名前（行の項目の Name。表の要素の `itemName: text` があれば中の最初の文字）、`column` は列の番号（0 から）か見出しの文字。行の増減で位置が変わるので、表だけを保持し、**読むたびにセルを探し直す**。読める属性: `exists`（セルがある）、`value`（セルの ValuePattern、無ければ Name）、`text`（Name）、`checked`（セルか中の最初のチェックボックスの Toggle）、`enabled`。操作: `type`（セルの ValuePattern に設定。DataGrid ではそのまま値が確定した、S-9）、`click`（中にチェックボックスがあれば切り替え、無ければセルの Invoke）。`all` / `button` / `css` と一緒に書けない。見出しの文字と行の名前にはマスクをかけずに比べる [仮案-73]。
+要素の `cell`（1.40A、W-10、`uia`）: `{ row, column }`。`id` / `name` / `path` で表（Grid パターンを持つ要素: DataGrid、GridView の ListView）を指し、その中のセルを 1 つ読む・操作する。`row` は行の番号（0 から）か行の名前（行の項目の Name。表の要素の `itemName: text` があれば中の最初の文字）、`column` は列の番号（0 から）か見出しの文字。行の増減で位置が変わるので、表だけを保持し、**読むたびにセルを探し直す**。読める属性: `exists`（セルがある）、`value`（セルの ValuePattern、無ければ Name）、`text`（Name）、`checked`（セルか中の最初のチェックボックスの Toggle）、`enabled`。操作: `type`（セルの ValuePattern に設定。DataGrid ではそのまま値が確定した、S-9）、`click`（中にチェックボックスがあれば切り替え、無ければ中のボタン・リンク、それも無ければセルの Invoke。§4.4）。`all` / `button` / `css` と一緒に書けない。見出しの文字と行の名前にはマスクをかけずに比べる [仮案-73]。
+
+`cell` の行の条件（1.68A、[仮案-101]）: `row` に番号・名前のほか、`{ column: 番号, equal: A0001 }`（その列のセルの文字で探す。`contains` / `pattern` も）、`{ selected: true }`（今選ばれている 1 行）を書ける。条件に当たる行が無い・2 つ以上あるときは「セルが無い」（`exists: false`）。`row` を書かない要素（行ごとのボタンの列など）は値を読まず、ステップの `do` の `row`（§4.4）で行を決めて操作する。Web の端末でも使える: `css` で `<table>` か `role=grid / table` を指す。見出しの行は数えず、行の名前は最初の列の文字、選ばれた行は `aria-selected`。UIA では、仮想化で画面の外にある行は見えない。
+
+**1 つの定義を窓とブラウザーの両方に使う**（1.69A、[仮案-102]）: 窓の中に Web の画面を出すアプリ（WebView2 など）では、HTML の id がそのまま AutomationId になる。そこで、
+
+- Web の端末でも `id:` を書ける（HTML の id として探す。`css:` があればそちら）。`id` も `css` も無い要素は、今までどおり要素の名前を `data-testid` か id として探す。
+- `--system <ファイル>`（`validate` / `export` / `run` / `observe` / `check` / `explore`）で、`system.yaml` の代わりに定義フォルダの別のファイル（例 `system.web.yaml`）を使う。画面・モデル・シナリオは同じものを読む。記録の `run.start` に `systemFile` が残り、記録の中の写しは `system.yaml` をそのファイルにする。履歴（06）は別の環境として分ける。`rejudge` と `draft` は流したときのファイルで読み直す。
+- 起動の上書き `launchWith` は、別のファイルで Web になった端末では使わず、実行の始めに `warning:` で知らせる（サーバーの側で同じ設定にする）。
+- 窓の題の規則（`title:`）は両方に当たる正規表現にする（窓の題とページの題は違うことが多い）。
+- デスクトップ画面と MCP は `system.yaml` だけを読む。
+
+**閉じた折りたたみの中**（1.69A）: Web で、閉じた `<details>` の中の要素（見出しの中を除く）は無いものとして読む（`exists: false`）。画面に出ず、窓の UI Automation にも出ないため。1.68B までは `exists: true` だった。操作は失敗し、理由に `inside a closed <details>; expand it first` と出る。
+
+```yaml
+elements:
+  statusOfA1: { css: "#tblTickets", cell: { row: { column: 番号, equal: A0001 }, column: 状態 } }
+  btnCancel:  { css: "#tblTickets", cell: { column: 操作 } }        # 行はステップで決める
+```
 
 主ウィンドウの見分け方 `main`（1.36A、X-2、`uia` の端末だけ）: `title`（窓の題名の正規表現。題名の無い窓は空文字で比べる）と `class`（窓のクラス名の正規表現）の、書いたものをすべて満たす持ち主の無い窓だけを主ウィンドウにする。書かなければ、持ち主の無い窓のうち題名のあるもの、無ければ題名の無いもの（03 §3.1.1）。起動し直した後の確認窓のように、主ウィンドウの代わりに出る窓をダイアログとして記録させたいときに書く（当てはまらない窓しか無い間は、記号の `dialog` にその窓の ID が入る）。題名の無い主ウィンドウは、書かなくても選ばれる（1.35A までは起動できなかった）。画面の規則は `exists` で書く（`title` は空の題名に当たる `^$` でもよい）。
 
@@ -229,6 +254,20 @@ agreements:                                # 1.6A: 一致の規則
   - 1.44A（D-0）で、閉じないダイアログが開いている間の操作は中断するようになった（モーダルの下を押さない）ので、その場で答えて続けるために足した。Web の `alert` / `confirm` / `prompt`（今は 0.3 秒後に閉じる）と、`WM_CLOSE` で閉じる答え（D-5 の案 C）は入れていない。
 - 期待値（`ExpectValue`）: スカラーは完全一致（文字列として比べる。真偽は `true`/`false`）。対応では `equal, isNull, pattern, min, max, ignore, contains, notContains, duplicates, empty, list`。リストの `min`/`max` は件数。1.15A（G-9）: リストを書く（`lstWaiting.items: [A0001, A0002]`）と、項目と順序の完全一致（`[]` は空。null も空とみなす）。ほかの条件と一緒に書くなら対応の `list:`。対応の項目にリストを書くと「1 つの値にする」というメッセージを出す（以前は YAML の読み手の `Expected 'MappingStart', got 'SequenceStart'`）。
 
+- **起きてはいけない組み合わせ** `never`（1.65A、[仮案-98]）: 端末をまたいで、同じ時点の値・状態・出来事の組み合わせを禁止する。書いた条件がすべて成り立ち、`for` 以上続いたら不合格（指摘 `forbidden`、05 §5.3.3）。
+
+  ```yaml
+  never:
+    - name: 受付済みなのに登録が無い
+      when: { reception.lblState.text: 受付済み, db.tickets.count: 0 }   # 端末.要素.属性 → 期待値(すべて)
+      for: 1s                                  # 既定: 端末が 2 つ以上なら 500ms、1 つなら 0
+    - name: 受付済みの間に巻き戻し
+      states: { reception: Done }              # 端末 → モデルの状態(すべて)
+      event: server.rollback                   # 端末.出来事。起きた時点でほかの条件が成り立っていたら(for は書かない)
+    - { name: 保守中の書き込み, when: { … }, off: true }   # ふだんは見ない規則
+  ```
+
+  使い分け: 1 つの端末だけなら端末の `forbidden`、「〜の後 n 秒以内に」は `constraints`、「いつも同じ」は `agreements`。止まっている端末は見ないが、`端末.process.state` を条件に書くと止まっていることも条件にできる。シナリオの `setup.never: { 規則の名前: off }` とステップの `never:` で区間ごとに on / off を切り替える（内側が勝つ）。
 - **読み込み**（`DefinitionSet.Load`）: `model/*.yaml` をファイル名の順に読んで1つにまとめる。`terminals` は端末ごと（同じ端末を2つのファイルに書くと誤り）、`constraints` / `agreements` はつなげる、`settings` は後のファイルのもの。`like:`（1.14A）の端末には、自分のファイルが無ければ元の端末のモデルを写す。モデルのハッシュは、ファイルの相対パスと中身（改行は LF にそろえる）と `like` の対応から作る。モデルに新しい一覧を足すときは、このまとめる処理と、エージェントに読ませるキー（`DefinitionSet.WatchKeys`、03 §3.3）にも足す。
 
 ## 4.4 scenarios/*.yaml（`ScenarioDef`）
@@ -291,7 +330,67 @@ explore:                     # 1.8A: steps の後に自動の探索を流す(06 
 
 ステップの中の順序: `wait` → `onlyIn`（1.8A、`on` の端末がこの状態でなければ、このステップを飛ばす。記録の `skip`）→ `do` → `parallel` → `quiet` → `reach` → `capture` → `check`（1.61A、下）→ `hold`（1.20A、G-12。このステップを終えた後、その時間は次のステップに進まない。到達しなかったステップでは待たない。`parallel` の中には書けない）。`do` は `type` → `select` → `click` の順に、書いたものすべてを行う（1.8A。以前は1つだけ）。1.39A（S-9 の W-6・W-7、UIA の端末だけ）: `expand: <要素>` / `collapse: <要素>`（ExpandCollapse パターン。ツリーのノード・Expander・コンボ・子のあるメニューの項目。パターンが無ければ操作の失敗 `element <要素> cannot be expanded`）と `addSelect: { <要素>: <項目> }`（複数選択の一覧で、今の選択を残して足す。SelectionItem の `AddToSelection`）。順序は `expand` → `type` → `select` → `addSelect` → `click` → `collapse`。Web の端末には書けない（検証の誤り）。探索の操作（`actions`）には書けない。`select` の広げ（1.39A、W-7、UIA）: (1) 項目は SelectionItem パターンを持つ子孫だけから名前で探す（1.38A までは名前の同じ中の文字（TextBlock）にも当たり `cannot be selected` で中断した）。(2) 見つからなければ ItemContainer パターンの `FindItemByProperty`（Name）で探し、仮想化で木に無い項目は `Realize` してから選ぶ（画面外の行）。(3) 項目を ` > ` でつないで書くと経路（`select: { tree: "Fruits > Apple" }`）: 途中の項目を順に探して開き（ExpandCollapse）、最後の項目を選ぶ。項目の名前に ` > ` を含むものは選べない [仮案-70]。UIA の端末で、ValuePattern が無く RangeValue パターンを持つ要素（Slider など）への `type` は、文字を数（不変カルチャ）として `SetValue` する（1.39A、W-6。数でなければ操作の失敗 `element <要素> needs a number`、範囲の外は UIA の誤りのまま）。1.23A（機能案 P-6）: `goto`（URL、または今のページからの相対のパス。`${変数}` は使えるが `${secret:}` は使えない（履歴やサーバーのログに残るため））と `reload: true` は、Web の端末だけ・`do` に単独で書く。行き先は `launch.url` と同じオリジン（スキーム・ホスト・ポート）だけ [仮案-50]。ページの読み込み（`load`）まで待ち、10 秒で失敗（操作の失敗 → 中断）。記録の `action` は `op: goto`（`data.text` = 書いたままの行き先）/ `op: reload`。1.31A（運用試行の改善案 T-2）: `probe: <1 行>` は、対象のプローブの命令の受け口へその文を送る（`uia` / `log` の端末だけ、`do` に単独で書く）。押せる要素の無い対象（Canvas に描くゲームなど）を動かすため。`${変数}` と `${secret:}` は `type` と同じく置き換える（記録の `action` は `op: probe`、`data.text` は置き換える前の形）。対象がどう受け取ったかは、続く `reach` で確かめる（エージェントは書けたら成功とする [仮案-58]）。プローブが受け口を登録していなければ操作の失敗（中断）。故障の注入（`restart` / `kill`）は単独で書き、`on` は要らない。`quiet`（1.8A）は、状態記号が来なくなってからその時間待つ（最大 5 秒。行き先の状態が決まっていない操作の後に使う）。
 
+**入っている文字からの選択**（1.68A、[仮案-101]）: `select` / `addSelect` の項目を、名前（完全一致）のほかに条件で書ける。表の行を実行中に分かる値で指すには、`do` に `row` を添える。
+
+```yaml
+- { on: app, do: { select: { cboCity: { contains: 大阪 } } } }              # 部分一致。{ pattern: "^大阪" } は正規表現
+- { on: app, do: { select: { tblTickets: { column: 番号, equal: "${num}" } } } }   # 表の行を選ぶ(Web では行を押す)
+- { on: app, do: { click: btnCancel, row: { column: 番号, equal: "${num}" } } }    # その行のボタンを押す(btnCancel は cell の要素)
+```
+
+- 1 つに決まらなければ操作しない: 当たる項目が無い・2 つ以上あると中断し、文に今ある項目（当たった項目）を 5 つまで出す。名前での完全一致だけは、前からの決まりのまま、同じ名前が並んでいれば最初の 1 つ。列の値（`column`）では完全一致でも 2 行あれば誤り。
+- 正規表現の中の `${変数}` は、値を文字どおりに当てる（記号を逃がす）。
+- セルを押す・入力するとき: UIA はセルの中のチェックボックス、無ければ中のボタン・リンク（1.69B。1 つならそれを押す。2 つ以上なら操作せず、候補を出して中断。押せない（disabled）なら `actWait` まで待つ）、どちらも無ければセル自身（WPF では行が選ばれる）。入力はセル自身。Web はセルの中の最初の見えるボタン・リンク・入力欄、無ければセル自身。
+- 端末: UIA と Web（`<select>` のほか、`role=listbox` と、押すと開く `role=combobox`）。AT-SPI は `select` の条件だけ（`column` は不可）、Android は名前だけ。
+
+**ブラウザーでの `expand` / `collapse`**（1.69A、[仮案-102]）: Web の端末でも書ける。`<details>` か見出しの `<summary>` は `open`、ほかの要素は `aria-expanded` を見て、**違うときだけ**押す（もう開いていれば何もしない）。どちらも無い要素は、開いているかが分からないので操作の失敗（`use click`）。表のセルには書けない。`addSelect` は UIA だけのまま。
+
+**確認の値を後の手順で使う `check.capture`**（1.69A、[仮案-103]）: 合格した確認の値を変数に取り、以降の手順で `${名前}` として使う（番号をサーバーが決めるときなど）。
+
+```yaml
+- check: { http: { url: "http://localhost:5080/api/latest", expect: { status: waiting } }, capture: { num: number } }  # JSON のたどり方（expect と同じ）
+- check: { command: make-ticket, capture: { id: last } }                                                               # 標準出力の最後の行
+- { on: web, do: { type: { search: "${num}" } } }
+```
+
+取るのは合格した回の値だけ。値が無い・1 つの値でない（リストや対応表）・1,000 文字を超えるときは**決められない**（中断。空の値のまま進まない）。取った値は記録の `check` の `captured` に残るので、秘密を取らない。`pass: true` のコマンド（最後の行は True）と `HEAD` には書けない。
+
 **確認 `check`**（1.61A、[仮案-91]）: 規定の操作の後に、ホストでスクリプトを実行して合否を決める。`check: { command: <commands の名前>, pass: exit0 | true, within: 5s, every: 1s, env: { 名前: 値 } }`。ステップの中では `capture` の後・`hold` の前（capture した値を `env` で渡せる）。到達しなかったステップでは行わない。`command` は system.yaml の `commands` の `run` を持つもの（`http` は合否を返さないので不可。実行してよいのは今までどおり `commands` に書いたものだけ）。**合否の約束** `pass`: `exit0`（既定）= 終了コード 0 で合格・1 で不合格・ほかは決められない。`true` = 標準出力の最後の空でない行が `True` で合格・`False` で不合格（大文字小文字は問わない）・ほかは決められない（終了コードは見ない。PowerShell の `-File` は `$false` を返しても終了コード 0 なので、True / False を出すスクリプトはこちら）。`within` を書くと、合格するまで `every`（既定 1s）ごとに実行し直し、最後の回で決める（画面の操作の結果が DB やファイルに遅れて出るため）。省略時は 1 回。1 回の実行は `commands` の `timeout`（既定 30s）で打ち切り、その回は決められない。`env` の値には `${変数}` と `${secret:名前}` を書け、**環境変数だけ**で渡す（コマンド行に埋め込まない: 引用符の崩れと、画面の値でコマンドが変わることを避ける）。作業フォルダは定義フォルダ。借りた端末（`--attach`）でも同じコマンドを使う（`attached` の代わりは使わない）。記録は `check`（06）、判定は記録だけから（05 §5.2: 不合格は `check-failed`、決められないは `action-failed` = 中断）。不合格・決められないステップの後は、`reach` と同じく中断する（`continueOnFailure: true` なら続ける）。`parallel` の中には書けない。ホストで動く（エージェントの PC で動かすのは後の段）。
+
+**ネットワーク応答の確認 `check: { http: … }`**（1.64A、[仮案-97]）: コマンドの代わりに、ホストが HTTP の要求を 1 つ送り、応答で合否を決める。続けて見張る値は `adapter: http` の端末に書く（こちらは手順の中で確かめるもの）。
+
+```yaml
+- check:
+    http:
+      url: "http://localhost:5080/api/tickets/${num}"   # 先は system.yaml に出てくるもの(か checkOrigins)だけ。${変数} はパスと問い合わせに(URL の書き方に直す)
+      method: GET                                       # GET(既定)/ HEAD / POST / PUT / PATCH / DELETE
+      headers: { Authorization: "Bearer ${secret:api}" }
+      body: '{"name":"${name}"}'                        # Content-Type の既定は application/json。変数の値は JSON の文字列として逃がす
+      status: 200                                       # 省略時は 200〜299。{ min: 400, max: 499 } も書ける
+      expect: { data.items.0.status: done, data.items: { min: 1 } }   # "." 区切り(添字は負で後ろから。"" は応答全体)→ 期待値
+      text: { contains: OK }                            # JSON でない応答の文字
+      timeout: 10s
+    within: 5s                                          # GET / HEAD だけ(同じ要求を何度も送るため)
+```
+
+- 状態コードか値が違う → 不合格（`check-failed`）。応答が無い・時間切れ・`expect` があるのに JSON でない・5 MB を超える → 決められない（中断）。転送（3xx）は追わない（許した先の外へ行かない）。
+- 秘密は `headers` と `body` だけ（URL は記録に残るので検証の誤り）。`command`・`pass`・`env` とは一緒に書けない。
+
+**起きてよい異常 `tolerate`**（1.66A、[仮案-99]）: シナリオの直下かステップに書く。当てはまった指摘は「許容」として理由と一緒に残し、判定・終了コード・`stopOnFailure` に数えない。
+
+```yaml
+tolerate:
+  - { reason: 再試行の行が出る(BUG-7), kind: forbidden, terminal: server, contains: retrying, max: 2 }
+steps:
+  - check: { command: sync-done }
+    continueOnFailure: true
+    hold: 1s                       # 遅れて届くログもこのステップの分にする
+    tolerate: [ { reason: 同期が遅い(BUG-9), kind: check-failed, contains: sync-done } ]
+```
+
+- `reason`・`kind` と、`contains`（部分一致）か `pattern`（正規表現）は必須。`terminal` と `max`（シナリオの間に許す回数。超えた分は指摘のまま）は任意。ステップの `tolerate` は、そのステップの間の指摘だけ。
+- `kind` は `forbidden` / `constraint` / `constraint-open` / `agreement` / `dialog` / `undefined`。`unreached` と `check-failed` は `continueOnFailure: true` のステップにだけ書ける（ほかでは後ろの手順が流れず、何も確かめないまま合格になる）。`action-failed`・`agent-lost`・`unknown-state`・`at-start` は許せない。
+- `known.yaml`（§4.1.1）との違い: `known.yaml` は判定を変えない印（夜間の要約で新しい不合格と分ける）。`tolerate` は判定を変える（そのシナリオでは起きてよいと決めたもの）。ダイアログが出てもよいだけなら `dialogs: { X: allow }`。
 
 不合格で止める `stopOnFailure`（1.35A、運用試行の改善案 U-2(A)、D-2-1）: 途中の判定（1 秒ごと、06 §6.1）で不合格の種類の指摘（`forbidden` / `constraint` / `agreement`、1.45A から `dialog` も）が 1 つでも確定したら、そのときのステップの待ち（`wait` / `quiet` / `reach` / `hold`）を打ち切り、後ろのステップと探索を行わずに後片付けへ進む。期限前の到達・制約は保留なので、それだけでは止まらない。**既定は true**（1.34A までは最後まで流していた。動きの変更）。シナリオに `false` を書くか、コマンド行の `--no-stop-on-failure` で今までどおり最後まで流す（`--stop-on-failure` / `--no-stop-on-failure` はシナリオより優先）。観測（`observe`）には効かない（人が操作している最中に打ち切らない）。探索の `explore.stopOnFailure`（探索の手順を選ぶのをやめる）は今までどおりで、シナリオの `stopOnFailure` は steps と探索の両方に効く。止めたときは出力・レポート・記録（`scenario.stop`）に理由を出し、後ろのステップは `not executed (stopped)` と出す（後ろは試していないことが分かるように）。
 
@@ -334,6 +433,7 @@ steps:
 
 ほかの道具（追跡の台帳の道具など）が、定義の中身を StateScope の YAML の書き方（`like:`・既定値・検証）を知らずに読めるように、**検証を通った定義**を JSON 1 つにして書く。検証の誤りがあれば書かず、誤りを出して終了コード 1。`--out` が無ければ標準出力に JSON だけ、あれば書いた先と件数を 1 行。作るのは Core の `DefinitionIndex.Build`（純粋関数）。
 
+- 1.64A〜1.65A で足したもの: ステップの `check.http`（`method`・`urlPath`・`expectPaths`。ホスト・ヘッダー・本文・期待値は書かない）、`never`（`name`・`states`・`event`・`off`・`refs`）。無ければ項目ごと出さない。
 - 形: `format: "statescope-index/1"`、`tool`（版）、`schema`、`system`、`modelHash`（判定の記録と同じ、どのモデルの索引か）、`terminals[]`、`constraints[]`、`agreements[]`、`scenarios[]`、1.61A から `commands[]`（確認に使うコマンドだけ: `name` と `files` = コマンド行に書いた定義フォルダの中のファイル。コマンド行・環境変数の値は入れない）。手順の `check` は `{command, pass}`。
 - **端末**: `name`・`adapter`・`like`・`launch`（実行ファイルの**名前だけ**と URL の**パスだけ**）・`log`（形式）・`http`（データ源の URL の**パスだけ**。サーバーの API に結ぶため）・`data`（http の値のキー）・`screens`（画面の判定の規則）・`dialogRules`・`elements`・`states`・`forbidden`・`events`・`dialogs`（扱い。`kind` は wait / do / allow / off）。`like:` の端末は写した後のモデルと画面で書く。
 - **要素** `elements[]`: screens に書いた要素（`id`・`name`・`css`・`path`・`all`・`in`・`button`・`cell`）と、書いていないがモデル・シナリオ・制約・画面の判定が参照する要素（`implicit: true`。uia はキーをそのまま AutomationId として `id` に、web は data-testid・id で探すので `id` なし）。screens に書いたがどこも参照しない要素は `used: false`。予約の名前（window / ui / process）と、http・log の端末の値は要素にしない。

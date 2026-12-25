@@ -1,0 +1,4 @@
+schema: 1
+setup: { launch: [app] }
+steps:
+  - { on: app, do: { expand: plain }, reach: { state: Main, within: 2s } }

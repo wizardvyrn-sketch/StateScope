@@ -102,6 +102,11 @@ public sealed record HistoryResult
     public List<string> Compared { get; init; } = new();
     public List<HistoryItem> Items { get; init; } = new();
     public List<VerdictChange> VerdictChanges { get; init; } = new();
+    /// <summary>1.69A: 直前の実行から版が変わった環境(OS・ブラウザーなど、<see cref="Records.RunEnvironment"/>)。</summary>
+    public List<Records.EnvironmentChange> EnvironmentChanges { get; init; } = new();
+
+    public string? EnvironmentLine() => EnvironmentChanges.Count == 0 ? null
+        : "environment changed since the last run: " + string.Join(", ", EnvironmentChanges.Select(c => $"{c.Name}: {c.From} → {c.To}"));
 
     public int Count(string cls) => Items.Count(i => i.Class == cls);
 
@@ -173,6 +178,7 @@ public static class NightlySummary
         sb.AppendLine($"- run: {j.RunId}");
         sb.AppendLine($"- scenarios: {string.Join(", ", j.Scenarios.GroupBy(s => s.Verdict).Select(g => $"{g.Count()} {g.Key.ToString().ToLowerInvariant()}"))}");
         sb.AppendLine($"- {history.Summary()}");
+        if (history.EnvironmentLine() is { } env) sb.AppendLine($"- {env}");
         if (reportPath is not null) sb.AppendLine($"- report: {reportPath}");
         foreach (var (cls, title) in new[] { ("new", "New"), ("again", "Again"), ("fixed", "Fixed"), ("known", "Known issues"), ("continuing", "Continuing") })
         {

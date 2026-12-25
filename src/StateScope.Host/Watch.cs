@@ -14,7 +14,7 @@ public static class Watch
 {
     private static readonly TimeSpan Debounce = TimeSpan.FromMilliseconds(400);
 
-    public static int Run(string defsPath, Func<DefinitionSet, RunOptions> options, TextWriter stdout, TextWriter stderr, CancellationToken ct)
+    public static int Run(string defsPath, string? system, Func<DefinitionSet, RunOptions> options, TextWriter stdout, TextWriter stderr, CancellationToken ct)
     {
         var root = Path.GetFullPath(defsPath);
         var triggers = Channel.CreateUnbounded<string>();
@@ -47,7 +47,7 @@ public static class Watch
             DefinitionSet? d = null;
             try
             {
-                d = DefinitionSet.Load(root);
+                d = DefinitionSet.Load(root, system: system);
                 var errors = d.Validate();
                 foreach (var e in errors) stderr.WriteLine(e);
                 if (errors.Count > 0) { d = null; lastExit = Cli.ExitUsage; }

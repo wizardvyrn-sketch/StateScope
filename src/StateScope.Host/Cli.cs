@@ -25,16 +25,16 @@ public static class Cli
 
     private static readonly Command[] Commands =
     [
-        new("validate", "<defs>", "check definition files (schema and cross references)"),
-        new("export", "<defs> --index [--out file]", "write an index of the definitions as JSON (statescope-index/1: terminals, element selectors, states, actions, forbidden states, events, dialog handling, constraints, agreements and scenario steps; names only, no input values) for other tools such as a traceability ledger"),
-        new("run", "<defs> [--scenario id,...] [--attach term,...] [--watch] [--no-interim] [--stop-on-failure | --no-stop-on-failure] [--seed n] [--episodes n] [--shrink [runs]] [--out dir] [--triage] [--ai-command claude] [--junit file] [--history 10] [--no-notify]", "run scenarios against the agents and judge them (--junit: also write a JUnit XML file for CI; --history: compare with that many earlier runs with the same labels, 0 = off; system.yaml notify runs a command at the end unless --no-notify; exit 0 also when every finding is a known issue in known.yaml); findings that are already certain are printed while running (--watch: run again on every save; --seed / --episodes: explore scenarios; --shrink: cut a failing explore run down to a short replay; a scenario stops about 1 s after a failure becomes certain unless it says stopOnFailure: false or you pass --no-stop-on-failure)"),
-        new("observe", "<defs> [--seconds 60] [--reset cmd,...] [--launch term,...] [--attach term,...] [--settle 2s] [--no-interim] [--draft [name]] [--out dir]", "record and judge what people do, without a scenario (K-4 ③); defaults from system.yaml 'observe'; prints findings as they become certain; type a line + Enter to mark a test step; --draft: also record their operations (uia terminals, listen only) and write a scenario draft to the run folder (draft.yaml)"),
+        new("validate", "<defs> [--system file]", "check definition files (schema and cross references). --system (also for export, run, observe, check and explore): use another file of the definitions folder in place of system.yaml, to run the same scenarios in another environment, for example system.web.yaml"),
+        new("export", "<defs> --index [--system file] [--out file]", "write an index of the definitions as JSON (statescope-index/1: terminals, element selectors, states, actions, forbidden states, events, dialog handling, constraints, agreements and scenario steps; names only, no input values) for other tools such as a traceability ledger"),
+        new("run", "<defs> [--system file] [--scenario id,...] [--attach term,...] [--watch] [--no-interim] [--stop-on-failure | --no-stop-on-failure] [--seed n] [--episodes n] [--shrink [runs]] [--out dir] [--triage] [--ai-command claude] [--junit file] [--history 10] [--no-notify]", "run scenarios against the agents and judge them (--junit: also write a JUnit XML file for CI; --history: compare with that many earlier runs with the same labels, 0 = off; system.yaml notify runs a command at the end unless --no-notify; exit 0 also when every finding is a known issue in known.yaml); findings that are already certain are printed while running (--watch: run again on every save; --seed / --episodes: explore scenarios; --shrink: cut a failing explore run down to a short replay; a scenario stops about 1 s after a failure becomes certain unless it says stopOnFailure: false or you pass --no-stop-on-failure)"),
+        new("observe", "<defs> [--system file] [--seconds 60] [--reset cmd,...] [--launch term,...] [--attach term,...] [--settle 2s] [--no-interim] [--draft [name]] [--out dir]", "record and judge what people do, without a scenario (K-4 ③); defaults from system.yaml 'observe'; prints findings as they become certain; type a line + Enter to mark a test step; --draft: also record their operations (uia terminals, listen only) and write a scenario draft to the run folder (draft.yaml)"),
         new("draft", "<runDir> [--name id] [--defs dir] [--out file]", "write the scenario draft of an 'observe --draft' run again from its record (after changing the definitions)"),
-        new("check", "<defs> [--terminal name,...] [--launch | --attach] [--goto url-or-path]", "check the screens' element selectors and the model's states against what is on screen now (--goto: move web terminals there first)"),
+        new("check", "<defs> [--system file] [--terminal name,...] [--launch | --attach] [--goto url-or-path]", "check the screens' element selectors and the model's states against what is on screen now (--goto: move web terminals there first)"),
         new("rejudge", "<runDir | runsDir> [--defs dir] [--write]", "judge a past run again with the current model and show the difference (a folder of runs: judge every run in it and list only those whose verdict or findings change)"),
         new("report", "<runDir> [--junit file]", "write the HTML report and Markdown summary of a run again (--junit: also a JUnit XML file)"),
         new("triage", "<runDir> [--ai-command claude] [--max-tokens 50000] [--dry-run]", "let AI sort 'needs review' items into bug suspects and model candidates"),
-        new("explore", "<defs> --terminal name [--launch] [--seconds 0] [--out dir]", "save each screen's full element tree (for drafting models)"),
+        new("explore", "<defs> [--system file] --terminal name [--launch] [--seconds 0] [--out dir]", "save each screen's full element tree (for drafting models)"),
         new("lint-ids", "<tree.json | dir>", "list elements without a stable AutomationId in saved element trees"),
         new("schema", "<outDir>", "write JSON Schemas of the definition files (for editor completion and AI drafts)"),
         new("token", "new <path>", "create a random shared token file for the agents"),
@@ -65,7 +65,7 @@ public static class Cli
         {
             return args[0] switch
             {
-                "validate" => Validate(a.Positional(0, "defs"), stdout, stderr),
+                "validate" => Validate(a, stdout, stderr),
                 "export" => Export(a, stdout, stderr),
                 "run" => RunScenarios(a, stdout, stderr, observe: false),
                 "observe" => RunScenarios(a, stdout, stderr, observe: true),
@@ -107,9 +107,32 @@ public static class Cli
         w.WriteLine($"  {"version",-9} print the version");
     }
 
-    private static int Validate(string defs, TextWriter stdout, TextWriter stderr)
+    /// <summary>1.69A: 定義を読む。--system があれば、system.yaml の代わりにそのファイル。</summary>
+    public static DefinitionSet LoadDefs(Args a)
     {
-        var d = DefinitionSet.Load(defs);
+        if (a.Flag("--system") && string.IsNullOrWhiteSpace(a.Option("--system"))) throw new UsageException("--system needs a file in the definitions folder (for example system.web.yaml)");
+        return DefinitionSet.Load(a.Positional(0, "defs"), system: a.Option("--system"));
+    }
+
+    /// <summary>
+    /// 1.69A: 記録を読み直すときの定義。--defs があればそのフォルダ、無ければ流したときのフォルダと --system のファイル、それも無ければ記録の中の写し(system.yaml になっている)。
+    /// </summary>
+    private static DefinitionSet DefsOf(List<RunEvent> events, string runDir, string? defsDir, Dictionary<string, DefinitionSet>? loaded = null)
+    {
+        var start = events.FirstOrDefault(e => e.Ev == "run.start")?.Data;
+        string? system = defsDir is null ? start?["systemFile"]?.GetValue<string>() : null;
+        defsDir ??= start?["defsRoot"]?.GetValue<string>();
+        if (defsDir is null) (defsDir, system) = (Path.Combine(runDir, "defs"), null);
+        string key = Path.GetFullPath(defsDir) + "|" + system;
+        if (loaded is not null && loaded.TryGetValue(key, out var hit)) return hit;
+        var d = DefinitionSet.Load(defsDir, system: system);
+        if (loaded is not null) loaded[key] = d;
+        return d;
+    }
+
+    private static int Validate(Args a, TextWriter stdout, TextWriter stderr)
+    {
+        var d = LoadDefs(a);
         var errors = d.Validate();
         foreach (var e in errors) stderr.WriteLine(e);
         if (errors.Count > 0) return ExitUsage;
@@ -124,7 +147,7 @@ public static class Cli
     private static int Export(Args a, TextWriter stdout, TextWriter stderr)
     {
         if (!a.Flag("--index")) throw new UsageException("say what to export: --index");
-        var d = DefinitionSet.Load(a.Positional(0, "defs"));
+        var d = LoadDefs(a);
         var errors = d.Validate();
         if (errors.Count > 0)
         {
@@ -178,10 +201,10 @@ public static class Cli
             using var wcts = new CancellationTokenSource();
             ConsoleCancelEventHandler onWatchCancel = (_, e) => { e.Cancel = true; wcts.Cancel(); };
             Console.CancelKeyPress += onWatchCancel;
-            try { return Watch.Run(a.Positional(0, "defs"), Options, stdout, stderr, wcts.Token); }
+            try { return Watch.Run(a.Positional(0, "defs"), a.Option("--system"), Options, stdout, stderr, wcts.Token); }
             finally { Console.CancelKeyPress -= onWatchCancel; }
         }
-        var d = DefinitionSet.Load(a.Positional(0, "defs"));
+        var d = LoadDefs(a);
         var errors = d.Validate();
         if (errors.Count > 0)
         {
@@ -225,8 +248,8 @@ public static class Cli
         var eventsPath = Path.Combine(runDir, "events.jsonl");
         if (!File.Exists(eventsPath)) throw new UsageException($"{eventsPath} not found");
         var events = RecordJson.ReadFile(eventsPath);
-        defsDir ??= events.FirstOrDefault(e => e.Ev == "run.start")?.Data?["defsRoot"]?.GetValue<string>() is { } root && Directory.Exists(root) ? root : Path.Combine(runDir, "defs");
-        var d = DefinitionSet.Load(defsDir);
+        bool gone = defsDir is null && !Directory.Exists(events.FirstOrDefault(e => e.Ev == "run.start")?.Data?["defsRoot"]?.GetValue<string>());
+        var d = DefsOf(events, runDir, gone ? Path.Combine(runDir, "defs") : defsDir);
         var r = StateScope.Core.Drafting.Drafter.Draft(events, d, name);
         var path = Path.GetFullPath(outFile ?? Path.Combine(runDir, "draft.yaml"));
         File.WriteAllText(path, r.Yaml, new System.Text.UTF8Encoding(false));
@@ -242,8 +265,7 @@ public static class Cli
         var eventsPath = Path.Combine(runDir, "events.jsonl");
         if (!File.Exists(eventsPath)) throw new UsageException($"{eventsPath} not found");
         var events = RecordJson.ReadFile(eventsPath);
-        defsDir ??= events.FirstOrDefault(e => e.Ev == "run.start")?.Data?["defsRoot"]?.GetValue<string>() ?? Path.Combine(runDir, "defs");
-        var d = DefinitionSet.Load(defsDir);
+        var d = DefsOf(events, runDir, defsDir);
         var before = Artifacts.ReadJudgement(runDir);
         var after = Judge.Run(events, d.Model, d.ModelHash);
 
@@ -313,9 +335,7 @@ public static class Cli
             try
             {
                 var events = RecordJson.ReadFile(Path.Combine(runDir, "events.jsonl"));
-                var defs = defsDir ?? events.FirstOrDefault(e => e.Ev == "run.start")?.Data?["defsRoot"]?.GetValue<string>() ?? Path.Combine(runDir, "defs");
-                defs = Path.GetFullPath(defs);
-                if (!loaded.TryGetValue(defs, out var d)) loaded[defs] = d = DefinitionSet.Load(defs);
+                var d = DefsOf(events, runDir, defsDir, loaded);
                 hashes.Add(d.ModelHash);
                 var before = Artifacts.ReadJudgement(runDir);
                 var after = Judge.Run(events, d.Model, d.ModelHash);
@@ -354,6 +374,14 @@ public static class Cli
             {
                 if (ctx.TypeInfo.Type == typeof(ExpectValue) && ctx.PropertyInfo is null)
                     return new JsonObject { ["anyOf"] = new JsonArray(new JsonObject { ["type"] = new JsonArray("string", "number", "boolean", "null") }, node) };
+                // 1.68A: 名前の文字か、条件の対応表
+                JsonNode PickSchema() => new JsonObject { ["anyOf"] = new JsonArray(new JsonObject { ["type"] = new JsonArray("string", "number") }, new JsonObject
+                {
+                    ["type"] = "object", ["additionalProperties"] = false,
+                    ["properties"] = new JsonObject { ["column"] = new JsonObject { ["type"] = new JsonArray("string", "integer") }, ["equal"] = new JsonObject(), ["contains"] = new JsonObject(), ["pattern"] = new JsonObject { ["type"] = "string" }, ["selected"] = new JsonObject { ["const"] = true } },
+                }) };
+                if (ctx.TypeInfo.Type == typeof(PickMap) && node is JsonObject pm) pm["additionalProperties"] = PickSchema();
+                if (ctx.PropertyInfo is { Name: "row" } pi && pi.DeclaringType == typeof(CellDef)) return PickSchema();
                 return node;
             },
         };

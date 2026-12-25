@@ -1,0 +1,26 @@
+schema: 1
+scenario: admin-register-by-api
+title: API で登録した受付が管理画面に出て、呼び出せる(Linux。1.64A の check の http・1.65A の never・1.66A の tolerate の例)
+setup:
+  reset: [reset-db]
+  launch: [server, db, admin]
+steps:
+  - { on: admin, reach: { state: Ready, within: 15s } }
+  # 受付端末の代わりに、サーバーの API で登録する(応答の番号まで確かめる)
+  - { note: API で登録する, check: { http: { url: "http://localhost:5080/api/tickets", method: POST, body: '{"name":"山田 太郎"}', expect: { number: A0001, status: waiting } } } }
+  - { note: 登録は 1 件だけ, check: { http: { url: "http://localhost:5080/api/tickets", expect: { "": { min: 1, max: 1 } } } } }
+  - { note: 管理画面の一覧に出る, on: admin, reach: { state: Ready, within: 3s, expect: { lstWaiting.items: [A0001] } } }
+  - { note: 名前の無い登録は断られる, check: { http: { url: "http://localhost:5080/api/tickets", method: POST, body: '{"name":" "}', status: 400, expect: { error: name is required } } } }
+  - { on: admin, do: { click: btnCallNext }, reach: { state: Called, within: 3s } }
+  - { note: サーバーでも呼出中になる, check: { http: { url: "http://localhost:5080/api/tickets", expect: { 0.status: called } }, within: 3s, every: 300ms } }
+  - { note: もう 1 件を登録して取り消す, check: { http: { url: "http://localhost:5080/api/tickets", method: POST, body: '{"name":"取消 次郎"}', expect: { number: A0002 } } } }
+  - { on: admin, reach: { state: Called, within: 3s, expect: { lstWaiting.items: [A0002] } } }
+  - { note: 取り消しが管理画面にも伝わる(伝わらないままなら never の違反), check: { http: { url: "http://localhost:5080/api/tickets/A0002/cancel", method: POST } }, hold: 1500ms }
+  # 例外になる要求(仕込んだバグ name-exception のときだけ)。エラーのログは分かっているので、この手順の間だけ許す
+  - note: 記号の入った名前の登録
+    check: { http: { url: "http://localhost:5080/api/tickets", method: POST, body: '{"name":"a!"}' } }
+    continueOnFailure: true
+    hold: 1s
+    tolerate:
+      - { reason: 記号の入った名前で例外になる(既知、直す予定), kind: check-failed, contains: "status was 500", max: 1 }
+      - { reason: 記号の入った名前で例外になる(既知、直す予定), kind: forbidden, terminal: server, contains: "error log" }

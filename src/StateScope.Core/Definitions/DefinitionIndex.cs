@@ -39,11 +39,12 @@ public static class DefinitionIndex
             Refs(new[] { a.A, a.B }))).ToList();
         var scenarios = d.Scenarios.Select(s => Scenario(d, s)).ToList();
         // 1.61A: 確認に使うコマンド(名前と、コマンド行に書いた定義フォルダの中のファイル。コマンド行そのものは入れない)
-        var checkCommands = d.Scenarios.SelectMany(sc => Flatten(sc.Steps)).Where(st => st.Check is not null).Select(st => st.Check!.Command)
+        var checkCommands = d.Scenarios.SelectMany(sc => Flatten(sc.Steps)).Where(st => st.Check?.Command is not null).Select(st => st.Check!.Command!)
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
             .Select(n => new IndexCommand(n, d.System.Commands.TryGetValue(n, out var c) ? CommandFiles(d, c.Run) : null)).ToList();
         return new IndexDoc(Format, AppInfo.Version, AppInfo.DefinitionSchema, d.System.Name, d.ModelHash,
-            terminals, constraints, agreements, scenarios, checkCommands.Count > 0 ? checkCommands : null);
+            terminals, constraints, agreements, scenarios, checkCommands.Count > 0 ? checkCommands : null,
+            d.Model.Never.Count == 0 ? null : d.Model.Never.Select(n => new IndexNever(n.Name, n.States, n.Event, n.Off ? true : null, Refs(n.When?.Keys.ToArray() ?? []))).ToList());   // 1.65A
     }
 
     /// <summary>
@@ -215,7 +216,9 @@ public static class DefinitionIndex
         steps.Add(new IndexStep(path, step.On, ops is { Count: > 0 } ? ops : null,
             step.Do?.Goto is not null ? true : null, step.Do?.Reload == true ? true : null, step.Do?.Probe is not null ? true : null,
             fault, faultTarget, reach, step.Wait, sync ? true : null, step.OnlyIn, step.Note,
-            step.Check is null ? null : new IndexCheck(step.Check.Command, step.Check.Pass ?? Judging.CheckRule.Exit0)));   // 1.61A
+            step.Check is null ? null
+                : step.Check.Http is { } hc ? new IndexCheck(null, null, new IndexHttpCheck(Judging.HttpCheckRule.MethodOf(hc), PathOfUrl(hc.Url), hc.Expect?.Keys.OrderBy(k => k, StringComparer.Ordinal).ToList()))   // 1.64A
+                : new IndexCheck(step.Check.Command, step.Check.Pass ?? Judging.CheckRule.Exit0)));   // 1.61A
     }
 
     private static IEnumerable<StepDef> Flatten(IEnumerable<StepDef> steps)
@@ -264,7 +267,10 @@ public static class DefinitionIndex
 
 public sealed record IndexDoc(string Format, string Tool, int Schema, string System, string ModelHash,
     List<IndexTerminal> Terminals, List<IndexConstraint> Constraints, List<IndexAgreement> Agreements, List<IndexScenario> Scenarios,
-    List<IndexCommand>? Commands = null);
+    List<IndexCommand>? Commands = null, List<IndexNever>? Never = null);
+
+/// <summary>1.65A: 起きてはいけない組み合わせ。Refs は when の値(端末.要素.属性)。Off はふだん効かせない規則。</summary>
+public sealed record IndexNever(string Name, Dictionary<string, string>? States, string? Event, bool? Off, List<string> Refs);
 
 /// <summary>1.61A: 確認に使うコマンド。<see cref="Files"/> はコマンド行に書いた定義フォルダの中のファイル(相対、/ 区切り)。</summary>
 public sealed record IndexCommand(string Name, List<string>? Files);
@@ -304,8 +310,11 @@ public sealed record IndexExplore(List<string> Terminals, bool? Faults);
 public sealed record IndexStep(string Path, string? On, List<IndexOp>? Ops, bool? Goto, bool? Reload, bool? Probe, string? Fault, string? FaultTarget,
     IndexReach? Reach, string? Wait, bool? Sync, string? OnlyIn, string? Note, IndexCheck? Check = null);
 
-/// <summary>1.61A: ステップの確認。コマンドの名前と合否の約束だけ(コマンド行・環境変数の値は入れない)。</summary>
-public sealed record IndexCheck(string Command, string Pass);
+/// <summary>1.61A: ステップの確認。コマンドの名前と合否の約束だけ(コマンド行・環境変数の値は入れない)。1.64A: http の確認では Http だけ。</summary>
+public sealed record IndexCheck(string? Command, string? Pass, IndexHttpCheck? Http = null);
+
+/// <summary>1.64A: ネットワーク応答の確認。ホスト・ポート・ヘッダー・本文・期待値は入れない(UrlPath の変数はそのまま)。</summary>
+public sealed record IndexHttpCheck(string Method, string UrlPath, List<string>? ExpectPaths);
 
 /// <param name="GiveUpAfter">1.60A: 早めにあきらめる時間(到達の giveUpAfter、無ければモデルの settings.reachGiveUpAfter)。無ければ null。</param>
 public sealed record IndexReach(string? Terminal, string State, List<string>? ExpectKeys, string? GiveUpAfter = null);

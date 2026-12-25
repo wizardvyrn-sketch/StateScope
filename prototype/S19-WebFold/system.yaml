@@ -1,0 +1,6 @@
+schema: 1
+name: s19-web-fold
+tokenFile: secrets/agent.token
+agents: { local: { address: "127.0.0.1:7700" } }
+terminals:
+  app: { agent: local, adapter: web, launch: { url: "http://localhost:5119/", browser: chromium, headless: true } }

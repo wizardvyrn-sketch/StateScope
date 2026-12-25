@@ -35,7 +35,7 @@ dotnet run --project src/StateScope.Host -- run sample/statescope
 
 ## Linux で流す（1.51A、`statescope-linux/`）
 
-Linux のエージェントで流せる部分（サーバー・データ源 `db` / `jobs`・Web の管理画面）だけの定義。受付・表示・切り出し端末（WPF / WinForms）は Windows のエージェントが要るので入れていない（Linux の GUI の端末は Qt で、本体の外の別モジュール `extensions/qt/` に後で足す）。シナリオは `admin-call-empty`（待ちが無いときに呼び出す）と `admin-send-image`（画像を送るとサーバーに依頼ができる）。クラウドのセッション（画面なし）でも流せる。
+Linux のエージェントで流せる部分（サーバー・データ源 `db` / `jobs`・Web の管理画面）だけの定義。受付・表示・切り出し端末（WPF / WinForms）は Windows のエージェントが要るので入れていない（Linux の GUI の端末は Qt で、本体の外の別モジュール `extensions/qt/` に後で足す）。シナリオは `admin-register-by-api`（API で登録・取消して管理画面と突き合わせる。1.64A〜1.66A の `check` の http・`never`・`tolerate` の例）・`admin-call-empty`（待ちが無いときに呼び出す）と `admin-send-image`（画像を送るとサーバーに依頼ができる）。クラウドのセッション（画面なし）でも流せる。
 
 ```bash
 dotnet build sample/Server && dotnet build src/StateScope.Agent -f net10.0
@@ -45,7 +45,7 @@ src/StateScope.Agent/bin/Debug/net10.0/StateScope.Agent --token-file sample/stat
 dotnet run --project src/StateScope.Host -- run sample/statescope-linux [--junit out.xml]
 ```
 
-仕込んだバグのうち、この 2 本で見つかるものは無い（呼び出しの通知・登録の経路は表示端末・受付端末が要る）。
+仕込んだバグのうち、`admin-register-by-api` で `double-register` が不合格になる。`name-exception` は「既知の異常」の例として許容される（合格のまま、レポートに理由つきで残る）。ほかは表示端末・受付端末が要る。
 
 ## 仕込んだバグ
 

@@ -1,0 +1,11 @@
+schema: 1
+setup: { launch: [web] }
+steps:
+  - { on: web, do: { select: { cbo: { contains: 大阪 } } }, reach: { state: Main, expect: { cbo.selected: 大阪府 } } }
+  - { on: web, do: { select: { cbo: { pattern: "^京都" } } }, reach: { state: Main, expect: { cbo.selected: 京都府 } } }
+  - { on: web, do: { select: { cbo: 東京都 } }, reach: { state: Main, expect: { cbo.selected: 東京都 } } }
+  - { note: 自作のコンボ, on: web, do: { select: { combo: { pattern: "^新宿店$" } } }, reach: { state: Main, expect: { combo.text: 新宿店 } } }
+  - { note: 後から描かれる表のボタン, on: web, reach: { state: Main, expect: { statusA2.text: 待ち, nameRow0.text: 山田 太郎, tbl.items: [A0001, A0002, A0003] } } }
+  - { on: web, do: { click: btnCancel, row: { column: 名前, contains: 次郎 } }, reach: { state: Main, expect: { msg.text: A0002 を取り消しました, statusA2.text: 取消済み } }, capture: { m: msg.text } }
+  - { note: 行を選ぶ, on: web, do: { select: { tbl: { column: 状態, equal: 呼出中 } } }, reach: { state: Main, expect: { msg.text: A0003 を選びました, statusSel.text: 呼出中 } } }
+  - { note: JavaScript の組み込みの名前と同じ要素も読める(1.68B), on: web, reach: { state: Main, expect: { map.text: 地図, constructor.text: 作り手 } } }

@@ -34,7 +34,7 @@ public class WpfControlTests
         Assert.Equal("nodeFruits", d.Expand);
         Assert.Equal("exp", d.Collapse);
         Assert.Equal("Three", d.AddSelect!["lstMulti"]);
-        Assert.True(d.HasElementAction && d.HasUiaOnlyAction);
+        Assert.True(d.HasElementAction);
         var label = Judge.Label(s.Steps[0]);
         Assert.Contains("app: expand nodeFruits", label);
         Assert.Contains("app: addSelect lstMulti=Three", label);
@@ -42,7 +42,7 @@ public class WpfControlTests
     }
 
     [Fact]
-    public void Expand_collapse_and_addSelect_are_uia_only()
+    public void AddSelect_is_uia_only_and_expand_is_not_for_other_terminals()
     {
         var d = DefinitionSet.Load(CliTests.SampleDefs());
         var s = d.Scenarios.First(x => x.Setup.Launch.Contains("reception"));
@@ -50,14 +50,14 @@ public class WpfControlTests
         [
             new StepDef { On = "reception", Do = new ActionDef { Expand = "grpMemo" } },                          // 単独でよい
             new StepDef { On = "reception", Do = new ActionDef { AddSelect = new() { ["lstWaiting"] = "A0001" } } },
-            new StepDef { On = "admin", Do = new ActionDef { Collapse = "menu" } },                               // web
+            new StepDef { On = "admin", Do = new ActionDef { AddSelect = new() { ["menu"] = "x" }, Collapse = "menu" } }, // web: collapse は 1.69A からよい
             new StepDef { On = "reception", Do = new ActionDef { Probe = "x", Expand = "grpMemo" } },             // プローブと混ぜた
         ]);
         int n = s.Steps.Count;
         var errors = d.Validate().Where(e => e.StartsWith($"scenarios/{s.Scenario}")).ToList();
         string Step(int fromEnd) => $"scenarios/{s.Scenario}: step {n - fromEnd}"; // 0 = 最後のステップ
         Assert.DoesNotContain(errors, e => e.StartsWith(Step(3) + ":") || e.StartsWith(Step(2) + ":"));
-        Assert.Contains($"{Step(1)}: addSelect, expand and collapse work only on uia terminals ('admin' is web)", errors);
+        Assert.Equal([$"{Step(1)}: addSelect works only on uia terminals ('admin' is web)"], errors.Where(e => e.StartsWith(Step(1) + ":")));
         Assert.Contains(errors, e => e.StartsWith(Step(0) + ": write probe alone"));
     }
 
@@ -94,9 +94,9 @@ public class WpfControlTests
         var errors = d.Validate();
         Assert.DoesNotContain(errors, e => e.Contains("'okName'") || e.Contains("'okCell'"));
         Assert.Contains("screens/reception: element 'badName': itemName must be text", errors);
-        Assert.Contains("screens/reception: element 'noColumn': cell needs row and column", errors);
-        Assert.Contains("screens/reception: element 'cellAll': cell cannot be combined with all, button or css", errors);
+        Assert.Contains("screens/reception: element 'noColumn': cell needs column", errors);
+        Assert.Contains("screens/reception: element 'cellAll': cell cannot be combined with all or button", errors);
         Assert.Contains("screens/admin: element 'webCell': itemName works with uia terminals", errors);
-        Assert.Contains("screens/admin: element 'webCell': cell works with uia terminals", errors);
+        Assert.DoesNotContain(errors, e => e.Contains("'webCell': cell"));   // 1.68A: web の表でも使える
     }
 }

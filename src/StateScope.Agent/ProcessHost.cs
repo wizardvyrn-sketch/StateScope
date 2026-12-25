@@ -36,7 +36,7 @@ sealed class ProcessHost : IDisposable
     }
 
     /// <param name="output">渡すと、標準出力と標準エラーを1行ずつ渡す(ログの端末の stdout: true、1.13A)。別のスレッドから呼ばれる。</param>
-    public Process Start(LaunchDef launch, bool hidden, Action<string>? output = null)
+    public Process Start(LaunchDef launch, bool hidden, Action<string>? output = null, System.Text.Encoding? encoding = null)
     {
         Kill();
         if (string.IsNullOrEmpty(launch.Path)) throw new InvalidOperationException("launch.path is empty");
@@ -49,7 +49,7 @@ sealed class ProcessHost : IDisposable
         if (output is not null)
         {
             psi.RedirectStandardOutput = psi.RedirectStandardError = true;
-            psi.StandardOutputEncoding = psi.StandardErrorEncoding = System.Text.Encoding.UTF8;
+            psi.StandardOutputEncoding = psi.StandardErrorEncoding = encoding ?? System.Text.Encoding.UTF8;
         }
         psi.Environment[ProbeServer.PipeEnv] = ProbeServer.PipeName; // 起動したアプリのプローブは、このエージェントのパイプへ(1.12A)
         if (!OperatingSystem.IsWindows()) psi.Environment[ProbeServer.SocketEnv] = ProbeServer.SocketPath; // 1.53A: Linux の Python・Node のプローブはこの Unix ソケットへ

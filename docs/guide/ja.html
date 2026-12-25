@@ -483,6 +483,7 @@ terminals:
       ready: 30s
     log: { path: runs/server.jsonl, format: json, timeField: time, levelField: level, messageField: msg }
     <span class="c"># 標準出力にログを出すアプリは log: { stdout: true, format: json, … }</span>
+    <span class="c"># 日本語のログ: { path: "logs/app-*.log", encoding: shift_jis, format: text, pattern: …, timeFormat: "HH:mm:ss.fff" }（1.67A）</span>
     faults: [restart]                 <span class="c"># 故障の注入を許す（探索・シナリオから起動し直せる）</span>
   db:
     agent: local
@@ -521,6 +522,8 @@ elements:                                  <span class="c"># 書かない要素�
   rowStatus: { id: RowStatus, path: [ProgressList], all: true }   <span class="c"># 一覧の行ごとの文字（UIA）</span>
   orders:    { id: OrderGrid, itemName: text }                    <span class="c"># 項目の名前を ToString() でなく項目の中の文字から（UIA、1.40A）</span>
   qtyOfA1:   { id: OrderGrid, itemName: text, cell: { row: A-001, column: Qty } }   <span class="c"># 表のセル 1 つ（UIA、1.40A）</span>
+  stOfA1:    { css: "#tbl", cell: { row: { column: 番号, equal: A-001 }, column: 状態 } }   <span class="c"># 列の値で行を探す（UIA・Web、1.68A）</span>
+  btnCancel: { css: "#tbl", cell: { column: 操作 } }   <span class="c"># 行はステップの row で決める</span>
   downNames: { css: ".list a.item:has(.badge.bg-danger) .name", all: true }   <span class="c"># 条件で絞った一覧（Web）</span></code></pre>
 <p>画面 ID は、ウィンドウのタイトル（Web は URL と要素の有無 <code>exists:</code>）で決める。プローブが申告した画面 ID があれば、それを優先する。要素は AutomationId（WPF は <code>AutomationProperties.AutomationId</code> か <code>x:Name</code>、WinForms は <code>Name</code>）、Web は <code>data-testid</code> か <code>id</code>、無ければ CSS。安定した ID が無い要素は <code>statescope lint-ids</code> で一覧にできる。</p>
 <p>UIA だけ（1.40A）: <code>itemName: text</code> は、項目の名前（<code>items</code>・<code>selected</code>・<code>select</code>）を項目の中の最初の文字から取る（WPF はオブジェクトにバインドした項目の名前を <code>ToString()</code> にするため。閉じているコンボの選ばれた項目は <code>ToString()</code> のまま）。<code>cell: { row, column }</code> は <code>id</code> で指した表（DataGrid、GridView の ListView）のセル 1 つ。行と列は 0 からの番号か、行の名前・列の見出し。セルは <code>exists</code>・<code>value</code>・<code>text</code>・<code>checked</code>・<code>enabled</code> を読め、<code>type</code> で値を確定し、<code>click</code> でチェックボックスの列を切り替える。</p>
@@ -577,6 +580,7 @@ agreements:
     settle: 2s                            <span class="c"># 伝わるまでの食い違いは許す</span></code></pre>
 <p>きっかけは <code>enters</code>（状態に入った）、<code>changes</code>（値が変わった）、<code>event</code>（出来事）、<code>adds</code> / <code>removes</code>（一覧に項目が増えた・減った）のどれか 1 つ。相手の条件は <code>reaches</code>（状態）、<code>event</code>、<code>expect</code>（画面に依らない値の条件）、<code>data</code>（<code>in</code> / <code>notIn</code> / <code>equalTo</code> / <code>contains</code>）。期限がシナリオの終わりより後の制約は、終わりに最大 30 秒（<code>settings.deadlineWait</code>）待ち、決まらなければ要確認になる。</p>
 
+<p>1.65A: 端末をまたいで「同時に起きてはいけない」組み合わせは <code>never</code> に書く。<code>never: [ { name: 受付済みなのに登録が無い, when: { reception.lblState.text: 受付済み, db.tickets.count: 0 }, for: 1s } ]</code> — すべての条件が <code>for</code> 以上続いたら不合格（端末が 2 つ以上のときの既定は 0.5 秒）。<code>states: { reception: Done }</code>（端末の状態）と <code>event: server.rollback</code>（その出来事が起きた瞬間に条件が成り立っていたら）も書ける。シナリオの <code>setup.never: { 規則の名前: off }</code> で切れる。「〜の後 n 秒以内に」は constraints、「いつも同じ」は agreements。</p>
 <h3>6.5 scenarios — 操作の手順</h3>
 <pre><code>schema: 1
 scenario: register
@@ -597,6 +601,9 @@ steps:
   - note: 表示端末に1件だけ出る
     reach: { terminal: display, state: Listing, within: 3s, expect: { lstWaiting.count: 1 } }
   - { note: サーバーに 1 件だけ, check: { command: ticket-stored, pass: "true", within: 3s, env: { TICKET: "${num}" } } }   <span class="c"># スクリプトで確かめる（1.61A）</span>
+  - { check: { http: { url: "http://localhost:5080/api/tickets/${num}", expect: { status: waiting } }, within: 3s } }   <span class="c"># サーバーの応答で確かめる（1.64A）</span>
+  - { on: reception, do: { select: { cboKind: { contains: 初診 } } } }   <span class="c"># 部分一致で選ぶ。pattern なら正規表現（1.68A）</span>
+  - { on: admin, do: { click: btnCancel, row: { column: 番号, equal: "${num}" } } }   <span class="c"># 表のその行のボタンを押す（1.68A）</span>
   - { on: admin, do: { goto: /admin } }      <span class="c"># Web: 決まった URL へ（同じサイトの中だけ）。reload: true で読み直す</span>
   - { on: ops1, do: { type: { password: "${secret:admin-pass}" } } }   <span class="c"># secrets/admin-pass の中身。記録には残らない</span>
   - { on: admin, do: { click: btnPause }, hold: 3s }   <span class="c"># この後 3 秒は次へ進まない</span>
@@ -612,6 +619,9 @@ steps:
 <p>1.45A: いつ出るか分からないダイアログ（お知らせ・自分で閉じる「処理中」など）は、モデルの端末に <code>dialogs:</code> で扱いを書く。<code>Busy: { wait: 30s }</code>（閉じるまで待ち、操作と到達の待ちを延ばす）、<code>Notice: { do: { click: noticeLater }, max: 3 }</code>（出たら StateScope が答えて続ける。1 シナリオで 3 回まで）、<code>Toast: allow</code>（出てもよい）。ダイアログの ID は画面の定義の <code>dialogs</code> で名前づけしたもの。シナリオの <code>setup.dialogs: { app: { Notice: off } }</code> とステップの <code>dialogs:</code> で上書きできる。待ちの上限を超えた・回数を超えた・答えても閉じないと、指摘 <code>dialog</code>（不合格）。答えた回数はレポートの「Answered dialogs」に出る。禁止状態に書いたダイアログは、扱いがあっても不合格。</p>
 <p>1.35A: 不合格が確定したシナリオは約 1 秒で止まり、出力に <code>[stopped: 理由]</code> と行っていないステップ（<code>not executed (stopped)</code>）が出る（シナリオの <code>stopOnFailure</code>、既定 true。最後まで流すときはシナリオに <code>stopOnFailure: false</code> か <code>run --no-stop-on-failure</code>）。曲の終わりなど長く待つ <code>reach</code> には <code>giveUpAfter: 3s</code> を付けると、目当ての画面で期待値が外れたまま 3 秒変化が無ければ待つのをやめる（モデルの <code>settings.reachGiveUpAfter</code> で既定にもできる）。到達の時間切れの文には、直前の操作と、その後に変化が無かったか（<code>after probe "key escape" (step 7), no change seen on game</code>）が付く（1.33A）。</p>
 
+<p>1.64A: <code>check: { http: { url, method, headers, body, status, expect } }</code> は、ホストが HTTP の要求を 1 つ送り、状態コード（省略時は 200〜299）と本文の JSON の値で合否を決める。送れる先は system.yaml に出てくるもの（端末の URL・<code>commands</code> の http）と <code>checkOrigins</code> に書いたものだけ。応答が無い・JSON でないときは中断。<code>within</code>（やり直し）は GET / HEAD だけ。秘密は <code>headers</code> と <code>body</code> に <code>${secret:名前}</code> で書く。</p>
+<p>1.66A: 起きてよいと分かっている異常は、シナリオの直下かステップに <code>tolerate: [ { reason: 再試行の行が出る(BUG-7), kind: forbidden, terminal: server, contains: retrying, max: 2 } ]</code> と書く。当てはまった指摘は「tolerated」として理由と一緒にレポートに残り、不合格に数えない。<code>reason</code>・<code>kind</code> と、<code>contains</code> か <code>pattern</code> は必須。到達しない（<code>unreached</code>）・確認の不合格（<code>check-failed</code>）は、<code>continueOnFailure: true</code> のステップにだけ書ける。遅れて届くログも許すときは <code>hold: 1s</code> を添える。直すまで「既知」と印を付けるだけでよければ known.yaml（13.1）を使う（判定は変わらない）。</p>
+<p>1.68A: 選ぶ項目や表の行を、入っている文字の条件で指せる。2 つ以上に当たると操作せずに中断し、候補を出す（黙って最初を選ばない）。ログの文字コード（<code>encoding</code>）を間違えると、エージェントのログに注意が出る。日付の無い時刻の行は、読んだ時刻に一番近い日とみなすので、0 時をまたいで流しても順序が崩れない（1.67A）。</p>
 <h3>6.6 定義を検証する</h3>
 <pre><code><span class="p">PS&gt;</span> statescope validate sample\statescope
 <span class="ok">ok: 6 terminals, 5 modeled, 9 constraints, 8 scenarios (model …)</span></code></pre>

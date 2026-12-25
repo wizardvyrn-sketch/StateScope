@@ -22,7 +22,7 @@ sealed class UiaAdapter : IAdapter
         ToggleStateProp = 30086, SelectedProp = 30079, NativeWindowHandleProp = 30020,
         SelectionItemAvailableProp = 30036, SelectionAvailableProp = 30037, TextAvailableProp = 30040, ToggleAvailableProp = 30041,
         ExpandCollapseAvailableProp = 30028, RangeValueAvailableProp = 30033, RangeValueProp = 30047, ExpandCollapseStateProp = 30070,
-        GridItemAvailableProp = 30029, GridItemColumnProp = 30065;
+        GridItemAvailableProp = 30029, GridItemColumnProp = 30065, InvokeAvailableProp = 30031;
     private const int InvokePattern = 10000, SelectionPattern = 10001, SelectionItemPattern = 10010, ValuePattern = 10002, TogglePattern = 10015,
         ExpandCollapsePattern = 10005, LegacyPattern = 10018, TextPattern = 10014, RangeValuePattern = 10003, ItemContainerPattern = 10019,
         VirtualizedItemPattern = 10020, GridPatternId = 10006, TablePatternId = 10012;
@@ -833,11 +833,34 @@ sealed class UiaAdapter : IAdapter
             if (col < 0 || col >= gp.CurrentColumnCount) return null;
             if (int.TryParse(cd.Row, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int r))
                 return r < gp.CurrentRowCount ? gp.GetItem(r, col) : null;
-            var row = Children(grid).FirstOrDefault(c => ItemNameOf(c, def) == cd.Row);
+            var row = cd.Row.Length == 0 ? null : PickRow(grid, ItemPick.Of(cd.Row), def, "").Row;
             return row?.FindFirst(TreeScope.TreeScope_Descendants, _uia.CreateAndCondition(
                 _uia.CreatePropertyCondition(GridItemAvailableProp, true), _uia.CreatePropertyCondition(GridItemColumnProp, col)));
         }
         catch (COMException) { return null; }
+    }
+
+    /// <summary>
+    /// 1.68A([仮案-101]): 表・一覧の行を条件で 1 つ選ぶ。列があればその列のセルの文字(ValuePattern、無ければ Name)、無ければ項目の名前で見る。
+    /// 見るのは UIA の木に出ている行だけ(仮想化で画面の外にある行は出ない)。
+    /// </summary>
+    private (IUIAutomationElement? Row, string? Error) PickRow(IUIAutomationElement grid, ItemPick pick, ElementDef? def, string where)
+    {
+        var rows = Children(grid);
+        if (pick.Kind == "selected") return Selection(grid) is { Count: 1 } one ? (one[0], null) : (null, $"{Selection(grid)?.Count ?? 0} rows are selected in {where} (one is needed)");
+        Func<IUIAutomationElement, string?> text = c => ItemNameOf(c, def);
+        if (pick.Column is { } cn)
+        {
+            int col = ColumnIndex(grid, cn);
+            if (col < 0) return (null, $"no column '{cn}' in {where}");
+            var cond = _uia.CreateAndCondition(_uia.CreatePropertyCondition(GridItemAvailableProp, true), _uia.CreatePropertyCondition(GridItemColumnProp, col));
+            rows = [.. rows.Where(c => c.FindFirst(TreeScope.TreeScope_Descendants, cond) is not null)]; // 見出しの行などを除く
+            text = c => c.FindFirst(TreeScope.TreeScope_Descendants, cond) is { } cell
+                ? (cell.GetCurrentPattern(ValuePattern) as IUIAutomationValuePattern)?.CurrentValue ?? cell.GetCurrentPropertyValue(NameProp) as string : null;
+        }
+        var texts = rows.Select(text).ToList();
+        var (i, error) = pick.Pick(texts, where, strict: pick.Column is not null);
+        return i < 0 ? (null, error is null ? null : Masks.Apply(error, _masks)) : (rows[i], null);
     }
 
     private int ColumnIndex(IUIAutomationElement grid, string column)
@@ -859,6 +882,27 @@ sealed class UiaAdapter : IAdapter
     {
         if (e.GetCurrentPattern(TogglePattern) is IUIAutomationTogglePattern own) return own;
         return e.FindFirst(TreeScope.TreeScope_Descendants, _uia.CreatePropertyCondition(ToggleAvailableProp, true))?.GetCurrentPattern(TogglePattern) as IUIAutomationTogglePattern;
+    }
+
+    /// <summary>
+    /// 表のセルを click するときの相手(1.69B)。チェックボックスがあればセルのまま(FirstToggle が切り替える)。無ければ中のボタン・リンク:
+    /// 1 つならそれ、2 つ以上なら操作せず候補を出す、無ければセル自身。セル自身の Invoke は行の選択になり、中のボタンには届かない(S-9、WPF)。
+    /// </summary>
+    private IUIAutomationElement ButtonInCell(IUIAutomationElement cell, string key)
+    {
+        if (FirstToggle(cell) is not null) return cell;
+        var kinds = _uia.CreateOrConditionFromArray(new[]
+        {
+            _uia.CreatePropertyCondition(ControlTypeProp, 50000), // Button
+            _uia.CreatePropertyCondition(ControlTypeProp, 50005), // Hyperlink
+            _uia.CreatePropertyCondition(ControlTypeProp, 50031), // SplitButton
+        });
+        var hits = cell.FindAll(TreeScope.TreeScope_Descendants, _uia.CreateAndCondition(kinds, _uia.CreatePropertyCondition(InvokeAvailableProp, true)));
+        int n = hits?.Length ?? 0;
+        if (n == 0) return cell;
+        if (n == 1) return hits!.GetElement(0);
+        var names = Enumerable.Range(0, Math.Min(n, 5)).Select(i => $"'{Mask(hits!.GetElement(i).GetCurrentPropertyValue(NameProp) as string, key)}'");
+        throw new InvalidOperationException($"{n} buttons are in the cell {key} (one is needed): {string.Join(", ", names)}{(n > 5 ? ", ..." : "")}");
     }
 
     /// <summary>
@@ -921,7 +965,14 @@ sealed class UiaAdapter : IAdapter
 
     private async Task<PreparedAct> PrepareCoreAsync(string action, string key, string? text, TimeSpan wait, IReadOnlyDictionary<string, TimeSpan>? dialogWaits = null)
     {
+        // 1.68A: ステップの row で行を決めた表のセル(キーに添えて届く)
+        (key, var givenRow) = ItemPick.SplitKey(key);
         var def = _config.Screens.Elements.GetValueOrDefault(key);
+        if (givenRow is not null)
+        {
+            if (def?.Cell is not { } given) throw new InvalidOperationException($"element {key} is not a table cell (row was given)");
+            def = def.WithRow(givenRow.ToString());
+        }
         if (def is { Button: int bid, In: string bin }) return new PreparedAct(0, null, false, () => PressButtonAsync(action, key, bid, bin, wait));
 
         var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -984,6 +1035,7 @@ sealed class UiaAdapter : IAdapter
                     {
                         found = CellOf(found, cd, def); // 1.40A(W-10): 表の中のセル
                         if (found is null) why = $"element not found: {key} (cell row '{cd.Row}', column '{cd.Column}')";
+                        else if (action == "click") found = ButtonInCell(found, key); // 1.69B: 行のボタン。押せるか(enabled)もボタンで見る
                     }
                     if (found is not null)
                     {
@@ -1135,7 +1187,8 @@ sealed class UiaAdapter : IAdapter
     /// </summary>
     private void SelectNow(IUIAutomationElement e, string key, string text, bool add, ElementDef? def)
     {
-        var parts = text.Split(" > ");
+        var pick = ItemPick.Parse(text); // 1.68A: 条件では " > " の経路は使わない
+        var parts = pick is null ? text.Split(" > ") : [text];
         bool opened = false;
         if (e.GetCurrentPattern(ExpandCollapsePattern) is IUIAutomationExpandCollapsePattern ec) { try { ec.Expand(); opened = true; } catch (COMException) { } }
         try
@@ -1144,7 +1197,7 @@ sealed class UiaAdapter : IAdapter
             for (int i = 0; i < parts.Length; i++)
             {
                 string where = parts.Length > 1 ? $"{key} (path '{text}')" : key;
-                var item = FindItem(scope, parts[i], wait: i > 0 || opened, def) ?? throw new InvalidOperationException(NotFound(scope, parts[i], where, def));
+                var item = pick is not null ? PickItem(scope, pick, wait: opened, def, key) : FindItem(scope, parts[i], wait: i > 0 || opened, def) ?? throw new InvalidOperationException(NotFound(scope, parts[i], where, def));
                 if (i < parts.Length - 1)
                 {
                     if (item.GetCurrentPattern(ExpandCollapsePattern) is not IUIAutomationExpandCollapsePattern iec) throw new InvalidOperationException($"item '{parts[i]}' in {where} cannot be expanded");
@@ -1159,6 +1212,54 @@ sealed class UiaAdapter : IAdapter
         finally
         {
             if (opened && e.GetCurrentPattern(ExpandCollapsePattern) is IUIAutomationExpandCollapsePattern ec2) { try { ec2.Collapse(); } catch (COMException) { } }
+        }
+    }
+
+    /// <summary>
+    /// 1.68A([仮案-101]): 選べる項目を条件で 1 つ選ぶ。ItemContainer があれば、仮想化で木に出ていない項目もたどって名前を見る(複数当たるかを確かめるため)。
+    /// wait: 開いた直後なので、当たるまで 0.5 秒待つ。
+    /// </summary>
+    private IUIAutomationElement PickItem(IUIAutomationElement scope, ItemPick pick, bool wait, ElementDef? def, string where)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            string? error;
+            if (pick.Column is not null || pick.Kind == "selected")
+            {
+                (var row, error) = PickRow(scope, pick, def, where);
+                if (row is not null) return row;
+            }
+            else
+            {
+                var items = new List<IUIAutomationElement>();
+                if (scope.GetCurrentPattern(ItemContainerPattern) is IUIAutomationItemContainerPattern ic)
+                    try
+                    {
+                        // 属性 0 = 条件なし: 前の項目の次を順に返す
+                        for (IUIAutomationElement? p = null; items.Count < 5000 && ic.FindItemByProperty(p!, 0, null) is { } next; p = next) items.Add(next);
+                    }
+                    catch (COMException) { items.Clear(); }
+                    catch (ArgumentException) { items.Clear(); }
+                if (items.Count == 0)
+                {
+                    var selectable = _uia.CreatePropertyCondition(SelectionItemAvailableProp, true);
+                    foreach (var kind in new[] { TreeScope.TreeScope_Children, TreeScope.TreeScope_Descendants })
+                    {
+                        var arr = scope.FindAll(kind, selectable);
+                        for (int i = 0; i < (arr?.Length ?? 0); i++) items.Add(arr!.GetElement(i));
+                        if (items.Count > 0) break;
+                    }
+                }
+                (int at, error) = pick.Pick([.. items.Select(x => (string?)ItemNameOf(x, def))], where);
+                if (at >= 0)
+                {
+                    if (items[at].GetCurrentPattern(VirtualizedItemPattern) is IUIAutomationVirtualizedItemPattern vi) vi.Realize();
+                    return items[at];
+                }
+            }
+            if (!wait || sw.ElapsedMilliseconds >= 500) throw new InvalidOperationException(Masks.Apply(error ?? "no item", _masks));
+            Thread.Sleep(50);
         }
     }
 

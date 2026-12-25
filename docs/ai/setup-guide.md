@@ -200,6 +200,7 @@ terminals:
     faults: [restart]
     log: { path: runs/server.jsonl, format: json, timeField: time, levelField: level, messageField: msg }
     # text: { path: …, format: text, pattern: '^(?<time>\S+) (?<level>\w+) (?<msg>.*)$' }   stdout: { stdout: true, format: json, … }
+    # 1.67A: encoding: shift_jis | euc-jp | utf-16 …; path may use * in the file name (dated logs: logs/app-*.log); timeFormat: "HH:mm:ss.fff" (no date = nearest day); Japanese level words (エラー, 警告) are ranked
   db:
     agent: pc1
     adapter: http
@@ -236,11 +237,13 @@ elements:                                       # unlisted keys are used as Auto
   rowStatus: { id: RowStatus, path: [OrderList], all: true } # uia all: every descendant match under the container (path steps walked as descendants)
   orders:    { id: OrderGrid, itemName: text }              # uia (1.40A): item names from the first text inside each item, not ToString()
   qtyOfA1:   { id: OrderGrid, itemName: text, cell: { row: A-001, column: Qty } }   # uia (1.40A): one grid cell; row/column = 0-based number or name/header
+  stOfA1:    { css: "#tbl", cell: { row: { column: No, equal: A-001 }, column: Status } }   # uia / web (1.68A): row by column value (equal / contains / pattern) or { selected: true }
+  btnCancel: { css: "#tbl", cell: { column: Action } }      # no row: the step gives it (do.row)
   cart:      { css: "ul.cart" }                             # web
   downNames: { css: ".list a.item:has(.badge.down) .name", all: true }   # web all: items = texts of all matches
 masks: [datetime, guid]                         # default; [] disables
 ```
-`covered` exists only on web elements. `all: true` with `css` on web; with `id`/`name` on uia. `itemName` / `cell` only on uia; `cell` reads `exists value text checked enabled`, takes `type` (commits the cell) and `click` (toggles a check box column); a closed combo box still names its selected item by `ToString()`.
+On web, `id: x` is the HTML id (1.69A; `css` wins), so one `screens` file can serve a WebView2 window (uia) and a browser: put the browser terminals in `system.web.yaml` and pass `--system system.web.yaml` to `validate` / `run`; make `title:` patterns fit both titles. Elements inside a closed `<details>` read as `exists: false` (1.69A). `covered` exists only on web elements. `all: true` with `css` on web; with `id`/`name` on uia. `itemName` only on uia; `cell` on uia and web (1.68A); `cell` reads `exists value text checked enabled`, takes `type` (commits the cell) and `click` (toggles a check box column); a closed combo box still names its selected item by `ToString()`.
 
 ### model/*.yaml
 ```yaml
@@ -321,6 +324,12 @@ steps:
   - { on: web, do: { type: { user: admin, password: "${secret:web-admin}" } } }
   - { on: web, do: { goto: /admin/items } }          # web only, alone in do, same origin as launch.url, no ${secret:}
   - { on: web, do: { reload: true } }
+  - { on: app, do: { select: { cmbKind: { contains: Nor } } } }     # 1.68A: contains / pattern; two or more matches abort with the candidates
+  - { on: web, do: { click: btnCancel, row: { column: No, equal: "${num}" } } }   # 1.68A: the table cell in that row
+  - { check: { http: { url: "http://localhost:5080/api/items/${num}", expect: { status: done } }, within: 3s } }   # 1.64A: only origins in system.yaml or checkOrigins; within = GET / HEAD only
+  - { check: { command: sync }, continueOnFailure: true, hold: 1s, tolerate: [{ reason: "BUG-9", kind: check-failed, contains: sync }] }   # 1.66A: also under the scenario; kept in the report, not counted
+  - { check: { http: { url: "http://localhost:5080/api/latest" }, capture: { num: number } } }   # 1.69A: use ${num} later; for a command write capture: { num: last } (the last printed line). No value = undecided
+  - { wait: 1s, never: { "done but not stored": off } }              # 1.65A: switch a model never rule for this step (setup.never for the scenario)
   - { on: app, do: { probe: "key return" }, reach: { state: Editing, within: 3s } }   # 1.31A: command to the target's probe (uia / log, alone in do)
   - { on: app, onlyIn: Editing, do: { click: btnBack } }
   - { on: app, do: { click: btnPause }, hold: 3s }
@@ -336,7 +345,7 @@ steps:
   - { wait: 2s, continueOnFailure: false }
 explore: { steps: 30, seed: 1, terminals: [app], parallel: 0.2, faults: [{ restart: server }], faultRate: 0.05, quiet: 500ms, stopOnFailure: true }
 ```
-Order inside a step: `wait` → `onlyIn` → `do` (`expand` → `type` → `select` → `addSelect` → `click` → `collapse`; `expand` / `collapse` / `addSelect` on uia terminals only, 1.39A) → `parallel` → `quiet` → `reach` → `capture` → `check` → `hold`. `check` (1.61A) runs a `commands` entry on the host and decides pass / fail from it: `check: { command: name, pass: exit0 | true, within: 5s, every: 1s, env: { TICKET: "${num}" } }` (`exit0`, the default: exit code 0 = pass, 1 = fail; `true`: the last line of standard output is True / False — use it for PowerShell, whose `-File` exits 0 even for `$false`). Pass screen values through `env` only. Use a check for what the screen does not show (a database row, a file).
+Order inside a step: `wait` → `onlyIn` → `do` (`expand` → `type` → `select` → `addSelect` → `click` → `collapse`; `addSelect` on uia terminals only; `expand` / `collapse` on uia and, since 1.69A, on web: `<details>`, `<summary>` or an element with `aria-expanded`, clicked only when needed) → `parallel` → `quiet` → `reach` → `capture` → `check` → `hold`. `check` (1.61A) runs a `commands` entry on the host and decides pass / fail from it: `check: { command: name, pass: exit0 | true, within: 5s, every: 1s, env: { TICKET: "${num}" } }` (`exit0`, the default: exit code 0 = pass, 1 = fail; `true`: the last line of standard output is True / False — use it for PowerShell, whose `-File` exits 0 even for `$false`). Pass screen values through `env` only. Use a check for what the screen does not show (a database row, a file).
 
 ---
 
@@ -393,7 +402,7 @@ Order inside a step: `wait` → `onlyIn` → `do` (`expand` → `type` → `sele
 | `statescope explore <defs> --terminal <t> --launch [--seconds 120]` | save element trees per screen (real values!) → `runs/explore/` |
 | `statescope lint-ids <tree.json\|dir>` | elements without stable AutomationId |
 | `statescope check <defs> --terminal <t> [--launch\|--attach] [--goto /p]` | selectors and states vs. the screen shown now |
-| `statescope run <defs> [--scenario a,b] [--attach t] [--watch] [--seed n --episodes n --shrink] [--junit file] [--history 10] [--no-notify]` | run and judge; exit 0 pass (or all findings known) / 1 usage / 3 not passed; `--junit` writes JUnit XML for CI; prints `history:` (new / again / fixed vs. earlier runs with the same labels) |
+| `statescope run <defs> [--system system.web.yaml] [--scenario a,b] [--attach t] [--watch] [--seed n --episodes n --shrink] [--junit file] [--history 10] [--no-notify]` | run and judge; exit 0 pass (or all findings known) / 1 usage / 3 not passed; `--junit` writes JUnit XML for CI; prints `history:` (new / again / fixed vs. earlier runs with the same labels) |
 | `statescope observe <defs> [--seconds 60] [--draft [id]]` | judge manual operation; `--draft` also listens to the operations on uia terminals and writes a scenario draft `draft.yaml` into the run folder (review before copying to `scenarios/`) |
 | `statescope draft <runDir> [--name id] [--defs dir] [--out file]` | write the draft of an `observe --draft` run again from its record |
 | `statescope rejudge <runDir \| runsDir> [--defs dir] [--write]` | judge a past run (or every run in a folder; only changes are listed) with the current model |

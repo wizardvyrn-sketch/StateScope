@@ -151,6 +151,7 @@ sealed class Agent : IDisposable
                 {
                     ["agent"] = _options.Name,
                     ["version"] = AppInfo.Version,
+                    ["osVersion"] = System.Runtime.InteropServices.RuntimeInformation.OSDescription,   // 1.69A: 実行の環境(履歴とレポート)
                     ["interactive"] = Desktop.IsInteractive(),
                     // 1.45A: --keep-awake なら、動いているスクリーンセーバーを先に閉じる(閉じてすぐは動いていると返りうるので少し待つ)
 #if WINDOWS

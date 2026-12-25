@@ -24,11 +24,35 @@ public sealed class ScenarioDef
     /// </summary>
     public bool? StopOnFailure { get; set; }
 
+    /// <summary>1.66A: このシナリオで起きてよい異常。当てはまった指摘は「許容」として残し、判定に数えない(ステップの tolerate が先)。</summary>
+    public List<TolerateDef>? Tolerate { get; set; }
+
     /// <summary>
     /// 自動の探索(1.8A、ロードマップ C-1): steps の後に、モデルの状態ごとの actions から乱数の種で操作を選んで流す。
     /// 選んだ操作は普通のステップとして記録するので、記録から再現用のシナリオを作れる。
     /// </summary>
     public ExploreDef? Explore { get; set; }
+}
+
+/// <summary>1.66A([仮案-99]): 起きてよい異常 1 件。<see cref="Reason"/>・<see cref="Kind"/> と、<see cref="Contains"/> か <see cref="Pattern"/> は必須(広く許しすぎない)。</summary>
+public sealed class TolerateDef
+{
+    /// <summary>許す理由(記録とレポートに出す)。</summary>
+    public string Reason { get; set; } = "";
+
+    /// <summary>指摘の種類(<see cref="Judging.Tolerance.Kinds"/>。ステップでは <see cref="Judging.Tolerance.StepKinds"/> も)。</summary>
+    public string Kind { get; set; } = "";
+
+    public string? Terminal { get; set; }
+
+    /// <summary>指摘の文に含む文字列。</summary>
+    public string? Contains { get; set; }
+
+    /// <summary>指摘の文の正規表現。</summary>
+    public string? Pattern { get; set; }
+
+    /// <summary>シナリオの間に許す回数。超えた分は指摘のまま。省略時は回数を問わない。</summary>
+    public int? Max { get; set; }
 }
 
 /// <summary>自動の探索の設定(1.8A)。</summary>
@@ -75,6 +99,9 @@ public sealed class SetupDef
 
     /// <summary>1.45A(D-1): 端末 → ダイアログの ID → 扱い。このシナリオの間、モデルの dialogs を上書きする(off で無くす)。</summary>
     public Dictionary<string, Dictionary<string, DialogHandleDef>>? Dialogs { get; set; }
+
+    /// <summary>1.65A: モデルの never の規則の名前 → on / off。このシナリオの間だけ切り替える。</summary>
+    public Dictionary<string, string>? Never { get; set; }
 }
 
 /// <summary>起動の上書き1つ(1.30A)。実行ファイル・作業フォルダ・URL は変えられない。</summary>
@@ -107,7 +134,7 @@ public sealed class StepDef
     /// <summary>
     /// 1.20A(G-12): このステップを終えた後(到達・capture の後)、この時間は次のステップに進まない("3s" など)。
     /// その間も状態記号の記録と判定は続く。対象が変化を検出する間隔より短く状態を戻すと、対象がその変化を見ないことがあるので、その間を保つ。
-    /// 到達しなかった(中断する)ステップでは待たない。parallel の中には書けない(parallel のステップに書く)。
+    /// 到達しなかった(中断する)ステップでは待たない(1.66A: continueOnFailure で続けるときは待つ)。parallel の中には書けない(parallel のステップに書く)。
     /// </summary>
     public string? Hold { get; set; }
 
@@ -142,6 +169,12 @@ public sealed class StepDef
     /// <summary>1.45A(D-1): ダイアログの ID → 扱い。このステップの間、on の端末のモデル・シナリオの扱いを上書きする(off で無くす)。</summary>
     public Dictionary<string, DialogHandleDef>? Dialogs { get; set; }
 
+    /// <summary>1.65A: モデルの never の規則の名前 → on / off。このステップの間だけ、シナリオの setup.never より優先して切り替える。</summary>
+    public Dictionary<string, string>? Never { get; set; }
+
+    /// <summary>1.66A: このステップの間に起きてよい異常(<see cref="ScenarioDef.Tolerate"/> より先に見る)。</summary>
+    public List<TolerateDef>? Tolerate { get; set; }
+
     /// <summary>
     /// 1.61A: 確認。このステップの操作・到達・capture の後に、system.yaml の commands の 1 つをホストで実行し、その結果で合否を決める
     /// (04 §4.4、05 §5.2)。不合格は check-failed、決められない(起動できない・時間切れ・約束の外の出力)は中断。parallel の中には書けない。
@@ -152,8 +185,11 @@ public sealed class StepDef
 /// <summary>1.61A: ステップの確認(<see cref="StepDef.Check"/>)。</summary>
 public sealed class CheckDef
 {
-    /// <summary>system.yaml の commands の名前(run を持つもの)。実行してよいのは commands に書いたものだけ(2.7-5)。</summary>
-    public string Command { get; set; } = "";
+    /// <summary>system.yaml の commands の名前(run を持つもの)。実行してよいのは commands に書いたものだけ(2.7-5)。<see cref="Http"/> とどちらか 1 つ。</summary>
+    public string? Command { get; set; }
+
+    /// <summary>1.64A: コマンドの代わりに、HTTP の要求を 1 つ送って応答で合否を決める(pass・env とは一緒に書けない)。</summary>
+    public HttpCheckDef? Http { get; set; }
 
     /// <summary>
     /// 合否の約束。<c>exit0</c>(既定): 終了コード 0 = 合格、1 = 不合格、ほか = 決められない。
@@ -173,6 +209,47 @@ public sealed class CheckDef
     /// コマンド行の文字列には埋め込まない(引用符の崩れと、画面の値でコマンドが変わることを避ける)。記録には置き換える前の値を残す。
     /// </summary>
     public Dictionary<string, string>? Env { get; set; }
+
+    /// <summary>
+    /// 1.69A([仮案-103]): 合格したときに、確認の値を変数に取る(以降の手順で <c>${名前}</c>)。キーは変数名、値は取り出し方:
+    /// http では応答の JSON のたどり方(expect と同じ書き方)、コマンドでは <c>last</c>(標準出力の最後の行)。取った値は記録に残る。
+    /// 値が無い・1 つの値でない(対応表やリスト)なら、決められない(黙って空の値で続けない)。
+    /// </summary>
+    public Dictionary<string, string>? Capture { get; set; }
+}
+
+/// <summary>
+/// 1.64A([仮案-97]): ネットワーク応答の確認(<see cref="CheckDef.Http"/>)。状態コードと、本文の JSON の値(か文字)が条件に合えば合格、外れれば不合格、
+/// 応答が無い・JSON でないなら決められない。続けて見張る値は adapter: http の端末で読む(こちらは手順の中で 1 回確かめる)。
+/// </summary>
+public sealed class HttpCheckDef
+{
+    /// <summary>
+    /// 送り先。先(スキーム・ホスト・ポート)は system.yaml に書いたものだけ(<see cref="Judging.HttpCheckRule.AllowedOrigins"/>)。
+    /// パスと問い合わせには <c>${変数}</c>(capture)を書ける(URL の書き方に直して埋める)。秘密は書けない(記録に残るため。headers か body に書く)。
+    /// </summary>
+    public string Url { get; set; } = "";
+
+    /// <summary>GET(既定)/ HEAD / POST / PUT / PATCH / DELETE。</summary>
+    public string? Method { get; set; }
+
+    /// <summary>要求のヘッダー。値に <c>${変数}</c> と <c>${secret:名前}</c> を書ける。記録には名前だけを残す。</summary>
+    public Dictionary<string, string>? Headers { get; set; }
+
+    /// <summary>要求の本文(Content-Type の既定は application/json)。JSON では変数の値を文字列の中身として逃がして埋める。記録には残さない。</summary>
+    public string? Body { get; set; }
+
+    /// <summary>応答の状態コードの条件(<c>404</c> や <c>{ min: 400, max: 499 }</c>)。省略時は 200〜299。</summary>
+    public ExpectValue? Status { get; set; }
+
+    /// <summary>本文の JSON の値の条件: "." 区切りのたどり方(<c>items.0.status</c>、添字は負で後ろから)→ 条件。リストの min / max は件数。</summary>
+    public Dictionary<string, ExpectValue>? Expect { get; set; }
+
+    /// <summary>本文の文字の条件(JSON でない応答)。</summary>
+    public ExpectValue? Text { get; set; }
+
+    /// <summary>1 回の要求の上限(既定 10s)。</summary>
+    public string? Timeout { get; set; }
 }
 
 /// <summary>
@@ -189,11 +266,15 @@ public sealed class ActionDef
 
     /// <summary>
     /// 要素 → 選ぶ項目の表示名。1.39A(W-7、UIA): 項目を " &gt; " でつなぐと経路(途中を開いて最後を選ぶ、ツリー)[仮案-70]。
+    /// 1.68A([仮案-101]): 名前の代わりに条件も書ける(<c>{ contains: 東京 }</c> / <c>{ pattern: "^A\\d+" }</c>)。表の行は <c>{ column: 番号, equal: A0001 }</c>。
     /// </summary>
-    public Dictionary<string, string>? Select { get; set; }
+    public PickMap? Select { get; set; }
+
+    /// <summary>1.68A: この do で操作する表のセルの要素(screens の cell)の行。実行中に分かる値(<c>${num}</c>)で行を指すために使う。</summary>
+    public RowDef? Row { get; set; }
 
     /// <summary>1.39A(W-7、UIA だけ): 要素 → 今の選択を残して足す項目(複数選択の一覧、AddToSelection)[仮案-71]。</summary>
-    public Dictionary<string, string>? AddSelect { get; set; }
+    public PickMap? AddSelect { get; set; }
 
     /// <summary>1.39A(W-6、UIA だけ): 開く要素(ExpandCollapse。ツリーのノード・Expander・コンボ・メニュー)。type などより先に行う。</summary>
     public string? Expand { get; set; }
@@ -224,7 +305,7 @@ public sealed class ActionDef
 
     /// <summary>
     /// 書いた操作を行う順に(expand → type → select → addSelect → click → collapse → goto / reload / probe、1.8A・1.39A)。
-    /// goto / reload / probe は Key が空で Text が値。故障の注入は入らない。
+    /// goto / reload / probe は Key が空で Text が値。故障の注入は入らない。1.68A: row があれば、要素のキーに添える(<see cref="ItemPick.KeyWith"/>)。
     /// </summary>
     public List<(string Action, string Key, string? Text)> Ordered()
     {
@@ -239,16 +320,13 @@ public sealed class ActionDef
         if (Reload) list.Add(("reload", "", null));
         if (Back) list.Add(("back", "", null));
         if (Probe is { } pr) list.Add(("probe", "", pr));
+        if (Row?.ToPick() is { } row) return [.. list.Select(x => x.Item2.Length == 0 ? x : (x.Item1, ItemPick.KeyWith(x.Item2, row), x.Item3))];
         return list;
     }
 
     /// <summary>要素への操作(click / type / select / addSelect / expand / collapse)があるか。</summary>
     [YamlDotNet.Serialization.YamlIgnore, System.Text.Json.Serialization.JsonIgnore] // 1.45A: 計算した値は書かない(like の写しで読み直すため)
     public bool HasElementAction => Click is not null || Type is not null || Select is not null || AddSelect is not null || Expand is not null || Collapse is not null;
-
-    /// <summary>UIA の端末だけの操作(1.39A: addSelect / expand / collapse)があるか。</summary>
-    [YamlDotNet.Serialization.YamlIgnore, System.Text.Json.Serialization.JsonIgnore] // 1.45A: 計算した値は書かない(like の写しで読み直すため)
-    public bool HasUiaOnlyAction => AddSelect is not null || Expand is not null || Collapse is not null;
 
     /// <summary>故障の注入か。</summary>
     [YamlDotNet.Serialization.YamlIgnore, System.Text.Json.Serialization.JsonIgnore] // 1.45A: 計算した値は書かない(like の写しで読み直すため)

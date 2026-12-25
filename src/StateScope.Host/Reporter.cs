@@ -73,6 +73,7 @@ public static class Reporter
         sb.AppendLine($"- system: {systemName}, StateScope {start?.Data?["version"]}, model {j.ModelHash} (judged by {j.JudgedBy})");
         if (start?.Data?["labels"] is JsonObject labels && labels.Count > 0)
             sb.AppendLine("- labels: " + string.Join(", ", labels.Select(p => $"{p.Key}={p.Value}")));
+        if (RunEnvironment.Of(events) is { Count: > 0 } env) sb.AppendLine($"- environment: {RunEnvironment.Show(env)}");
         if (j.Note is not null) sb.AppendLine($"- note: {j.Note}");
         foreach (var g in j.Scenarios.GroupBy(s => s.Verdict)) sb.Append($"- {V(g.Key)}: {g.Count()}  ");
         sb.AppendLine();
@@ -83,6 +84,8 @@ public static class Reporter
         {
             var f = s.Steps.SelectMany(x => x.Findings).Select(x => $"[{x.Kind}] {x.Message}").ToList();
             var text = f.Count == 0 ? "" : string.Join("<br>", f.Take(3).Select(x => x.Replace("|", "\\|"))) + (f.Count > 3 ? $"<br>… {f.Count - 3} more" : "");
+            if (s.Steps.Sum(x => x.Tolerated?.Count ?? 0) is > 0 and var nt) // 1.66A
+                text += (text.Length > 0 ? "<br>" : "") + $"tolerated: {nt} ({string.Join(", ", s.Steps.SelectMany(x => x.Tolerated ?? []).Select(t => t.Reason.Replace("|", "\\|")).Distinct())})";
             // 1.45A(D-1): 答えたダイアログ
             if (AnsweredDialogs(events, s.Id) is { Count: > 0 } answered)
                 text += (text.Length > 0 ? "<br>" : "") + "answered: " + string.Join(", ", answered.Select(a => $"{a.Terminal} {a.Dialog} ×{a.Count}{(a.Failed > 0 ? $" ({a.Failed} failed)" : "")}"));
@@ -94,6 +97,7 @@ public static class Reporter
             sb.AppendLine("## Compared with earlier runs");
             sb.AppendLine();
             sb.AppendLine("- " + history.Summary());
+            if (history.EnvironmentLine() is { } changed) sb.AppendLine("- " + changed);
             foreach (var v in history.VerdictChanges) sb.AppendLine($"- changed: {v.Scenario}: {v.From} → {v.To}");
             foreach (var i in history.Items.Where(i => i.Class != "continuing"))
                 sb.AppendLine($"- {i.Class}: {i.Scenario}: [{i.Kind}] {i.Message.Replace("|", "\\|")}{(i.Reason is not null ? $" — {i.Reason}" : "")}{(i.Class != "new" && i.Of > 0 ? $" (seen {i.Seen}/{i.Of} before)" : "")}");
@@ -135,6 +139,7 @@ public static class Reporter
         if (j.Note is not null) sb.Append("<p><b>").Append(E(j.Note)).Append("</b></p>");
         if (start?.Data?["labels"] is JsonObject labels && labels.Count > 0)
             sb.Append("<p class=\"muted\">labels: ").Append(E(string.Join(", ", labels.Select(p => $"{p.Key}={p.Value}")))).Append("</p>");
+        if (RunEnvironment.Of(events) is { Count: > 0 } env) sb.Append("<p class=\"muted\">environment: ").Append(E(RunEnvironment.Show(env))).Append("</p>");
 
         var clocks = events.Where(e => e.Ev == "clock").ToList();
         if (clocks.Count > 0)
@@ -147,14 +152,16 @@ public static class Reporter
         {
             int n = s.Steps.Sum(x => x.Findings.Count);
             var secs = s.End is null ? "" : $"{(s.End.Value - s.Start).TotalSeconds:0.0}s";
+            int nTol = s.Steps.Sum(x => x.Tolerated?.Count ?? 0);
             int nKnown = known?.Marks.Count(m => m.Scenario == s.Id) ?? 0;
-            sb.Append($"<tr><td><a href=\"#{E(s.Id)}\">{E(s.Id)}</a> <span class=\"muted\">{E(s.Title)}</span></td><td><span class=\"v {V(s.Verdict)}\">{V(s.Verdict)}</span>{(s.StoppedBy is { } why ? $" <span class=\"muted\" title=\"{E(why)}\">stopped</span>" : s.Completed ? "" : " <span class=\"muted\">aborted</span>")}{(known?.AllKnownScenarios.Contains(s.Id) == true ? " <span class=\"muted\">known</span>" : "")}</td><td>{secs}</td><td>{n}{(nKnown > 0 ? $" <span class=\"muted\">({nKnown} known)</span>" : "")}</td></tr>");
+            sb.Append($"<tr><td><a href=\"#{E(s.Id)}\">{E(s.Id)}</a> <span class=\"muted\">{E(s.Title)}</span></td><td><span class=\"v {V(s.Verdict)}\">{V(s.Verdict)}</span>{(s.StoppedBy is { } why ? $" <span class=\"muted\" title=\"{E(why)}\">stopped</span>" : s.Completed ? "" : " <span class=\"muted\">aborted</span>")}{(known?.AllKnownScenarios.Contains(s.Id) == true ? " <span class=\"muted\">known</span>" : "")}</td><td>{secs}</td><td>{n}{(nKnown > 0 ? $" <span class=\"muted\">({nKnown} known)</span>" : "")}{(nTol > 0 ? $" <span class=\"muted\">+ {nTol} tolerated</span>" : "")}</td></tr>");
         }
         sb.Append("</table>");
         // 1.47A: 前の実行との違い(新しい・再発・直った・既知)
         if (history is not null)
         {
             sb.Append($"<h2 id=\"history\">Compared with earlier runs</h2><p class=\"muted\">{E(history.Summary())}</p>");
+            if (history.EnvironmentLine() is { } changed) sb.Append($"<p><b>{E(changed)}</b></p>");
             var rows = history.Items.Where(i => i.Class != "continuing").ToList();
             if (rows.Count > 0 || history.VerdictChanges.Count > 0)
             {
@@ -199,6 +206,8 @@ public static class Reporter
             {
                 var cls = st.Verdict is null ? "notrun" : V(st.Verdict);
                 var f = string.Join("<br>", st.Findings.Select((x, n) => $"<span id=\"{E(ReportDiagrams.FindingId(s.Id, st.Index, n + 1))}\"><a href=\"#tl-{E(s.Id)}\" title=\"timeline\">⏱</a> <b>{E(x.Kind)}</b> +{x.Offset:0.00}s {E(x.Message)}{(x.Detail?["mark"] is { } mk ? $" <i>(after mark \"{E(mk.ToString())}\")</i>" : "")}</span>"));
+                foreach (var t in st.Tolerated ?? []) // 1.66A: 判定に数えなかった指摘。理由と一緒に必ず出す
+                    f += $"{(f.Length > 0 ? "<br>" : "")}<span class=\"muted\">tolerated: <b>{E(t.Finding.Kind)}</b> +{t.Finding.Offset:0.00}s {E(t.Finding.Message)} — {E(t.Reason)}</span>";
                 var result = st.Verdict is null && s.StoppedBy is not null ? "not run (stopped)" : V(st.Verdict);
                 sb.Append($"<tr><td>{st.Index}</td><td>{E(st.Label)}</td><td><span class=\"v {cls}\">{result}</span></td><td>{f}</td></tr>");
             }

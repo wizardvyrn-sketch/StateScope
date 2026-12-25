@@ -84,6 +84,7 @@ public static class JUnit
                 outText.Append("run: ").Append(j.RunId).Append('\n');
                 if (reportPath is not null) outText.Append("report: ").Append(reportPath).Append('\n');
                 if ((s.Verdict == Verdict.NeedsReview || Known(s)) && body.Length > 0) outText.Append(body).Append('\n');
+                foreach (var t in s.Steps.SelectMany(x => x.Tolerated ?? [])) outText.Append($"tolerated [{t.Finding.Kind}] {t.Finding.Message} ({t.Reason})\n"); // 1.66A
                 w.WriteString(Clean(outText.ToString()));
                 w.WriteEndElement();
                 w.WriteEndElement();

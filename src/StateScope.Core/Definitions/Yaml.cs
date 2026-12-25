@@ -13,6 +13,8 @@ public static class Yaml
         .WithNamingConvention(CamelCaseNamingConvention.Instance)
         .WithTypeConverter(new ExpectValueConverter())
         .WithTypeConverter(new DialogHandleConverter())
+        .WithTypeConverter(new PickMapConverter())
+        .WithTypeConverter(new CellConverter())
         .Build();
 
     private static readonly ISerializer Serializer = new SerializerBuilder()
@@ -47,6 +49,7 @@ public static class Yaml
         private static readonly IDeserializer Inner = new DeserializerBuilder()
             .WithNamingConvention(CamelCaseNamingConvention.Instance)
             .WithTypeConverter(new ExpectValueConverter())
+            .WithTypeConverter(new PickMapConverter())
             .Build();
 
         public bool Accepts(Type type) => type == typeof(DialogHandleDef);
@@ -74,6 +77,73 @@ public static class Yaml
             public int? Max { get; set; }
             public bool Allow { get; set; }
             public bool Off { get; set; }
+        }
+    }
+
+    /// <summary>1.68A: 1 つの値(名前)か、条件の対応表。条件は <see cref="ItemPick"/> の 1 行の文字にする。</summary>
+    private static string PickOrText(IParser parser)
+    {
+        if (parser.TryConsume<Scalar>(out var one)) return one.Value;
+        var start = parser.Consume<MappingStart>();
+        var map = new Dictionary<string, string?>(StringComparer.Ordinal);
+        while (!parser.TryConsume<MappingEnd>(out _))
+        {
+            var k = parser.Consume<Scalar>();
+            if (!parser.TryConsume<Scalar>(out var v)) throw new YamlException(k.Start, k.End, $"'{k.Value}' must be a single value");
+            if (!map.TryAdd(k.Value, v.Value)) throw new YamlException(k.Start, k.End, $"'{k.Value}' is written twice");
+        }
+        try { return ItemPick.FromMap(map).ToString(); }
+        catch (FormatException e) { throw new YamlException(start.Start, start.End, e.Message); }
+    }
+
+    private sealed class PickMapConverter : IYamlTypeConverter
+    {
+        public bool Accepts(Type type) => type == typeof(PickMap);
+
+        public object? ReadYaml(IParser parser, Type type, ObjectDeserializer rootDeserializer)
+        {
+            if (parser.TryConsume<Scalar>(out var none)) return string.IsNullOrEmpty(none.Value) ? null : throw new YamlException(none.Start, none.End, "write element: item");
+            parser.Consume<MappingStart>();
+            var map = new PickMap();
+            while (!parser.TryConsume<MappingEnd>(out _))
+            {
+                var k = parser.Consume<Scalar>();
+                if (!map.TryAdd(k.Value, PickOrText(parser))) throw new YamlException(k.Start, k.End, $"'{k.Value}' is written twice");
+            }
+            return map;
+        }
+
+        // 条件は 1 行の文字のまま書く(読み直すと同じ条件になる)
+        public void WriteYaml(IEmitter emitter, object? value, Type type, ObjectSerializer serializer) => serializer(new Dictionary<string, string>((PickMap)value!));
+    }
+
+    private sealed class CellConverter : IYamlTypeConverter
+    {
+        public bool Accepts(Type type) => type == typeof(CellDef);
+
+        public object? ReadYaml(IParser parser, Type type, ObjectDeserializer rootDeserializer)
+        {
+            parser.Consume<MappingStart>();
+            var cell = new CellDef();
+            while (!parser.TryConsume<MappingEnd>(out _))
+            {
+                var k = parser.Consume<Scalar>();
+                switch (k.Value)
+                {
+                    case "row": cell.Row = PickOrText(parser); break;
+                    case "column": cell.Column = parser.Consume<Scalar>().Value; break;
+                    default: throw new YamlException(k.Start, k.End, $"unknown cell field '{k.Value}' (use row and column)");
+                }
+            }
+            return cell;
+        }
+
+        public void WriteYaml(IEmitter emitter, object? value, Type type, ObjectSerializer serializer)
+        {
+            var c = (CellDef)value!;
+            var map = new Dictionary<string, string> { ["column"] = c.Column };
+            if (c.Row.Length > 0) map["row"] = c.Row;
+            serializer(map);
         }
     }
 

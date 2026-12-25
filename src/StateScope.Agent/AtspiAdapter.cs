@@ -262,7 +262,10 @@ sealed class AtspiAdapter : IAdapter
             case "select":
             {
                 // 項目を名前で探し、その親(一覧)の Selection で選ぶ(Qt のコンボは子の一覧)
-                var item = Ax.Items(target).FirstOrDefault(i => i.Name == text) ?? throw new InvalidOperationException($"select {key}: no item '{text}'");
+                var all = Ax.Items(target).ToList();
+                var (at, whyNot) = ItemPick.Of(text ?? "").Pick([.. all.Select(i => i.Name)], key); // 1.68A: 部分一致・正規表現も
+                if (at < 0) throw new InvalidOperationException($"select {key}: {whyNot}");
+                var item = all[at];
                 var parent = FindParent(target, item) ?? throw new InvalidOperationException($"select {key}: item without parent");
                 int index = parent.Children.ToList().IndexOf(item);
                 if (!await bus.SelectChildAsync(parent.Ref, index)) throw new InvalidOperationException($"select {key}: the list refused the selection");

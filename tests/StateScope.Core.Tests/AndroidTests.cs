@@ -225,13 +225,15 @@ public class AndroidTests
     {
         public readonly List<string> Calls = [];
         public int? Pid = 4321;
-        public string EventLog = "";
+        public string EventLog = "", Release = "16\n";
         public string StartOut = "Status: ok\nLaunchState: COLD\n";
         public Action? OnStart;
         public Task<AdbResult> RunAsync(IReadOnlyList<string> args, TimeSpan timeout)
         {
             string line = string.Join(' ', args);
             Calls.Add(line);
+            if (line.EndsWith("version.release")) return Ok(Release);
+            if (line.EndsWith("version.sdk")) return Ok("36\n");
             if (line.Contains("resolve-activity")) return Ok($"priority=0\n{Pkg}/.MainActivity\n");
             if (line.Contains("am start")) { OnStart?.Invoke(); return Ok(StartOut); }
             if (line.Contains("pidof")) return Ok(Pid?.ToString() ?? "");
@@ -304,6 +306,10 @@ public class AndroidTests
         var r = await s.LaunchAsync();
         Assert.Equal("running", s.State);
         Assert.Equal(4321, r["pid"]!.GetValue<int>());
+        Assert.Equal("Android 16 (API 36)", (string?)r["device"]);   // 1.69A
+        var (s2, adb2, _, _) = Session();
+        adb2.Release = "";
+        Assert.Null((await s2.LaunchAsync())["device"]);
         Assert.Contains(adb.Calls, c => c == $"shell am start -W -n {Pkg}/.MainActivity");
         Assert.True(adb.Calls.IndexOf($"shell am force-stop {Pkg}") < adb.Calls.FindIndex(c => c.Contains("am start")));   // 前の起動を止めてから
 

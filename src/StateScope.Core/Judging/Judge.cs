@@ -29,6 +29,9 @@ public sealed record StepVerdict
     /// <summary>実行されなかったステップは null。</summary>
     public Verdict? Verdict { get; init; }
     public required List<Finding> Findings { get; init; }
+
+    /// <summary>1.66A: シナリオの tolerate に当てはまり、判定に数えなかった指摘。無ければ null。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<ToleratedFinding>? Tolerated { get; init; }
     public DateTimeOffset? Start { get; init; }
     public DateTimeOffset? End { get; init; }
 }
@@ -75,6 +78,9 @@ public sealed record RunJudgement
 
     /// <summary>実行全体についての一言(1.19B: シナリオが1つも流れなかった理由など)。無ければ null。</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Note { get; init; }
+
+    /// <summary>1.66A: 判定に数えなかった指摘(シナリオ・ステップの順)。</summary>
+    [JsonIgnore] public IEnumerable<ToleratedFinding> AllTolerated => Scenarios.SelectMany(s => s.Steps).SelectMany(s => s.Tolerated ?? []);
 
     [JsonIgnore] public IEnumerable<Finding> AllFindings => Scenarios.SelectMany(s => s.Steps).SelectMany(s => s.Findings);
 }
@@ -495,6 +501,55 @@ public static partial class Judge
             }
         }
 
+        // 5) 起きてはいけない組み合わせ(1.65A、[仮案-98])
+        foreach (var nv in model.Never)
+        {
+            var nterms = NeverRules.Terminals(nv);
+            // process.state を条件に書いた端末は、止まっていることも見る
+            var procTerms = (nv.When?.Keys ?? Enumerable.Empty<string>()).Where(k => NeverRules.KeyOf(k) == "process.state").Select(NeverRules.TermOf).ToHashSet(StringComparer.Ordinal);
+            var evTerm = nv.Event is null ? null : NeverRules.TermOf(nv.Event);
+            var watched = nterms.Where(x => nv.States?.ContainsKey(x) == true || nv.When?.Keys.Any(k => NeverRules.TermOf(k) == x) == true).ToList();
+            bool HoldsAt(DateTimeOffset t)
+            {
+                if (t >= activeEnd) return false;
+                int idx = bounds.LastOrDefault(b => b.From <= t).Index;
+                if (!NeverRules.Enabled(nv, def, idx > 0 ? stepDefs.GetValueOrDefault(idx) : null)) return false;
+                foreach (var x in watched)
+                {
+                    if (!matched.TryGetValue(x, out var seq) || LastAtOrBefore(seq, t) is not { } at) return false;
+                    if (procTerms.Contains(x) ? Faulted(x, t) : Evaluator.IsInactive(at.S) || Starting(x, t) || Blocked(at.S)) return false;
+                    if (nv.States?.TryGetValue(x, out var want) == true && at.State != want) return false;
+                    if (nv.When?.Any(p => NeverRules.TermOf(p.Key) == x && !p.Value.Matches(at.S.Get(NeverRules.KeyOf(p.Key)))) == true) return false;
+                }
+                return true;
+            }
+            string Values(DateTimeOffset t) => string.Join(", ", (nv.States ?? new()).Select(p => $"{p.Key} in {p.Value}")
+                .Concat((nv.When ?? new()).Select(p => $"{p.Key}={Evaluator.Show(matched.TryGetValue(NeverRules.TermOf(p.Key), out var sq) ? LastAtOrBefore(sq, t)?.S.Get(NeverRules.KeyOf(p.Key)) : null)}")));
+            void Hit(DateTimeOffset at, string what, double? seconds) => findings.Add(F("forbidden", nterms.FirstOrDefault(), at, $"never '{nv.Name}': {what}",
+                seconds is { } sec ? new JsonObject { ["never"] = nv.Name, ["seconds"] = Math.Round(sec, 3) } : new JsonObject { ["never"] = nv.Name }));
+            if (nv.Event is not null)
+            {
+                foreach (var o in occurrences.Where(o => o.Term == evTerm && o.Name == NeverRules.KeyOf(nv.Event) && (teardownAt is null || o.Rt < teardownAt)))
+                    if (HoldsAt(o.At)) Hit(o.At, $"event {nv.Event}{FieldsText(o.Fields)}{(watched.Count > 0 ? " while " + Values(o.At) : "")}", null);
+                continue;
+            }
+            var times = watched.SelectMany(x => matched.GetValueOrDefault(x)?.Select(s => s.Rt) ?? []).Concat(watched.SelectMany(x => startingWins.GetValueOrDefault(x) ?? []).Select(w => w.To))
+                .Concat(watched.SelectMany(x => faults.GetValueOrDefault(x) ?? []).Select(w => w.To + TimeSpan.FromTicks(1))).Concat(bounds.Select(b => b.From))
+                .Select(x => x < t0 ? t0 : x).Where(x => x < activeEnd).Distinct().Order().ToList();
+            // 成り立っていた区間。transient より短い途切れ(一覧の作り直しなど)は続きとみなす
+            var spans = new List<(DateTimeOffset From, DateTimeOffset To)>();
+            for (int i = 0; i < times.Count; i++)
+            {
+                if (!HoldsAt(times[i])) continue;
+                var to = i + 1 < times.Count ? times[i + 1] : activeEnd;
+                if (spans.Count > 0 && times[i] - spans[^1].To < transient) spans[^1] = (spans[^1].From, to);
+                else spans.Add((times[i], to));
+            }
+            var min = NeverRules.ForOf(nv);
+            foreach (var (from, to) in spans)
+                if (to - from >= min) Hit(from, $"{Values(from)} for {Sec(to - from)}s", (to - from).TotalSeconds);
+        }
+
         // 観測(P-2): 開始の印より前に見つかったことは「開始の時点で既にあった」(要確認)。前の実行の残りや、
         // 借りたアプリの状態で、人が何もしていないのに不合格になるのを避ける。消さずに残すので、見落としにはしない
         if (tr.Events.FirstOrDefault(e => e.Ev == "observe.start") is { } mark)
@@ -509,6 +564,7 @@ public static partial class Judge
 
         // 4) ステップごと: 到達、操作の失敗
         var steps = new List<StepVerdict>();
+        var tolerance = new Tolerance.Splitter(def); // 1.66A
         foreach (var (idx, from, to) in bounds)
         {
             var sf = findings.Where(f => f.At >= from && (f.At < to || (idx == bounds[^1].Index && f.At <= to))).ToList();
@@ -595,7 +651,9 @@ public static partial class Judge
                 sf.Add(F("agent-lost", lost.Terminal, lost.Rt, $"lost connection to agent: {lost.Error}"));
 
             sf = sf.OrderBy(f => f.At).ThenBy(f => f.Kind, StringComparer.Ordinal).ToList();
-            steps.Add(new StepVerdict { Index = idx, Label = label, Verdict = StepResult(sf), Findings = sf, Start = from, End = to });
+            // 1.66A([仮案-99]): シナリオに書いた「起きてよい異常」を外す。外したものは別に残す
+            (sf, var tolerated) = tolerance.Split(sf, idx > 0 ? stepDefs.GetValueOrDefault(idx) : null);
+            steps.Add(new StepVerdict { Index = idx, Label = label, Verdict = StepResult(sf), Findings = sf, Tolerated = tolerated.Count > 0 ? tolerated : null, Start = from, End = to });
         }
 
         // 実行されなかったステップ
@@ -1023,14 +1081,16 @@ public static partial class Judge
     /// 続いている食い違いの秒数のように、時間とともに伸びる文は含めない。
     /// </summary>
     public static string FindingKey(Finding f) =>
-        $"{f.Kind}|{f.Terminal}|{f.At.UtcTicks}|{f.Detail?["constraint"] ?? f.Detail?["agreement"] ?? (JsonNode?)f.Message}";
+        // 1.68B: 未定義の状態の文も秒数が伸びる(1 秒ごとに新しい指摘として出ていた)
+        f.Kind == "undefined" ? $"undefined|{f.Terminal}|{f.At.UtcTicks}" :
+        $"{f.Kind}|{f.Terminal}|{f.At.UtcTicks}|{f.Detail?["constraint"] ?? f.Detail?["agreement"] ?? f.Detail?["never"] ?? (JsonNode?)f.Message}";
 
     /// <summary>
     /// 指摘の中身の同一性(1.8A、再現の手順を縮めるとき「同じ不具合がまだ出るか」を比べる): 種類・端末・制約や規則の名前(無ければ数を伏せた文)。
     /// 時点は含めない。
     /// </summary>
     public static string FindingSignature(Finding f) =>
-        $"{f.Kind}|{f.Terminal}|{(string?)f.Detail?["constraint"] ?? (string?)f.Detail?["agreement"] ?? Numbers().Replace(SignatureText(f), "#")}";
+        $"{f.Kind}|{f.Terminal}|{(string?)f.Detail?["constraint"] ?? (string?)f.Detail?["agreement"] ?? (string?)f.Detail?["never"] ?? Numbers().Replace(SignatureText(f), "#")}";
 
     /// <summary>到達の時間切れ(1.29A)は、一番近い時点の理由("; " より後)を比べない。値が不具合と関係なく揺れるため。</summary>
     private static string SignatureText(Finding f) =>
@@ -1078,7 +1138,7 @@ public static partial class Judge
         if (s.Quiet is not null) parts.Add($"quiet {s.Quiet}");
         if (s.Hold is not null) parts.Add($"hold {s.Hold}");
         if (s.OnlyIn is not null) parts.Add($"only in {s.On}.{s.OnlyIn}");
-        if (s.Check is not null) parts.Add($"check {s.Check.Command}");
+        if (s.Check is not null) parts.Add($"check {s.Check.Command ?? (s.Check.Http is { } hc ? HttpCheckRule.NameOf(hc) : "")}");
         return string.Join(" → ", parts);
     }
 

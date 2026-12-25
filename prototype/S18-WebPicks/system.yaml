@@ -1,0 +1,4 @@
+schema: 1
+name: pick
+agents: { a: { address: "127.0.0.1:7700" } }
+terminals: { web: { agent: a, adapter: web, launch: { url: "http://localhost:5099/index.html", browser: chromium, headless: true } } }

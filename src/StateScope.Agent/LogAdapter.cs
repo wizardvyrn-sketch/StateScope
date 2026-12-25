@@ -1,8 +1,7 @@
 using System.Text;
-using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using StateScope.Core.Definitions;
+using StateScope.Core.Logs;
 using StateScope.Core.Protocol;
 
 namespace StateScope.Agent;
@@ -17,9 +16,10 @@ sealed class LogAdapter : IAdapter
     private readonly TerminalConfig _config;
     private readonly LogSourceDef _log;
     private readonly ProcessHost _host = new();
-    private readonly Regex? _pattern;
-    private long _position = -1;
-    private string _partial = "";
+    private readonly LogLineParser _parser;
+    private readonly Encoding _encoding;
+    private readonly LogTail? _tail; // stdout: true では null
+    private bool _warnedEncoding, _warnedTime;
     private readonly System.Collections.Concurrent.ConcurrentQueue<string> _stdout = new(); // stdout: true の行(1.13A)
     private int _stdoutDropped;
     private volatile bool _ready = true; // launch.url が応答するまでは false(process.state を starting にする。1.10A、[仮案-47])
@@ -32,14 +32,9 @@ sealed class LogAdapter : IAdapter
     {
         _config = config;
         _log = config.Log ?? throw new ArgumentException("log terminal needs log settings");
-        if (_log.Format == "text") _pattern = new Regex(_log.Pattern ?? @"^(?<msg>.*)$");
-        if (!_log.Stdout) SkipToEnd();
-    }
-
-    private void SkipToEnd()
-    {
-        try { _position = File.Exists(_log.Path) ? new FileInfo(_log.Path).Length : 0; } catch { _position = 0; }
-        _partial = "";
+        _parser = new LogLineParser(_log);
+        _encoding = LogEncodings.Find(_log.Encoding) ?? throw new ArgumentException($"unknown log encoding '{_log.Encoding}'");
+        if (!_log.Stdout) _tail = new LogTail(_log.Path, _encoding); // 今ある分は飛ばし、これから書かれる行だけを読む
     }
 
     public async Task<JsonNode?> LaunchAsync(LaunchDef? overrideLaunch = null)
@@ -47,7 +42,7 @@ sealed class LogAdapter : IAdapter
         var launch = overrideLaunch ?? _config.Launch;
         if (launch?.Path is null) return null;
         _ready = launch.Url is null;
-        var p = _host.Start(launch, hidden: true, _log.Stdout ? OnOutput : null);
+        var p = _host.Start(launch, hidden: true, _log.Stdout ? OnOutput : null, _encoding);
         var limit = Duration.Parse(launch.Ready, TimeSpan.FromSeconds(30));
         if (launch.Url is { } url)
         {
@@ -114,59 +109,29 @@ sealed class LogAdapter : IAdapter
                 if (raw.Length > 0) lines.Add(Parse(raw));
             return lines;
         }
-        try
-        {
-            if (!File.Exists(_log.Path)) return lines;
-            using var fs = new FileStream(_log.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            if (fs.Length < _position) { _position = 0; _partial = ""; } // ファイルが作り直された
-            if (fs.Length == _position) return lines;
-            fs.Seek(_position, SeekOrigin.Begin);
-            var buf = new byte[fs.Length - _position];
-            int n = fs.Read(buf, 0, buf.Length);
-            _position += n;
-            var text = _partial + Encoding.UTF8.GetString(buf, 0, n);
-            var parts = text.Split('\n');
-            _partial = parts[^1];
-            foreach (var raw in parts[..^1])
-            {
-                var line = raw.TrimEnd('\r');
-                if (line.Length == 0) continue;
-                lines.Add(Parse(line));
-            }
-        }
-        catch (IOException)
-        {
-        }
+        foreach (var line in _tail!.Read()) lines.Add(Parse(line));
+        if (_tail.SawBadCharacters) WarnEncoding();
         return lines;
+    }
+
+    private void WarnEncoding()
+    {
+        if (_warnedEncoding) return;
+        _warnedEncoding = true;
+        AgentLog.Warn($"{_config.Name}: some log text could not be decoded as {_encoding.WebName} (check log.encoding, e.g. shift_jis)");
     }
 
     private LogLine Parse(string line)
     {
-        DateTimeOffset t = DateTimeOffset.Now;
-        string? level = null;
-        string msg = line;
-        if (_log.Format == "json")
+        if (_log.Stdout && line.Contains('\uFFFD')) WarnEncoding();
+        var p = _parser.Parse(line, DateTimeOffset.Now);
+        if (p.UnreadTime is { } bad && !_warnedTime)
         {
-            try
-            {
-                if (JsonNode.Parse(line) is JsonObject o)
-                {
-                    if (o[_log.TimeField]?.GetValue<string>() is { } ts && DateTimeOffset.TryParse(ts, out var parsed)) t = parsed;
-                    level = o[_log.LevelField]?.ToString();
-                    msg = o[_log.MessageField]?.ToString() ?? line;
-                }
-            }
-            catch (JsonException)
-            {
-            }
+            // 時刻が読めない行には、読んだ時刻を付ける。出来事の順が実際とずれうるので、黙って続けない
+            _warnedTime = true;
+            AgentLog.Warn($"{_config.Name}: a log time could not be read ({bad.Length} characters); using the time it was read. Write log.timeFormat");
         }
-        else if (_pattern?.Match(line) is { Success: true } m)
-        {
-            if (m.Groups["time"].Success && DateTimeOffset.TryParse(m.Groups["time"].Value, out var parsed)) t = parsed;
-            if (m.Groups["level"].Success) level = m.Groups["level"].Value;
-            if (m.Groups["msg"].Success) msg = m.Groups["msg"].Value;
-        }
-        return new LogLine { Terminal = _config.Name, Time = t, Level = level, Message = msg };
+        return new LogLine { Terminal = _config.Name, Time = p.Time, Level = p.Level, Message = p.Message };
     }
 
     public Task<ActResult> ActAsync(string action, string key, string? text, TimeSpan wait) => throw new InvalidOperationException("log terminals cannot be operated");

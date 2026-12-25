@@ -1,0 +1,11 @@
+schema: 1
+setup: { launch: [app] }
+steps:
+  - { on: app, reach: { state: Main, within: 5s, expect: { inside.exists: false, deep.exists: false, boxCount.text: "3 件", boxHead.visible: true, menuList.visible: false } } }
+  - { on: app, do: { collapse: box }, reach: { state: Main, within: 3s, expect: { clicks.text: "0", inside.exists: false } } }     # もう閉じている: 押さない
+  - { on: app, do: { expand: boxHead }, reach: { state: Main, within: 3s, expect: { clicks.text: "1", inside.text: "中の文字", deep.text: "奥の文字" } } }
+  - { on: app, do: { expand: box }, reach: { state: Main, within: 3s, expect: { clicks.text: "1", inside.visible: true } } }       # もう開いている: 押さない
+  - { on: app, do: { collapse: box }, reach: { state: Main, within: 3s, expect: { inside.exists: false, deep.exists: false } } }
+  - { on: app, do: { expand: menu }, reach: { state: Main, within: 3s, expect: { menuList.visible: true, clicks.text: "3" } } }
+  - { on: app, do: { expand: menu }, reach: { state: Main, within: 3s, expect: { menuList.visible: true, clicks.text: "3" } } }
+  - { on: app, do: { collapse: menu }, reach: { state: Main, within: 3s, expect: { menuList.visible: false, clicks.text: "4" } } }

@@ -1,0 +1,8 @@
+# 1.69B: a disabled button in the cell. Must abort with 'element not enabled'
+schema: 1
+scenario: b27-row-disabled-button
+stopOnFailure: false
+setup: { launch: [app] }
+steps:
+  - { on: app, reach: { state: Ready, within: 10s } }
+  - { on: app, do: { click: offCol, row: { column: Name, equal: Cherry } }, reach: { state: ReadAll, within: 3s, expect: { log.text: { ignore: true } } }, continueOnFailure: true }

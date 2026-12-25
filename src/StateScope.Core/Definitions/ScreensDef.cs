@@ -75,7 +75,7 @@ public sealed class DialogRule
 
 public sealed class ElementDef
 {
-    /// <summary>AutomationId(uia)。</summary>
+    /// <summary>AutomationId(uia)。1.69A: web では HTML の id(css があればそちら)。</summary>
     public string? Id { get; set; }
 
     /// <summary>Name(uia。AutomationId が無いときの代わり)。</summary>
@@ -86,6 +86,13 @@ public sealed class ElementDef
 
     /// <summary>CSS セレクタ(web)。</summary>
     public string? Css { get; set; }
+
+    /// <summary>
+    /// 1.69A([仮案-102]): web での探し方。css が無ければ id を HTML の id として使う(窓の中の Web 画面では、HTML の id が AutomationId になる。
+    /// 同じ screens を窓とブラウザーの両方に使える)。どちらも無ければ null(要素の名前を data-testid か id として探す)。
+    /// </summary>
+    [YamlDotNet.Serialization.YamlIgnore, System.Text.Json.Serialization.JsonIgnore]
+    public string? WebSelector => Css ?? (Id is null ? null : $"[id=\"{Id.Replace("\\", "\\\\").Replace("\"", "\\\"")}\"]");
 
     /// <summary>
     /// 当たったすべての要素(1.19A、G-1、web): items は各要素の文字の一覧、count は当たった数、exists はどれかが見えるか。
@@ -122,9 +129,21 @@ public sealed class ElementDef
     /// 1.62A(android、検討の Q-8): click で、要素そのものが押せないときに押せる祖先へ上らない(既定は 3 段まで上り、結果に viaAncestor を書く)。
     /// </summary>
     public bool Exact { get; set; }
+
+    /// <summary>1.68A: 表のセルの行だけを変えた写し。</summary>
+    public ElementDef WithRow(string row)
+    {
+        var c = (ElementDef)MemberwiseClone();
+        c.Cell = new CellDef { Row = row, Column = Cell?.Column ?? "" };
+        return c;
+    }
 }
 
-/// <summary>表のセルの指し方(1.40A、W-10)。行・列とも、0 からの番号か名前(行は項目の名前、列は見出しの文字)。</summary>
+/// <summary>
+/// 表のセルの指し方(1.40A、W-10)。行・列とも、0 からの番号か名前(行は項目の名前、列は見出しの文字)。
+/// 1.68A: 行は条件でも書ける(<c>row: { column: 番号, equal: A0001 }</c> / <c>{ selected: true }</c>。<see cref="ItemPick"/> の文字で持つ)。
+/// 行を書かない要素は、ステップの do の <c>row</c> で行を決めて操作する(行ごとのボタンなど。値は読まない)。web では &lt;table&gt; と role=grid / table。
+/// </summary>
 public sealed class CellDef
 {
     public string Row { get; set; } = "";

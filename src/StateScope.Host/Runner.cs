@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -170,6 +171,8 @@ public sealed partial class Runner : IAsyncDisposable
         // 1.30A: 借りた端末は起動しないので、シナリオの起動の上書きは効かない
         foreach (var term in scenarios.SelectMany(x => x.Setup.LaunchWith?.Keys ?? Enumerable.Empty<string>()).Where(_o.Attach.Contains).Distinct())
             lock (_outLock) _out.WriteLine($"warning: launchWith for {term} is ignored (attached)");
+        foreach (var term in scenarios.SelectMany(x => x.Setup.LaunchWith?.Keys ?? Enumerable.Empty<string>()).Where(t => _defs.IgnoresLaunchWith(_defs.System.Terminals[t])).Distinct())
+            lock (_outLock) _out.WriteLine($"warning: launchWith for {term} is ignored (a web terminal in {_defs.SystemFile}; start the server with the same settings yourself)");
 
         Write("run.start", data: new JsonObject
         {
@@ -178,6 +181,7 @@ public sealed partial class Runner : IAsyncDisposable
             ["version"] = AppInfo.Version,
             ["modelHash"] = _defs.ModelHash,
             ["defsRoot"] = _defs.Root,
+            ["systemFile"] = _defs.SystemFile,
             ["labels"] = RecordJson.ToObject(_defs.System.Labels),
             ["scenarios"] = new JsonArray(scenarios.Select(s => (JsonNode)s.Scenario).ToArray()),
             ["attach"] = new JsonArray(_o.Attach.Select(t => (JsonNode)t).ToArray()),
@@ -225,7 +229,7 @@ public sealed partial class Runner : IAsyncDisposable
         var judgement = Judge.Run(_rec.Snapshot(), _defs.Model, _defs.ModelHash);
         Artifacts.WriteJudgement(RunDir, judgement);
         // 1.47A(spec 06 §6.7): 既知の不具合と履歴。判定は変えず、known.json / history.json を書く(レポートが読む)
-        Nightly = _o.Observe is null ? NightlyRun.Compute(RunDir, _defs, judgement, _o.HistoryCount) : null;
+        Nightly = _o.Observe is null ? NightlyRun.Compute(RunDir, _defs, judgement, _o.HistoryCount, RunEnvironment.Of(_rec.Snapshot())) : null;
         Reporter.Write(RunDir, _rec.Snapshot(), judgement, _defs.System.Name, _defs.Model);
         if (_o.Observe is null)
         {
@@ -392,16 +396,7 @@ public static class TerminalConfigs
                 Timezone = t.Launch.Timezone,
             };
         }
-        LogSourceDef? log = t.Log is null ? null : new LogSourceDef
-        {
-            Path = t.Log.Stdout ? "" : _defs.Resolve(t.Log.Path),
-            Stdout = t.Log.Stdout,
-            Format = t.Log.Format,
-            TimeField = t.Log.TimeField,
-            LevelField = t.Log.LevelField,
-            MessageField = t.Log.MessageField,
-            Pattern = t.Log.Pattern,
-        };
+        LogSourceDef? log = t.Log?.WithPath(t.Log.Stdout ? "" : _defs.Resolve(t.Log.Path));
         return new TerminalConfig
         {
             Name = name,
@@ -639,6 +634,7 @@ public sealed partial class Runner
                 var tail = j?.StoppedBy is { } why ? $" [stopped: {why}]" : j?.Completed == false ? " [aborted]" : "";
                 _out.WriteLine($"{(_interimPrinted ? $"\n  {s.Scenario}:" : "")} {j?.Verdict.ToString().ToLowerInvariant()} ({sw.Elapsed.TotalSeconds:0.0}s){tail}");
                 foreach (var f in j?.Steps.SelectMany(x => x.Findings) ?? []) _out.WriteLine($"      - [{f.Kind}] +{f.Offset:0.0}s {f.Message}{MarkText(f)}");
+                foreach (var t in j?.Steps.SelectMany(x => x.Tolerated ?? []) ?? []) _out.WriteLine($"      ~ tolerated [{t.Finding.Kind}] +{t.Finding.Offset:0.0}s {t.Finding.Message}  ({t.Reason})"); // 1.66A
                 if (reproNote is not null) _out.WriteLine(reproNote);
                 if (j?.StoppedBy is not null && j.Steps.Where(x => x.Verdict is null).Select(x => x.Index).ToList() is { Count: > 0 } notRun)
                     _out.WriteLine($"      steps {string.Join(", ", notRun)}: not executed (stopped)");
@@ -855,10 +851,11 @@ public sealed partial class Runner
         {
             // type / select は書いた順にすべての要素へ(1.2B: 以前は最初の1つだけで、残りを黙って捨てていた)。1.8A: type → select → click の順に、書いたものすべて
             // 1.39A(W-6): 開いてから中を操作する。1.23A(P-6) goto / 1.31A(T-2) probe は key が空で text が値
-            foreach (var (action, key, raw) in step.Do.Ordered())
+            foreach (var (action, rawKey, raw) in step.Do.Ordered())
             {
+                var key = FillVars(rawKey, vars, pick: true); // 1.68A: 行の条件(row)の変数
                 // 記録には ${secret:名前} のまま残し、対象に送るものだけ置き換える(1.16A、G-11)
-                var text = raw is null ? null : VarPattern().Replace(raw, m => vars.TryGetValue(m.Groups[1].Value, out var v) ? v : m.Value);
+                var text = raw is null ? null : FillVars(raw, vars, pick: action is "select" or "addSelect");
                 string? sent;
                 try { sent = text is null ? null : Secrets.Expand(text, name => Secrets.ReadFrom(_defs.Root, name)); }
                 catch (DefinitionException e)
@@ -957,9 +954,17 @@ public sealed partial class Runner
         if (step.Check is { } chk && outcome is "done" or "reached") outcome = await RunCheckAsync(chk, vars, ct);
 
         // 1.20A(G-12): 保持。到達しなかったステップ(中断する)・確認が通らなかったステップでは待たない
-        if (step.Hold is not null && outcome is "done" or "reached")
+        // 1.66A: 続けるステップ(continueOnFailure)では、到達しない・確認が不合格のときも待つ(遅れて届くログがこのステップの分になる)
+        if (step.Hold is not null && (outcome is "done" or "reached" || step.ContinueOnFailure && outcome is "timeout" or "gave-up" or "check-failed"))
             await Task.Delay(Duration.Parse(step.Hold, TimeSpan.Zero), Wct(ct));
         return outcome;
+    }
+
+    /// <summary>${変数} を埋める。pick: 項目・行の条件(1.68A)なら、正規表現の中では値を文字どおりに当てるように逃がす。</summary>
+    private static string FillVars(string raw, Dictionary<string, string> vars, bool pick)
+    {
+        string Do(string text, bool escape) => VarPattern().Replace(text, m => vars.TryGetValue(m.Groups[1].Value, out var v) ? (escape ? Regex.Escape(v) : v) : m.Value);
+        return pick ? ItemPick.Fill(raw, Do) : Do(raw, false);
     }
 
     /// <summary>
@@ -970,7 +975,8 @@ public sealed partial class Runner
     /// </summary>
     private async Task<string> RunCheckAsync(CheckDef chk, Dictionary<string, string> vars, CancellationToken ct)
     {
-        var cmd = _defs.System.Commands[chk.Command];
+        if (chk.Http is { } http) return await RunHttpCheckAsync(http, chk, vars, ct);
+        var cmd = _defs.System.Commands[chk.Command!];
         var timeout = Duration.Parse(cmd.Timeout, TimeSpan.FromSeconds(30));
         var within = Duration.Parse(chk.Within, TimeSpan.Zero);
         var every = Duration.Parse(chk.Every, TimeSpan.FromSeconds(1));
@@ -996,6 +1002,7 @@ public sealed partial class Runner
         }
         var sw = Stopwatch.StartNew();
         var attempts = new JsonArray();
+        var captured = new JsonObject();
         CheckTry last;
         while (true)
         {
@@ -1004,7 +1011,7 @@ public sealed partial class Runner
             Wct(ct).ThrowIfCancellationRequested(); // 止めた: 確認の結果にしない(RunStepAsync が stopped にする)
             int? code = output["exitCode"]?.GetValue<int>();
             if (code is null && trySw.Elapsed >= timeout) err = $"did not finish within {cmd.Timeout ?? "30s"}";
-            last = CheckRule.Classify(chk.Pass, code, (string?)output["stdout"], err);
+            last = CaptureFrom(chk, CheckRule.Classify(chk.Pass, code, (string?)output["stdout"], err), (string?)output["stdout"], null, vars, captured);
             attempts.Add(new JsonObject { ["result"] = last.Result, ["exitCode"] = code, ["ms"] = (int)trySw.ElapsedMilliseconds });
             if (last.Result == "pass" || sw.Elapsed + every > within) break;
             await Task.Delay(every, Wct(ct));
@@ -1014,8 +1021,107 @@ public sealed partial class Runner
         data["last"] = last.Last;
         data["ms"] = (int)sw.ElapsedMilliseconds;
         data["attempts"] = attempts;
+        if (captured.Count > 0) data["captured"] = captured;
         Write("check", ok: last.Result == "pass", error: last.Result == "pass" ? null : last.Reason, data: data);
         return last.Result switch { "pass" => "done", "fail" => "check-failed", _ => "action-failed" };
+    }
+
+    /// <summary>1.69A: 合格した確認の値を変数に取り、記録に残す。取れなければ決められない(記録の結果も error)。</summary>
+    private static CheckTry CaptureFrom(CheckDef chk, CheckTry last, string? stdout, string? body, Dictionary<string, string> vars, JsonObject captured)
+    {
+        if (chk.Capture is not { Count: > 0 } || last.Result != "pass") return last;
+        var (values, error) = CheckRule.Capture(chk, stdout, body);
+        if (error is not null) return last with { Result = "error", Reason = error };
+        foreach (var (name, v) in values) { vars[name] = v; captured[name] = v; }
+        return last;
+    }
+
+    /// <summary>
+    /// 1.64A(04 §4.4、[仮案-97]): ネットワーク応答の確認。要求を送り、<see cref="HttpCheckRule"/> で合否に分ける。やり直しと戻り値はコマンドの確認と同じ。
+    /// 転送(3xx)は追わない(許した先の外へ行かない)。記録には、方法と URL・状態コード・条件に書いた値だけを残す(本文の全体・ヘッダーの値・送った本文は残さない)。
+    /// </summary>
+    private async Task<string> RunHttpCheckAsync(HttpCheckDef h, CheckDef chk, Dictionary<string, string> vars, CancellationToken ct)
+    {
+        var within = Duration.Parse(chk.Within, TimeSpan.Zero);
+        var every = Duration.Parse(chk.Every, TimeSpan.FromSeconds(1));
+        string Fill(string text, Func<string, string> esc) => VarPattern().Replace(text, m => vars.TryGetValue(m.Groups[1].Value, out var v) ? esc(v) : m.Value);
+        var url = Fill(h.Url, Uri.EscapeDataString);
+        var contentType = h.Headers?.FirstOrDefault(p => p.Key.Equals("Content-Type", StringComparison.OrdinalIgnoreCase)).Value;
+        var headers = new List<(string Name, string Value)>();
+        string? body;
+        try
+        {
+            string? Read(string s) => Secrets.ReadFrom(_defs.Root, s);
+            foreach (var (name, raw) in h.Headers ?? new()) headers.Add((name, Secrets.Expand(Fill(raw, v => v), Read)));
+            body = h.Body is null ? null : Secrets.Expand(Fill(h.Body, v => HttpCheckRule.EscapeForBody(v, contentType)), s => Read(s) is { } v ? HttpCheckRule.EscapeForBody(v, contentType) : null);
+        }
+        catch (DefinitionException e)
+        {
+            Write("check", ok: false, error: e.Message, data: new JsonObject { ["name"] = HttpCheckRule.NameOf(h, url), ["result"] = "error", ["reason"] = e.Message, ["tries"] = 0 });
+            return "action-failed";
+        }
+        using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
+        var timeout = Duration.Parse(h.Timeout, TimeSpan.FromSeconds(10));
+        var sw = Stopwatch.StartNew();
+        var attempts = new JsonArray();
+        var captured = new JsonObject();
+        CheckTry last;
+        int? status;
+        while (true)
+        {
+            var trySw = Stopwatch.StartNew();
+            (status, var text, var err) = await SendAsync(client, h, url, headers, body, contentType, timeout, Wct(ct));
+            Wct(ct).ThrowIfCancellationRequested();
+            last = CaptureFrom(chk, HttpCheckRule.Classify(h, status, text, err), null, text, vars, captured);
+            attempts.Add(new JsonObject { ["result"] = last.Result, ["status"] = status, ["ms"] = (int)trySw.ElapsedMilliseconds });
+            if (last.Result == "pass" || sw.Elapsed + every > within) break;
+            await Task.Delay(every, Wct(ct));
+        }
+        var data = new JsonObject
+        {
+            ["name"] = HttpCheckRule.NameOf(h, url), ["result"] = last.Result, ["reason"] = last.Reason, ["tries"] = attempts.Count, ["status"] = status, ["last"] = last.Last,
+            ["ms"] = (int)sw.ElapsedMilliseconds, ["attempts"] = attempts,
+        };
+        if (headers.Count > 0) data["headers"] = new JsonArray(headers.Select(x => (JsonNode?)x.Name).ToArray());
+        if (captured.Count > 0) data["captured"] = captured;
+        Write("check", ok: last.Result == "pass", error: last.Result == "pass" ? null : last.Reason, data: data);
+        return last.Result switch { "pass" => "done", "fail" => "check-failed", _ => "action-failed" };
+    }
+
+    /// <summary>要求を 1 回送る。応答があれば状態コード(本文が大きすぎる・途中で切れたら error も)、無ければ error だけ。</summary>
+    private static async Task<(int? Status, string? Body, string? Error)> SendAsync(HttpClient client, HttpCheckDef h, string url, List<(string Name, string Value)> headers, string? body, string? contentType, TimeSpan timeout, CancellationToken ct)
+    {
+        int? status = null;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(timeout);
+        try
+        {
+            using var req = new HttpRequestMessage(new HttpMethod(HttpCheckRule.MethodOf(h)), url);
+            if (body is not null)
+            {
+                req.Content = new ByteArrayContent(Encoding.UTF8.GetBytes(body));
+                req.Content.Headers.TryAddWithoutValidation("Content-Type", contentType ?? "application/json; charset=utf-8");
+            }
+            foreach (var (name, value) in headers)
+                if (!name.Equals("Content-Type", StringComparison.OrdinalIgnoreCase)) req.Headers.Add(name, value); // 改行などの値は FormatException
+            using var res = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+            status = (int)res.StatusCode;
+            await using var stream = await res.Content.ReadAsStreamAsync(cts.Token);
+            using var ms = new MemoryStream();
+            var buf = new byte[81920];
+            for (int n; (n = await stream.ReadAsync(buf, cts.Token)) > 0;)
+            {
+                ms.Write(buf, 0, n);
+                if (ms.Length > HttpCheckRule.MaxBody) return (status, null, $"the response is larger than {HttpCheckRule.MaxBody / 1024 / 1024} MB");
+            }
+            var enc = StateScope.Core.Logs.LogEncodings.Find(res.Content.Headers.ContentType?.CharSet?.Trim('"')) ?? Encoding.UTF8; // 1.67A: Shift_JIS なども
+            ms.Position = 0;
+            using var reader = new StreamReader(ms, enc); // BOM があればそれに従う
+            return (status, reader.ReadToEnd(), null);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return (status, null, $"no {(status is null ? "response" : "complete response")} within {timeout.TotalSeconds:0.###}s"); }
+        catch (OperationCanceledException) { return (null, null, "stopped"); }
+        catch (Exception e) when (e is HttpRequestException or IOException or FormatException or InvalidOperationException) { return (status, null, e is FormatException ? "a header value is not valid" : e.Message); }
     }
 
     /// <summary>1.43A(N-3): 準備がそろってから呼ぶ時刻までの間(エージェントへ fire が届き、待ちに入るまでの余裕)。</summary>
@@ -1033,8 +1139,9 @@ public sealed partial class Runner
         var items = new List<(string Term, string Action, string Key, string? Text, JsonObject Args)>();
         foreach (var sub in par)
         {
-            var (action, key, raw) = sub.Do!.Ordered()[0]; // 検証で 1 つだけ
-            var text = raw is null ? null : VarPattern().Replace(raw, m => vars.TryGetValue(m.Groups[1].Value, out var v) ? v : m.Value);
+            var (action, rawKey, raw) = sub.Do!.Ordered()[0]; // 検証で 1 つだけ
+            var key = FillVars(rawKey, vars, pick: true);
+            var text = raw is null ? null : FillVars(raw, vars, pick: action is "select" or "addSelect");
             string? sent;
             try { sent = text is null ? null : Secrets.Expand(text, name => Secrets.ReadFrom(_defs.Root, name)); }
             catch (DefinitionException e)
@@ -1279,7 +1386,7 @@ public sealed partial class Runner
     private JsonObject LaunchArgs(string term)
     {
         var o = new JsonObject { ["term"] = term };
-        if (_launchWith?.GetValueOrDefault(term) is { } ov && _defs.System.Terminals[term].Launch is { } baseLaunch)
+        if (_launchWith?.GetValueOrDefault(term) is { } ov && !_defs.IgnoresLaunchWith(_defs.System.Terminals[term]) && _defs.System.Terminals[term].Launch is { } baseLaunch)
         {
             var (args, env) = LaunchOverrides.Apply(baseLaunch, ov, _defs.ExpandPlaceholders);
             o["args"] = args;
@@ -1414,6 +1521,8 @@ public sealed partial class Runner
             foreach (var f in Directory.EnumerateFiles(from, "*.y*ml"))
                 File.Copy(f, Path.Combine(to, sub, Path.GetFileName(f)), overwrite: true);
         }
+        // 1.69A: 写しは、流したときの形にする(--system のファイルを system.yaml に。写しだけで読み直せるように)
+        if (_defs.SystemFile is { } sf) File.Copy(Path.Combine(_defs.Root, sf), Path.Combine(to, "system.yaml"), overwrite: true);
     }
 
     public async ValueTask DisposeAsync()
